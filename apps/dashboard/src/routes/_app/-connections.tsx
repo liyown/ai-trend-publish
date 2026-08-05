@@ -15,10 +15,12 @@ import { NativeSelect } from "#components/ui/select.tsx";
 import { Textarea } from "#components/ui/textarea.tsx";
 import { AppDialog, AppDialogFooter } from "#components/product/app-dialog.tsx";
 import { FormField } from "#components/product/form-field.tsx";
+import { notifications } from "#components/product/notifications.ts";
 import { Badge } from "#components/ui/badge.tsx";
 import { EntityList, EntityRow } from "#components/product/entity-list.tsx";
 import { describeError, FormError } from "#components/product/form-error.tsx";
 import { PageGrid } from "#components/product/page-grid.tsx";
+import { Pagination } from "#components/ui/pagination.tsx";
 import { suggestConnectionName } from "./-connection-naming.ts";
 export { suggestConnectionName } from "./-connection-naming.ts";
 import type {
@@ -29,9 +31,13 @@ import type {
 } from "#platform/api/types.ts";
 
 export const connectionsKey = () => ["connections"] as const;
+const PAGE_SIZE = 20;
 
-export function useConnections() {
-  return useQuery({ queryKey: connectionsKey(), queryFn: listConnections });
+export function useConnections(page = 1) {
+  return useQuery({
+    queryKey: [...connectionsKey(), page] as const,
+    queryFn: () => listConnections(page, PAGE_SIZE),
+  });
 }
 
 export function useDeleteConnection() {
@@ -57,19 +63,27 @@ export function useTestConnection() {
 
 type Editor = { definition: ConnectorDefinition; connection?: Connection; suggestedName?: string };
 
-export function ConnectionsPage() {
-  const { data } = useConnections();
+export function ConnectionsPage({
+  page,
+  onPageChange,
+}: {
+  page: number;
+  onPageChange(page: number): void;
+}) {
+  const { data } = useConnections(page);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [choose, setChoose] = useState(false);
   const remove = useDeleteConnection();
   const definitions = data?.definitions ?? [];
-  const connections = data?.connections ?? [];
+  const connections = data?.items ?? [];
   const byId = useMemo(() => new Map(definitions.map((item) => [item.id, item])), [definitions]);
   return (
     <PageGrid>
       <EntityList
         title="连接列表"
         description="超时、重试与恢复不属于连接配置；调用失败会由运行记录和检查点安全处理。"
+        compact
+        summary={`共 ${data?.total ?? 0} 个连接`}
         action={
           <Button variant="primary" onClick={() => setChoose(true)}>
             <Plus className="size-4" />
@@ -77,6 +91,14 @@ export function ConnectionsPage() {
           </Button>
         }
         empty={!connections.length}
+        pagination={
+          <Pagination
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={data?.total ?? 0}
+            onChange={onPageChange}
+          />
+        }
       >
         {connections.map((connection) => {
           const definition = byId.get(connection.connectorId);
@@ -94,9 +116,8 @@ export function ConnectionsPage() {
                 </span>
               }
               onEdit={() => definition && setEditor({ definition, connection })}
-              onDelete={() =>
-                confirm(`删除连接"${connection.name}"？`) && remove.mutate(connection.id)
-              }
+              deleteDescription="删除后无法恢复；正在被方案或账号使用时不会删除。"
+              onDelete={() => remove.mutateAsync(connection.id)}
             />
           );
         })}
@@ -330,10 +351,22 @@ function ConnectionDialog({
             setResult(undefined);
             try {
               test.mutate(payload(), {
-                onSuccess: (response) => setResult(response.test),
+                onSuccess: (response) => {
+                  setResult(response.test);
+                  if (response.test.success) {
+                    notifications.success(
+                      "连接测试成功",
+                      `${response.test.message} · ${response.test.latencyMs} ms`,
+                    );
+                  } else {
+                    notifications.error("连接测试失败", response.test.message);
+                  }
+                },
+                onError: (error) => notifications.error("连接测试失败", error),
               });
             } catch (error) {
               setResult({ success: false, message: describeError(error), latencyMs: 0 });
+              notifications.error("连接测试失败", error);
             }
           }}
         >
@@ -349,7 +382,13 @@ function ConnectionDialog({
             onClick={() =>
               save.mutate(
                 { id: editor.connection?.id, body: payload() },
-                { onSuccess: () => onOpenChange(false) },
+                {
+                  onSuccess: () => {
+                    onOpenChange(false);
+                    notifications.success("连接已保存", `“${name.trim()}”可以用于 Agent。`);
+                  },
+                  onError: (error) => notifications.error("保存连接失败", error),
+                },
               )
             }
           >

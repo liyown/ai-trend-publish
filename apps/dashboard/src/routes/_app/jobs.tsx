@@ -30,6 +30,8 @@ function RunsPage() {
       <EntityList
         title="运行记录"
         description="每条记录包含一个动态主会话和独立的多渠道发布会话。"
+        compact
+        summary={`共 ${data?.total ?? 0} 次运行`}
         empty={!runs.length}
         emptyTitle="还没有运行记录"
         emptyDescription="运行内容方案、自动任务或手动发布后会显示在这里。"

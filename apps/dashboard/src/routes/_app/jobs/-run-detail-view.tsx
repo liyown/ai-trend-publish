@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -44,7 +44,7 @@ import { Button } from "#components/ui/button.tsx";
 import { AppDialog } from "#components/product/app-dialog.tsx";
 import { EmptyState } from "#components/product/empty-state.tsx";
 import { FormError } from "#components/product/form-error.tsx";
-import { Tabs } from "#components/ui/tabs.tsx";
+import { notifications } from "#components/product/notifications.ts";
 import { cn } from "#lib/utils.ts";
 import { ContentPackagePreview } from "../library/-content-package-preview.tsx";
 import { Route as AppRoute } from "../../_app.tsx";
@@ -75,14 +75,23 @@ export function RunDetailView({
   const [sessionDirection, setSessionDirection] = useState(1);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [channelPreviewMode, setChannelPreviewMode] = useState<"cover" | "html" | null>(null);
+  const sectionTabsId = useId();
   const reduceMotion = useReducedMotion();
   const resume = useMutation({
     mutationFn: () => resumeRun(runId!),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["runs", runId] }),
+    onSuccess: () => {
+      notifications.success("运行已恢复", "执行器将从安全检查点继续。");
+      return queryClient.invalidateQueries({ queryKey: ["runs", runId] });
+    },
+    onError: (error) => notifications.error("恢复运行失败", error),
   });
   const retry = useMutation({
     mutationFn: (destinationId: string) => retryRunDestination(runId!, destinationId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["runs", runId] }),
+    onSuccess: () => {
+      notifications.success("目的地已重新执行", "可在当前发布会话中查看进度。");
+      return queryClient.invalidateQueries({ queryKey: ["runs", runId] });
+    },
+    onError: (error) => notifications.error("重试目的地失败", error),
   });
   const detail = monitor.data;
   const packageContext = useQuery({
@@ -164,24 +173,115 @@ export function RunDetailView({
   const recoverable =
     detail.run.status === RunStatus.Failed ||
     (detail.run.status === RunStatus.NeedsAttention && main?.status === RunStatus.NeedsAttention);
+  const sectionItems = [
+    { value: "main" as const, label: "主流程", icon: <Bot className="size-3.5" /> },
+    {
+      value: "publication" as const,
+      label: "发布",
+      count: publications.length,
+      icon: <Radio className="size-3.5" />,
+    },
+  ];
   const sectionSwitcher = (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <Tabs
-        value={section}
-        onChange={changeSection}
-        items={[
-          { value: "main", label: "主流程", icon: <Bot className="size-3.5" /> },
-          {
-            value: "publication",
-            label: `发布（${publications.length}）`,
-            icon: <Radio className="size-3.5" />,
-          },
-        ]}
-      />
-      <span className="text-[11px] text-[var(--muted)]">
+    <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-5 border-t border-[var(--border)] px-4 sm:px-5">
+      <div role="tablist" aria-label="运行内容视图" className="flex h-11 items-stretch gap-5">
+        {sectionItems.map((item) => {
+          const active = section === item.value;
+          return (
+            <button
+              key={item.value}
+              id={`${sectionTabsId}-${item.value}-tab`}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              aria-controls={`${sectionTabsId}-${item.value}-panel`}
+              onClick={() => changeSection(item.value)}
+              className={cn(
+                "relative inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-[var(--muted-strong)] transition-colors duration-[var(--motion-fast)] ease-[var(--ease-standard)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] focus-visible:ring-offset-2",
+                active && "font-semibold text-[var(--ink)]",
+              )}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+              {item.count !== undefined ? (
+                <span
+                  className={cn(
+                    "min-w-5 rounded px-1.5 py-0.5 text-center text-[10px] font-semibold leading-4",
+                    active
+                      ? "bg-[var(--surface-3)] text-[var(--ink)]"
+                      : "bg-[var(--surface-2)] text-[var(--muted)]",
+                  )}
+                >
+                  {item.count}
+                </span>
+              ) : null}
+              {active ? (
+                <motion.span
+                  layoutId={`run-section-indicator-${sectionTabsId}`}
+                  className="absolute inset-x-0 bottom-0 h-0.5 rounded-t bg-[var(--ink)]"
+                  transition={{
+                    duration: reduceMotion ? 0 : 0.24,
+                    ease: [0.16, 1, 0.3, 1],
+                  }}
+                />
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+      <span className="py-2 text-[11px] text-[var(--muted)]">
         活动流：{streamStateLabel(monitor.activityStreamState)} · 模型流：
         {streamStateLabel(monitor.modelStreamState)}
       </span>
+    </div>
+  );
+  const runContextHeader = (
+    <div className="overflow-hidden rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)]">
+      <header className="p-4 sm:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="truncate text-base font-semibold">
+                {planScoped ? runInstanceTitle(detail.run) : runTitle(detail.run)}
+              </h2>
+              <Badge tone={runStatusTone(detail.run.status)}>
+                {runStatusLabel(detail.run.status)}
+              </Badge>
+              {detail.run.trigger.kind === "automation" ? <Badge>自动任务</Badge> : null}
+            </div>
+            <p className="mt-1 text-xs text-[var(--muted-strong)]">
+              {planScoped ? null : <>{detail.run.planName ?? "独立发布"} · </>}
+              {planScoped ? null : <>{runSummary(detail.run)} · </>}
+              {new Date(detail.run.createdAt).toLocaleString()}
+            </p>
+            {packageContext.data ? (
+              <p className="mt-2 text-xs text-[var(--muted)]">
+                {detail.run.kind === "publication" && packageContext.data.generationRun
+                  ? `内容来自 ${runInstanceTitle(packageContext.data.generationRun)}`
+                  : "已生成可发布内容包"}
+              </p>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-2">
+            {packageContext.data ? (
+              <Button onClick={() => setPreviewOpen(true)}>
+                <Eye className="size-4" />
+                预览内容
+              </Button>
+            ) : null}
+            {recoverable ? (
+              <Button loading={resume.isPending} onClick={() => resume.mutate()}>
+                <RotateCcw className="size-4" />
+                恢复运行
+              </Button>
+            ) : null}
+          </div>
+        </div>
+        {detail.run.error ? (
+          <p className="mt-3 text-xs text-[var(--danger)]">{detail.run.error}</p>
+        ) : null}
+      </header>
+      {sectionSwitcher}
     </div>
   );
   return (
@@ -193,7 +293,7 @@ export function RunDetailView({
           className,
         )}
       >
-        {planScoped ? sectionSwitcher : null}
+        {runContextHeader}
         <div
           ref={detailScrollRef}
           className={cn(
@@ -202,56 +302,12 @@ export function RunDetailView({
               "scrollbar-stable min-h-0 content-start overflow-y-auto overscroll-contain",
           )}
         >
-          <header className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="truncate text-base font-semibold">
-                    {planScoped ? runInstanceTitle(detail.run) : runTitle(detail.run)}
-                  </h2>
-                  <Badge tone={runStatusTone(detail.run.status)}>
-                    {runStatusLabel(detail.run.status)}
-                  </Badge>
-                  {detail.run.trigger.kind === "automation" ? <Badge>自动任务</Badge> : null}
-                </div>
-                <p className="mt-1 text-xs text-[var(--muted-strong)]">
-                  {planScoped ? null : <>{detail.run.planName ?? "独立发布"} · </>}
-                  {planScoped ? null : <>{runSummary(detail.run)} · </>}
-                  {new Date(detail.run.createdAt).toLocaleString()}
-                </p>
-                {packageContext.data ? (
-                  <p className="mt-2 text-xs text-[var(--muted)]">
-                    {detail.run.kind === "publication" && packageContext.data.generationRun
-                      ? `内容来自 ${runInstanceTitle(packageContext.data.generationRun)}`
-                      : "已生成可发布内容包"}
-                  </p>
-                ) : null}
-              </div>
-              <div className="flex items-center gap-2">
-                {packageContext.data ? (
-                  <Button onClick={() => setPreviewOpen(true)}>
-                    <Eye className="size-4" />
-                    预览内容
-                  </Button>
-                ) : null}
-                {recoverable ? (
-                  <Button loading={resume.isPending} onClick={() => resume.mutate()}>
-                    <RotateCcw className="size-4" />
-                    恢复运行
-                  </Button>
-                ) : null}
-              </div>
-            </div>
-            {detail.run.error ? (
-              <p className="mt-3 text-xs text-[var(--danger)]">{detail.run.error}</p>
-            ) : null}
-          </header>
-
-          {planScoped ? null : sectionSwitcher}
-
           <AnimatePresence initial={false} mode="wait" custom={sectionDirection}>
             <motion.div
               key={section}
+              id={`${sectionTabsId}-${section}-panel`}
+              role="tabpanel"
+              aria-labelledby={`${sectionTabsId}-${section}-tab`}
               custom={sectionDirection}
               initial={{
                 opacity: 0,

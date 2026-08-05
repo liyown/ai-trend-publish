@@ -14,6 +14,7 @@ import { Button } from "#components/ui/button.tsx";
 import { EntityList, EntityRow } from "#components/product/entity-list.tsx";
 import { PageGrid } from "#components/product/page-grid.tsx";
 import { Pagination } from "#components/ui/pagination.tsx";
+import { notifications } from "#components/product/notifications.ts";
 
 const PAGE_SIZE = 20;
 
@@ -90,6 +91,8 @@ function ContentPlansPage() {
       <EntityList
         title="内容方案"
         description="一个方案完整描述一次内容生产：使用谁的身份、参考什么、如何生成，以及生成后去哪里。"
+        compact
+        summary={`共 ${data?.total ?? 0} 个方案`}
         action={
           <Button
             variant="primary"
@@ -124,7 +127,8 @@ function ContentPlansPage() {
               title={plan.name}
               description={`${identity?.name ?? "身份缺失"} · ${template?.name ?? "每日资讯解读"} · ${plan.knowledgeBaseIds?.length ?? 0} 个知识库 · ${plan.sourceCollectionIds.length} 个输入来源 · ${destinations.length ? `${destinations.length} 个发布目的地` : "仅生成内容包"}`}
               status={plan.enabled ? "ready" : "disabled"}
-              onDelete={() => confirm(`删除"${plan.name}"？`) && remove.mutate(plan.id)}
+              deleteDescription="方案删除后无法恢复，已有运行记录不会被删除。"
+              onDelete={() => remove.mutateAsync(plan.id)}
             >
               <Button
                 variant="ghost"
@@ -138,7 +142,13 @@ function ContentPlansPage() {
               <Button
                 variant="ghost"
                 loading={duplicate.isPending && duplicate.variables?.id === plan.id}
-                onClick={() => duplicate.mutate(plan)}
+                onClick={() =>
+                  duplicate.mutate(plan, {
+                    onSuccess: () =>
+                      notifications.success("内容方案已复制", `已创建“${plan.name} (副本)”。`),
+                    onError: (error) => notifications.error("复制内容方案失败", error),
+                  })
+                }
               >
                 <Copy className="size-3.5" />
                 复制

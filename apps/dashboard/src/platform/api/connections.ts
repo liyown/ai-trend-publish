@@ -1,8 +1,11 @@
 import { apiJson, mutation } from "./http.ts";
 import type { Connection, ConnectorDefinition, SaveConnectionPayload } from "./types.ts";
+import type { PageResult } from "./content-plans.ts";
 
-export const listConnections = () =>
-  apiJson<{ definitions: ConnectorDefinition[]; connections: Connection[] }>("/api/connections");
+export const listConnections = (page = 1, pageSize = 20) =>
+  apiJson<PageResult<Connection> & { definitions: ConnectorDefinition[] }>(
+    `/api/connections?page=${page}&pageSize=${pageSize}`,
+  );
 
 export const createConnection = (body: SaveConnectionPayload) =>
   mutation<{ connection: Connection }>("/api/connections", "POST", body);

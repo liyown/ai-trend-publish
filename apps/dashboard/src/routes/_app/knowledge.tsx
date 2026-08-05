@@ -17,6 +17,7 @@ import { FormField } from "#components/product/form-field.tsx";
 import { EntityList, EntityRow } from "#components/product/entity-list.tsx";
 import { Pagination } from "#components/ui/pagination.tsx";
 import { FormError } from "#components/product/form-error.tsx";
+import { notifications } from "#components/product/notifications.ts";
 import { PageGrid } from "#components/product/page-grid.tsx";
 import type { KnowledgeBase, SaveKnowledgeBasePayload } from "#platform/api/types.ts";
 
@@ -70,6 +71,8 @@ function KnowledgePage() {
       <EntityList
         title="知识库"
         description="维护可重复使用的参考材料；抓取数据源只负责运行时获取动态内容。"
+        compact
+        summary={`共 ${data?.total ?? 0} 个知识库`}
         action={
           <Button variant="primary" size="sm" onClick={() => setEditing("new")}>
             <Plus className="size-4" />
@@ -93,7 +96,8 @@ function KnowledgePage() {
             description={`${item.documents.length} 份参考文档`}
             status={item.enabled ? "ready" : "disabled"}
             onEdit={() => setEditing(item)}
-            onDelete={() => confirm(`删除"${item.name}"？`) && remove.mutate(item.id)}
+            deleteDescription="其中的参考文档也会一并删除，且无法恢复。"
+            onDelete={() => remove.mutateAsync(item.id)}
           />
         ))}
       </EntityList>
@@ -104,7 +108,13 @@ function KnowledgePage() {
         onSave={(body) =>
           save.mutate(
             { id: editing !== "new" ? editing!.id : undefined, body },
-            { onSuccess: () => setEditing(null) },
+            {
+              onSuccess: () => {
+                setEditing(null);
+                notifications.success("知识库已保存", `“${body.name}”已可用于内容方案。`);
+              },
+              onError: (error) => notifications.error("保存知识库失败", error),
+            },
           )
         }
         saving={save.isPending}

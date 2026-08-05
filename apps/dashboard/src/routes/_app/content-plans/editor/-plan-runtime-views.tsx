@@ -5,10 +5,13 @@ import { listRuns } from "#platform/api/runs.ts";
 import { Badge } from "#components/ui/badge.tsx";
 import { EmptyState } from "#components/product/empty-state.tsx";
 import { FormError } from "#components/product/form-error.tsx";
+import { Pagination } from "#components/ui/pagination.tsx";
 import { cn } from "#lib/utils.ts";
 import { RunDetailView } from "../../jobs/-run-detail-view.tsx";
 import { runInstanceTitle, runStatusLabel, runStatusTone } from "../../jobs/-run-presentation.ts";
 import { Route as AppRoute } from "../../../_app.tsx";
+
+const PAGE_SIZE = 20;
 
 export function PlanRunHistoryView({
   planId,
@@ -21,9 +24,10 @@ export function PlanRunHistoryView({
 }) {
   const navigate = useNavigate();
   const search = AppRoute.useSearch();
+  const page = search.runPage ?? 1;
   const { data } = useQuery({
-    queryKey: ["runs", "plan", planId],
-    queryFn: () => listRuns(1, 100, planId),
+    queryKey: ["runs", "plan", planId, page],
+    queryFn: () => listRuns(page, PAGE_SIZE, planId),
     enabled: Boolean(planId),
     refetchInterval: 2_000,
   });
@@ -36,7 +40,12 @@ export function PlanRunHistoryView({
     if (!startedRunId) return;
     void navigate({
       to: ".",
-      search: (previous) => ({ ...previous, run: startedRunId }),
+      search: (previous) => ({
+        ...previous,
+        runPage: 1,
+        run: startedRunId,
+        destination: undefined,
+      }),
       replace: true,
       resetScroll: false,
     });
@@ -57,30 +66,51 @@ export function PlanRunHistoryView({
           <p className="mt-1 text-xs text-[var(--muted-strong)]">主会话与发布会话统一归档。</p>
         </div>
         {runs.length ? (
-          <div className="scrollbar-stable min-h-0 flex-1 divide-y divide-[var(--border)] lg:overflow-y-auto lg:overscroll-contain">
-            {runs.map((run) => (
-              <button
-                key={run.id}
-                type="button"
-                onClick={() =>
-                  void navigate({
-                    to: ".",
-                    search: (previous) => ({ ...previous, run: run.id }),
-                    resetScroll: false,
-                  })
-                }
-                className={cn(
-                  "flex min-h-10 w-full items-center gap-2 px-3 py-2 text-left hover:bg-[var(--surface-2)]",
-                  selected === run.id && "bg-[var(--surface-2)]",
-                )}
-              >
-                <strong className="min-w-0 flex-1 truncate text-xs font-medium">
-                  {runInstanceTitle(run)}
-                </strong>
-                <Badge tone={runStatusTone(run.status)}>{runStatusLabel(run.status)}</Badge>
-              </button>
-            ))}
-          </div>
+          <>
+            <div className="scrollbar-stable min-h-0 flex-1 divide-y divide-[var(--border)] lg:overflow-y-auto lg:overscroll-contain">
+              {runs.map((run) => (
+                <button
+                  key={run.id}
+                  type="button"
+                  onClick={() =>
+                    void navigate({
+                      to: ".",
+                      search: (previous) => ({ ...previous, run: run.id }),
+                      resetScroll: false,
+                    })
+                  }
+                  className={cn(
+                    "flex min-h-10 w-full items-center gap-2 px-3 py-2 text-left hover:bg-[var(--surface-2)]",
+                    selected === run.id && "bg-[var(--surface-2)]",
+                  )}
+                >
+                  <strong className="min-w-0 flex-1 truncate text-xs font-medium">
+                    {runInstanceTitle(run)}
+                  </strong>
+                  <Badge tone={runStatusTone(run.status)}>{runStatusLabel(run.status)}</Badge>
+                </button>
+              ))}
+            </div>
+            <Pagination
+              compact
+              className="shrink-0 border-t border-[var(--border)]"
+              page={page}
+              pageSize={PAGE_SIZE}
+              total={data?.total ?? 0}
+              onChange={(nextPage) =>
+                void navigate({
+                  to: ".",
+                  search: (previous) => ({
+                    ...previous,
+                    runPage: nextPage,
+                    run: undefined,
+                    destination: undefined,
+                  }),
+                  resetScroll: false,
+                })
+              }
+            />
+          </>
         ) : (
           <EmptyState
             className="min-h-64"

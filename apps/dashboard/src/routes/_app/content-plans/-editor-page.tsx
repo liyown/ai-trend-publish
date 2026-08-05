@@ -12,6 +12,8 @@ import { Tabs } from "#components/ui/tabs.tsx";
 import { capabilityConnections, ConfigView, type SectionId } from "./editor/-config-view.tsx";
 import { PlanRunHistoryView } from "./editor/-plan-runtime-views.tsx";
 import { Route as AppRoute } from "../../_app.tsx";
+import { useConfirmation } from "#components/product/confirmation-dialog.tsx";
+import { notifications } from "#components/product/notifications.ts";
 
 type EditorView = "config" | "runs";
 
@@ -61,6 +63,7 @@ export function ContentPlanEditorPage() {
   const [dirty, setDirty] = useState(false);
   const [validationError, setValidationError] = useState<Error | null>(null);
   const [startedRunId, setStartedRunId] = useState<string | null>(null);
+  const confirmAction = useConfirmation();
   const reduceMotion = useReducedMotion();
   const hydratedEditorKey = useRef<string | null>(null);
   const plan = workspace?.contentPlans.find((item) => item.id === planId);
@@ -69,7 +72,9 @@ export function ContentPlanEditorPage() {
     onSuccess: (data) => {
       setStartedRunId(data.run.id);
       void queryClient.invalidateQueries({ queryKey: ["runs"] });
+      notifications.success("运行已启动", "可在运行记录中查看实时活动。");
     },
+    onError: (error) => notifications.error("启动运行失败", error),
   });
 
   useEffect(() => {
@@ -138,8 +143,16 @@ export function ContentPlanEditorPage() {
     });
   };
   const cancel = () => {
-    if (!dirty || confirm("放弃尚未保存的修改？"))
+    if (!dirty) {
       void navigate({ to: "/content-plans", search: { page: 1 } });
+      return;
+    }
+    confirmAction({
+      title: "放弃未保存的修改？",
+      description: "当前配置修改尚未保存，离开后无法恢复。",
+      confirmLabel: "放弃修改",
+      action: () => navigate({ to: "/content-plans", search: { page: 1 } }),
+    });
   };
   const validateForm = () => {
     if (!form.name.trim()) {
@@ -166,8 +179,10 @@ export function ContentPlanEditorPage() {
     save.mutate(form, {
       onSuccess: () => {
         setDirty(false);
+        notifications.success("内容方案已保存", `“${form.name.trim()}”的配置已更新。`);
         void navigate({ to: "/content-plans", search: { page: 1 } });
       },
+      onError: (error) => notifications.error("保存内容方案失败", error),
     });
   };
   const requestRun = async () => {
@@ -180,7 +195,8 @@ export function ContentPlanEditorPage() {
         setCreatedPlanId((current) => current ?? saved.contentPlan.id);
         setForm((current) => ({ ...current, revision: saved.contentPlan.revision }));
         setDirty(false);
-      } catch {
+      } catch (error) {
+        notifications.error("保存内容方案失败", error);
         return;
       }
     }

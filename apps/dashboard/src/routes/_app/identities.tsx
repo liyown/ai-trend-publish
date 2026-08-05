@@ -18,6 +18,7 @@ import { FormField } from "#components/product/form-field.tsx";
 import { EntityList, EntityRow } from "#components/product/entity-list.tsx";
 import { Pagination } from "#components/ui/pagination.tsx";
 import { FormError } from "#components/product/form-error.tsx";
+import { notifications } from "#components/product/notifications.ts";
 import { PageGrid } from "#components/product/page-grid.tsx";
 import { splitLines } from "#lib/utils.ts";
 import type { ContentIdentity, SaveIdentityPayload } from "#platform/api/types.ts";
@@ -79,6 +80,8 @@ function IdentitiesPage() {
       <EntityList
         title="身份列表"
         description="一个内容身份可以由不同内容方案发布到多个渠道账号。"
+        compact
+        summary={`共 ${data?.total ?? 0} 个身份`}
         action={
           <Button variant="primary" onClick={() => setEditing("new")}>
             <Plus className="size-4" />
@@ -102,7 +105,7 @@ function IdentitiesPage() {
             description={`${identity.positioning} · 面向 ${identity.audience} · ${identity.tone}`}
             status={identity.enabled ? "ready" : "disabled"}
             onEdit={() => setEditing(identity)}
-            onDelete={() => confirm(`删除"${identity.name}"？`) && remove.mutate(identity.id)}
+            onDelete={() => remove.mutateAsync(identity.id)}
           />
         ))}
       </EntityList>
@@ -113,7 +116,13 @@ function IdentitiesPage() {
         onSave={(payload) =>
           save.mutate(
             { id: editing === "new" ? undefined : editing!.id, body: payload },
-            { onSuccess: () => setEditing(null) },
+            {
+              onSuccess: () => {
+                setEditing(null);
+                notifications.success("内容身份已保存", `“${payload.name}”已可用于内容方案。`);
+              },
+              onError: (error) => notifications.error("保存内容身份失败", error),
+            },
           )
         }
         saving={save.isPending}

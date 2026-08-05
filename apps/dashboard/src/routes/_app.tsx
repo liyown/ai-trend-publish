@@ -11,6 +11,7 @@ interface AppSearch {
   tab?: "config" | "runs";
   panel?: "basic" | "identity" | "knowledge" | "sources" | "publishing";
   run?: string;
+  runPage?: number;
   runTab?: "main" | "publication";
   destination?: string;
 }
@@ -27,6 +28,7 @@ function validateAppSearch(search: Record<string, unknown>): AppSearch {
         ? search.panel
         : undefined,
     run: typeof search.run === "string" && search.run ? search.run : undefined,
+    runPage: search.runPage === undefined ? undefined : Math.max(1, Number(search.runPage) || 1),
     runTab: search.runTab === "main" || search.runTab === "publication" ? search.runTab : undefined,
     destination:
       typeof search.destination === "string" && search.destination ? search.destination : undefined,

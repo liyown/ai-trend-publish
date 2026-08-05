@@ -20,6 +20,7 @@ import { Badge } from "#components/ui/badge.tsx";
 import { EntityList, EntityRow } from "#components/product/entity-list.tsx";
 import { Pagination } from "#components/ui/pagination.tsx";
 import { FormError } from "#components/product/form-error.tsx";
+import { notifications } from "#components/product/notifications.ts";
 import { PageGrid } from "#components/product/page-grid.tsx";
 import { splitLines } from "#lib/utils.ts";
 import type { Automation, SaveAutomationPayload } from "#platform/api/types.ts";
@@ -91,6 +92,8 @@ export function AutomationsPage({
       <EntityList
         title="任务列表"
         description="任务只负责选择内容方案和触发方式；内容与发布配置由方案自身维护。"
+        compact
+        summary={`共 ${data?.total ?? 0} 个任务`}
         action={
           <Button variant="primary" disabled={!hasEnabledPlan} onClick={() => setEditing("new")}>
             <Plus className="size-4" />
@@ -131,9 +134,8 @@ export function AutomationsPage({
               status={automation.enabled && plan?.enabled ? "ready" : "disabled"}
               meta={<Badge>{triggerLabel(automation.trigger.type)}</Badge>}
               onEdit={() => setEditing(automation)}
-              onDelete={() =>
-                confirm(`删除任务"${automation.name}"？`) && remove.mutate(automation.id)
-              }
+              deleteDescription="任务删除后将不再触发，已有运行记录不会被删除。"
+              onDelete={() => remove.mutateAsync(automation.id)}
             >
               <Button
                 disabled={!automation.enabled || !plan?.enabled}
@@ -153,7 +155,13 @@ export function AutomationsPage({
         onSave={(body) =>
           save.mutate(
             { id: editing === "new" ? undefined : (editing as Automation).id, body },
-            { onSuccess: () => setEditing(null) },
+            {
+              onSuccess: () => {
+                setEditing(null);
+                notifications.success("任务已保存", `“${body.name}”的触发配置已更新。`);
+              },
+              onError: (error) => notifications.error("保存任务失败", error),
+            },
           )
         }
         saving={save.isPending}
@@ -432,7 +440,13 @@ function RunDialog({
           onClick={() =>
             run.mutate(
               { id: automation!.id, body: { requestedTopic: topic.trim() || undefined } },
-              { onSuccess: () => onOpenChange(false) },
+              {
+                onSuccess: () => {
+                  onOpenChange(false);
+                  notifications.success("任务已启动", "可在运行记录中查看实时活动。");
+                },
+                onError: (error) => notifications.error("启动任务失败", error),
+              },
             )
           }
         >

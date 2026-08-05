@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import type React from "react";
+import { useEffect, type ReactNode } from "react";
 import { cn } from "#lib/utils.ts";
 
 interface PaginationProps {
@@ -8,46 +8,70 @@ interface PaginationProps {
   total: number;
   onChange(page: number): void;
   className?: string;
+  compact?: boolean;
 }
 
-export function Pagination({ page, pageSize, total, onChange, className }: PaginationProps) {
+export function Pagination({
+  page,
+  pageSize,
+  total,
+  onChange,
+  className,
+  compact = false,
+}: PaginationProps) {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const currentPage = Math.min(Math.max(1, page), totalPages);
+  useEffect(() => {
+    if (page !== currentPage) onChange(currentPage);
+  }, [currentPage, onChange, page]);
   if (totalPages <= 1) return null;
 
-  const pages = buildPageList(page, totalPages);
+  const pages = buildPageList(currentPage, totalPages);
 
   return (
     <nav
       aria-label="分页导航"
-      className={cn("flex items-center justify-between gap-4 px-4 py-3 sm:px-5", className)}
+      className={cn(
+        "flex items-center justify-between gap-4 px-4 py-3 sm:px-5",
+        compact && "gap-2 px-3 sm:px-3",
+        className,
+      )}
     >
       <p className="text-xs text-[var(--muted-strong)]">
-        第 {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, total)} 条，共 {total} 条
+        {compact
+          ? `共 ${total} 条`
+          : `第 ${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, total)} 条，共 ${total} 条`}
       </p>
       <div className="flex items-center gap-1">
         <PageButton
           label="上一页"
           icon={<ChevronLeft className="size-4" />}
-          disabled={page <= 1}
-          onClick={() => onChange(page - 1)}
+          disabled={currentPage <= 1}
+          onClick={() => onChange(currentPage - 1)}
         />
-        {pages.map((p, i) =>
-          p === "ellipsis" ? (
-            <span
-              key={`ellipsis-${i}`}
-              className="flex size-8 items-center justify-center text-xs text-[var(--muted)]"
-            >
-              …
-            </span>
-          ) : (
-            <PageButton key={p} label={String(p)} active={p === page} onClick={() => onChange(p)} />
-          ),
-        )}
+        {!compact &&
+          pages.map((p, i) =>
+            p === "ellipsis" ? (
+              <span
+                key={`ellipsis-${i}`}
+                className="flex size-8 items-center justify-center text-xs text-[var(--muted)]"
+              >
+                …
+              </span>
+            ) : (
+              <PageButton
+                key={p}
+                label={String(p)}
+                active={p === currentPage}
+                onClick={() => onChange(p)}
+              />
+            ),
+          )}
         <PageButton
           label="下一页"
           icon={<ChevronRight className="size-4" />}
-          disabled={page >= totalPages}
-          onClick={() => onChange(page + 1)}
+          disabled={currentPage >= totalPages}
+          onClick={() => onChange(currentPage + 1)}
         />
       </div>
     </nav>
@@ -62,7 +86,7 @@ function PageButton({
   onClick,
 }: {
   label: string;
-  icon?: React.ReactNode;
+  icon?: ReactNode;
   active?: boolean;
   disabled?: boolean;
   onClick(): void;

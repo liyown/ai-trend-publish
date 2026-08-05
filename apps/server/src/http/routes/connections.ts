@@ -5,19 +5,22 @@ import type { SaveConnectionInput } from "@trendpublish/connectors";
 import { factory, type AppVariables } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
 import { objectIdParam, saveConnectionSchema } from "../schemas/studio.ts";
+import { paginate, parsePage } from "./workspace-route-helpers.ts";
 
 const list = factory.createHandlers(async (c) => {
   const runtime = await c.var.deps.getRuntime();
+  const { page, pageSize } = parsePage(c.req.queries());
   const channelConnectorIds = new Set(
     runtime.channels.definitions().flatMap((channel) => channel.connectorIds),
+  );
+  const connections = (await runtime.connectionManager.list()).filter(
+    (connection) => connection.metadata["managedBy"] !== "channel-account",
   );
   return c.json({
     definitions: runtime.connectionManager
       .definitions()
       .filter((definition) => !channelConnectorIds.has(definition.id)),
-    connections: (await runtime.connectionManager.list()).filter(
-      (connection) => connection.metadata["managedBy"] !== "channel-account",
-    ),
+    ...paginate(connections, page, pageSize),
   });
 });
 

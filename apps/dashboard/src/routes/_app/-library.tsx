@@ -5,6 +5,7 @@ import type { PublicationDestinationSelection, StoredContentPackage } from "#pla
 import {
   contentPackageRunContextKey,
   getContentPackageRunContext,
+  listContentPackages,
   startPublication,
 } from "#platform/api/articles.ts";
 import { useWorkspaceRefresh, useWorkspaceSnapshot } from "#platform/api/use-workspace-snapshot.ts";
@@ -13,21 +14,45 @@ import { AppDialog, AppDialogFooter } from "#components/product/app-dialog.tsx";
 import { Badge } from "#components/ui/badge.tsx";
 import { EntityList, EntityRow } from "#components/product/entity-list.tsx";
 import { FormError } from "#components/product/form-error.tsx";
+import { notifications } from "#components/product/notifications.ts";
 import { PageGrid } from "#components/product/page-grid.tsx";
+import { Pagination } from "#components/ui/pagination.tsx";
 import { PublicationDestinationPicker } from "#components/product/publication-destination-picker.tsx";
 import { ContentPackagePreview } from "./library/-content-package-preview.tsx";
 
-export function LibraryPage() {
-  const { data: workspace } = useWorkspaceSnapshot();
+const PAGE_SIZE = 20;
+
+export function LibraryPage({
+  page,
+  onPageChange,
+}: {
+  page: number;
+  onPageChange(page: number): void;
+}) {
+  const { data } = useQuery({
+    queryKey: ["content-packages", "list", page],
+    queryFn: () => listContentPackages(page, PAGE_SIZE),
+    refetchInterval: 5_000,
+  });
   const [viewing, setViewing] = useState<StoredContentPackage | null>(null);
   const [publishing, setPublishing] = useState<StoredContentPackage | null>(null);
-  const packages = workspace?.contentPackages ?? [];
+  const packages = data?.items ?? [];
   return (
     <PageGrid>
       <EntityList
         title="成品列表"
         description="发布适配器只消费版本化内容包，不读取生成目录或猜测文件名。"
+        compact
+        summary={`共 ${data?.total ?? 0} 个内容包`}
         empty={!packages.length}
+        pagination={
+          <Pagination
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={data?.total ?? 0}
+            onChange={onPageChange}
+          />
+        }
       >
         {packages.map((item) => (
           <EntityRow
@@ -98,7 +123,9 @@ function PublishDialog({
     onSuccess: () => {
       onOpenChange(false);
       refresh();
+      notifications.success("发布运行已启动", `${destinations.length} 个目的地将独立执行。`);
     },
+    onError: (error) => notifications.error("启动发布失败", error),
   });
   if (!value) return null;
   return (
@@ -114,8 +141,10 @@ function PublishDialog({
           accounts={workspace?.channelAccounts ?? []}
           channels={workspace?.channelDefinitions ?? []}
           profiles={workspace?.publicationTypeProfiles ?? []}
+          templates={workspace?.channelTemplates ?? []}
           value={destinations}
           onChange={setDestinations}
+          overrideSourceLabel="手动发布"
         />
         <FormError error={publish.error} />
       </div>

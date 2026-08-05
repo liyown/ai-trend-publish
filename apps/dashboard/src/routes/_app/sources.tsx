@@ -18,6 +18,7 @@ import { FormField } from "#components/product/form-field.tsx";
 import { EntityList, EntityRow } from "#components/product/entity-list.tsx";
 import { Pagination } from "#components/ui/pagination.tsx";
 import { FormError } from "#components/product/form-error.tsx";
+import { notifications } from "#components/product/notifications.ts";
 import { PageGrid } from "#components/product/page-grid.tsx";
 
 const PAGE_SIZE = 20;
@@ -73,6 +74,8 @@ function SourcesPage() {
       <EntityList
         title="内容来源"
         description="只维护要直接抓取的网址和用于发现内容的搜索词；使用哪些连接由内容方案决定。"
+        compact
+        summary={`共 ${data?.total ?? 0} 组来源`}
         action={
           <Button variant="primary" size="sm" onClick={() => setEditing("new")}>
             <Plus className="size-3.5" />
@@ -98,7 +101,7 @@ function SourcesPage() {
             description={sourceCollectionSummary(collection)}
             status={collection.enabled ? "ready" : "disabled"}
             onEdit={() => setEditing(collection)}
-            onDelete={() => confirm(`删除"${collection.name}"？`) && remove.mutate(collection.id)}
+            onDelete={() => remove.mutateAsync(collection.id)}
           />
         ))}
       </EntityList>
@@ -252,7 +255,13 @@ function SourceDialog({
                   }),
                 },
               },
-              { onSuccess: () => onOpenChange(false) },
+              {
+                onSuccess: () => {
+                  onOpenChange(false);
+                  notifications.success("内容来源已保存", `“${name.trim()}”已可用于内容方案。`);
+                },
+                onError: (error) => notifications.error("保存内容来源失败", error),
+              },
             )
           }
         >

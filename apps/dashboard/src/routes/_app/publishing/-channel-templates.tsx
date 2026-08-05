@@ -382,6 +382,13 @@ function TemplateAuthoringDialog({
             });
           } else if (event.type === "event") {
             if (event.event.type === ChatEventType.AssistantMessage) setLiveText("");
+            if (
+              event.event.type === ChatEventType.Question ||
+              event.event.type === ChatEventType.ArtifactProposed ||
+              event.event.type === ChatEventType.TurnInterrupted
+            ) {
+              setLiveToolCalls([]);
+            }
             if (event.event.type === ChatEventType.ToolStarted && event.event.tool?.callId) {
               setLiveToolCalls((current) =>
                 current.filter((item) => item.callId !== event.event.tool!.callId),
@@ -393,6 +400,7 @@ function TemplateAuthoringDialog({
               nextBeforeSequence: current?.nextBeforeSequence,
             }));
           } else if (event.type === "artifact") {
+            setLiveToolCalls([]);
             queryClient.setQueryData<{ session: ChatSession; artifacts: ChatArtifact[] }>(
               ["chat-session", sessionId],
               (current) =>
@@ -403,6 +411,10 @@ function TemplateAuthoringDialog({
                     }
                   : current,
             );
+          } else if (event.type === "completed") {
+            setGenerating(false);
+            setLiveText("");
+            setLiveToolCalls([]);
           }
         },
       });
@@ -417,6 +429,7 @@ function TemplateAuthoringDialog({
     } finally {
       setGenerating(false);
       setLiveText("");
+      setLiveToolCalls([]);
       abortRef.current = undefined;
     }
   };

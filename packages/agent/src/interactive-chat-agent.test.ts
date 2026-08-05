@@ -49,3 +49,72 @@ test("interactive agent flushes ordered model events and final tool arguments be
   expect(delivered).toEqual(["{", argumentsText]);
   expect(deliveredBeforeParse).toBe(2);
 });
+
+test("interactive agent automatically continues a response truncated by length", async () => {
+  const inputs: string[][] = [];
+  let calls = 0;
+  const model: ChatClient = {
+    async complete(input) {
+      inputs.push(input.messages.map((message) => message.content ?? ""));
+      calls += 1;
+      return calls === 1
+        ? { content: "这是前半段", finishReason: "length" }
+        : { content: "，这是后半段。", finishReason: "stop" };
+    },
+  };
+
+  const result = await new InteractiveChatAgent(model).runTurn({
+    messages: [{ role: "user", content: "完整回答" }],
+    tools: [],
+    interrupts: [],
+    signal: new AbortController().signal,
+    maxTurns: 3,
+  });
+
+  expect(calls).toBe(2);
+  expect(result.content).toBe("这是前半段，这是后半段。");
+  expect(inputs[1]?.at(-1)).toContain("输出长度上限而中断");
+});
+
+test("interactive agent ends a normally completed conversational response", async () => {
+  let calls = 0;
+  const model: ChatClient = {
+    async complete() {
+      calls += 1;
+      return { content: "这是一条完整回复。", finishReason: "stop" };
+    },
+  };
+
+  const result = await new InteractiveChatAgent(model).runTurn({
+    messages: [{ role: "user", content: "回答问题" }],
+    tools: [],
+    interrupts: [],
+    signal: new AbortController().signal,
+  });
+
+  expect(calls).toBe(1);
+  expect(result.content).toBe("这是一条完整回复。");
+});
+
+test("interactive agent returns the best accumulated response when the turn budget is exhausted", async () => {
+  let calls = 0;
+  const model: ChatClient = {
+    async complete() {
+      calls += 1;
+      return calls === 1
+        ? { content: "第一段", finishReason: "length" }
+        : { content: "第二段", finishReason: "length" };
+    },
+  };
+
+  const result = await new InteractiveChatAgent(model).runTurn({
+    messages: [{ role: "user", content: "长回答" }],
+    tools: [],
+    interrupts: [],
+    signal: new AbortController().signal,
+    maxTurns: 2,
+  });
+
+  expect(calls).toBe(2);
+  expect(result.content).toBe("第一段第二段");
+});

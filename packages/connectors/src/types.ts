@@ -41,6 +41,7 @@ export type ConnectorCallEvent =
       type: "response.completed";
       model?: string;
       usage?: ChatOutput["usage"];
+      finishReason?: ChatFinishReason;
       accumulatedCharacters: number;
     };
 
@@ -61,6 +62,14 @@ export interface ChatToolDefinition {
   inputSchema: JsonObject;
 }
 
+export type ChatFinishReason =
+  | "stop"
+  | "tool_calls"
+  | "length"
+  | "content_filter"
+  | "error"
+  | "unknown";
+
 export type ChatMessage =
   | { role: "system" | "user"; content: string }
   | { role: "assistant"; content?: string; toolCalls?: ChatToolCall[] }
@@ -80,6 +89,7 @@ export interface ChatInput {
 export interface ChatOutput {
   content: string;
   toolCalls?: ChatToolCall[];
+  finishReason?: ChatFinishReason;
   model?: string;
   usage?: { inputTokens?: number; outputTokens?: number; totalTokens?: number };
   raw?: JsonValue;

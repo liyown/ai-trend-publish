@@ -69,6 +69,7 @@ export class InteractiveChatAgent {
     const definitions = [...input.tools.map(toDefinition), ...input.interrupts.map(toDefinition)];
     const messages = structuredClone(input.messages);
     let visibleContent = "";
+    let continuedContent = "";
 
     for (let turn = 1; turn <= maxTurns; turn += 1) {
       const finalTurn = turn === maxTurns;
@@ -103,7 +104,8 @@ export class InteractiveChatAgent {
         },
       );
       await modelEventDelivery;
-      visibleContent = output.content || visibleContent;
+      const combinedContent = continuedContent + output.content;
+      visibleContent = combinedContent || visibleContent;
       const calls = output.toolCalls ?? [];
       for (const [index, call] of calls.entries()) {
         const streamed = streamedToolArguments.get(index) ?? "";
@@ -129,12 +131,22 @@ export class InteractiveChatAgent {
         toolCalls: structuredClone(calls),
       });
       if (!calls.length) {
+        if (output.finishReason === "length" && !finalTurn) {
+          continuedContent = combinedContent;
+          messages.push({
+            role: "user",
+            content:
+              "上一条回复因为模型输出长度上限而中断。请从中断处直接继续，不要重复已经输出的内容；需要执行动作时在本轮直接调用对应工具。",
+          });
+          continue;
+        }
         return {
-          content: output.content || "当前信息还不足以继续，请补充你希望调整的方向。",
+          content: combinedContent || "当前信息还不足以继续，请补充你希望调整的方向。",
           messages,
         };
       }
 
+      continuedContent = "";
       for (const call of calls) {
         let parsed: JsonObject;
         try {
@@ -147,7 +159,7 @@ export class InteractiveChatAgent {
         if (interrupt) {
           try {
             return {
-              content: output.content,
+              content: combinedContent,
               messages,
               outcome: { name: call.name, value: await interrupt.parse(parsed) },
             };

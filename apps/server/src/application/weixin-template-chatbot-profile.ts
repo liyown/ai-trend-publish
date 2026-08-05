@@ -353,6 +353,7 @@ function buildSystemPrompt(session: ChatSession): string {
     "模板始终包含固定 Prompt；只有需要稳定颜色、字号、组件变体或规则时才建议附带 DSL。生成 DSL 前必须取得用户确认。",
     "模板 Prompt 固定后只影响组件选择和内容节奏，不能改写文章正文。",
     "候选生成后用户仍可继续对话；修订时带上 basedOnArtifactId。不要声称候选已经保存为正式模板。",
+    "不要以‘接下来我会’、‘我将开始’等未来行动描述结束回复。需要研究时在当前轮直接调用研究工具；需要用户输入时调用 ask_user；信息足够时直接提交候选。",
     `当前制作方式：${typeof session.context.method === "string" ? session.context.method : "unknown"}`,
     `微信 DSL Schema：${JSON.stringify(WEIXIN_LAYOUT_DSL_SCHEMA)}`,
     `组件目录：${JSON.stringify(WEIXIN_LAYOUT_COMPONENT_CATALOG)}`,

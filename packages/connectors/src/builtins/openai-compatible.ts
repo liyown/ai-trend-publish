@@ -3,6 +3,7 @@ import { ConnectorError } from "../errors.ts";
 import { defineConnector, type ConnectorCreateContext } from "../definition.ts";
 import type {
   ChatClient,
+  ChatFinishReason,
   ChatInput,
   ChatOutput,
   ChatToolCall,
@@ -132,7 +133,8 @@ class OpenAICompatibleChatClient implements ChatClient {
       authorization(this.context.credentials.apiKey),
     );
     const data = response.json<OpenAIChatResponse>();
-    const message = data.choices?.[0]?.message;
+    const choice = data.choices?.[0];
+    const message = choice?.message;
     const content = typeof message?.content === "string" ? message.content : "";
     const toolCalls = normalizeToolCalls(message?.tool_calls);
     if (!content && !toolCalls.length) {
@@ -144,6 +146,7 @@ class OpenAICompatibleChatClient implements ChatClient {
     return {
       content,
       ...(toolCalls.length ? { toolCalls } : {}),
+      finishReason: normalizeFinishReason(choice?.finish_reason),
       model: data.model,
       usage: data.usage
         ? {
@@ -175,6 +178,7 @@ class OpenAICompatibleChatClient implements ChatClient {
     let content = "";
     let model: string | undefined;
     let usage: ChatOutput["usage"];
+    let finishReason: ChatFinishReason = "unknown";
     const streamedToolCalls = new Map<number, ChatToolCall>();
     let started = false;
     let terminated = false;
@@ -239,12 +243,12 @@ class OpenAICompatibleChatClient implements ChatClient {
           accumulatedArguments: next.arguments,
         });
       }
-      if (
-        chunk.choices?.some(
-          (candidate) =>
-            typeof candidate.finish_reason === "string" && candidate.finish_reason.trim(),
-        )
-      ) {
+      const providerFinishReason = chunk.choices?.find(
+        (candidate) =>
+          typeof candidate.finish_reason === "string" && candidate.finish_reason.trim(),
+      )?.finish_reason;
+      if (providerFinishReason) {
+        finishReason = normalizeFinishReason(providerFinishReason);
         terminated = true;
       }
       if (chunk.usage) {
@@ -328,6 +332,7 @@ class OpenAICompatibleChatClient implements ChatClient {
         type: "response.completed",
         model,
         usage,
+        finishReason,
         accumulatedCharacters: content.length,
       });
       response.finalize();
@@ -354,7 +359,13 @@ class OpenAICompatibleChatClient implements ChatClient {
     const toolCalls = [...streamedToolCalls.entries()]
       .sort(([left], [right]) => left - right)
       .map(([, call]) => call);
-    return { content, ...(toolCalls.length ? { toolCalls } : {}), model, usage };
+    return {
+      content,
+      ...(toolCalls.length ? { toolCalls } : {}),
+      finishReason,
+      model,
+      usage,
+    };
   }
 }
 
@@ -397,6 +408,7 @@ interface OpenAIChatResponse {
   model?: string;
   choices?: Array<{
     message?: { content?: string | null; tool_calls?: OpenAIToolCall[] };
+    finish_reason?: string | null;
   }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
 }
@@ -421,6 +433,27 @@ interface OpenAIToolCall {
   id?: string;
   type?: string;
   function?: { name?: string; arguments?: string };
+}
+
+function normalizeFinishReason(value: string | null | undefined): ChatFinishReason {
+  switch (value?.trim().toLowerCase()) {
+    case "stop":
+      return "stop";
+    case "tool_calls":
+    case "function_call":
+      return "tool_calls";
+    case "length":
+    case "max_tokens":
+    case "max_output_tokens":
+    case "max_completion_tokens":
+      return "length";
+    case "content_filter":
+      return "content_filter";
+    case "error":
+      return "error";
+    default:
+      return "unknown";
+  }
 }
 
 interface OpenAIEmbeddingResponse {

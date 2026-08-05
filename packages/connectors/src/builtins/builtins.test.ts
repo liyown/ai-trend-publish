@@ -86,6 +86,24 @@ test("OpenAI-compatible chat maps domain input and sends exactly one request", a
   });
 });
 
+test("OpenAI-compatible chat normalizes a non-streaming length finish reason", async () => {
+  const transport = new RecordingTransport({
+    choices: [{ message: { content: "partial" }, finish_reason: "max_tokens" }],
+  });
+  const clients = createStandaloneConnectorClients(openAICompatibleConnector, {
+    id: "ai-finish-length",
+    settings: { baseUrl: "https://models.example/v1", model: "default-model" },
+    credentials: { apiKey: "secret" },
+    transport,
+  });
+
+  const output = await clients.chat!.complete({
+    messages: [{ role: "user", content: "hello" }],
+  });
+
+  equal(output.finishReason, "length");
+});
+
 test("OpenAI-compatible chat maps native tool definitions and tool calls", async () => {
   const transport = new RecordingTransport({
     choices: [
@@ -256,17 +274,44 @@ test("OpenAI-compatible chat accepts an explicit finish reason without DONE", as
     observer: { onOperationEnd: (event) => operationEnds.push(event) },
   });
 
+  const completedReasons: Array<string | undefined> = [];
   const output = await clients.chat!.complete(
     { messages: [{ role: "user", content: "hello" }] },
-    { onEvent() {} },
+    {
+      onEvent(event) {
+        if (event.type === "response.completed") completedReasons.push(event.finishReason);
+      },
+    },
   );
 
   equal(output.content, "ok");
+  equal(output.finishReason, "stop");
+  deepStrictEqual(completedReasons, ["stop"]);
   equal(transport.cancellations, 1);
   deepStrictEqual(
     operationEnds.map(({ success, errorKind }) => ({ success, errorKind })),
     [{ success: true, errorKind: undefined }],
   );
+});
+
+test("OpenAI-compatible chat exposes a streaming length finish reason", async () => {
+  const transport = new StreamingTransport([
+    'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n',
+    'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n',
+  ]);
+  const clients = createStandaloneConnectorClients(openAICompatibleConnector, {
+    id: "ai-stream-length",
+    settings: { baseUrl: "https://models.example/v1", model: "default-model" },
+    credentials: { apiKey: "secret" },
+    transport,
+  });
+
+  const output = await clients.chat!.complete(
+    { messages: [{ role: "user", content: "hello" }] },
+    { onEvent() {} },
+  );
+
+  equal(output.finishReason, "length");
 });
 
 test("OpenAI-compatible chat rejects a truncated stream without a termination marker", async () => {

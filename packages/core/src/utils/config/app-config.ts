@@ -46,6 +46,21 @@ function readEnvConfig(): TrendPublishConfig {
     database: {
       sqlitePath: process.env.TRENDPUBLISH_SQLITE_PATH || undefined,
     },
+    objectStorage: {
+      mode: (process.env.TRENDPUBLISH_OBJECT_STORAGE as "local" | "s3") || undefined,
+      local: {
+        path: process.env.TRENDPUBLISH_OBJECT_STORAGE_PATH || undefined,
+      },
+      s3: {
+        endpoint: process.env.S3_ENDPOINT || undefined,
+        region: process.env.S3_REGION || undefined,
+        bucket: process.env.S3_BUCKET || undefined,
+        accessKeyId: process.env.S3_ACCESS_KEY_ID || undefined,
+        secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || undefined,
+        forcePathStyle: boolEnv("S3_FORCE_PATH_STYLE"),
+        prefix: process.env.S3_PREFIX || undefined,
+      },
+    },
     observability: {
       enabled: boolEnv("OTEL_ENABLED"),
       serviceName: process.env.OTEL_SERVICE_NAME || undefined,

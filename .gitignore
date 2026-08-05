@@ -48,6 +48,8 @@ config/trendpublish.config.ts
 # Temp files
 temp/
 data/temp/
+data/objects/
+apps/server/data/objects/
 tmp/
 *.tmp
 *.bak

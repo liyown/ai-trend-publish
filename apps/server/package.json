@@ -21,6 +21,7 @@
     "@trendpublish/core": "workspace:*",
     "@trendpublish/publishing": "workspace:*",
     "@trendpublish/runtime": "workspace:*",
+    "@trendpublish/storage": "workspace:*",
     "hono": "^4.12.25",
     "zod": "^3.25.76"
   },

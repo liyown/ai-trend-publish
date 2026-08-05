@@ -11,7 +11,8 @@
     "@trendpublish/ops": "workspace:*",
     "@trendpublish/publishing": "workspace:*",
     "@trendpublish/runtime": "workspace:*",
-    "@trendpublish/server": "workspace:*"
+    "@trendpublish/server": "workspace:*",
+    "@trendpublish/storage": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.13.2",

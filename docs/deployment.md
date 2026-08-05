@@ -12,7 +12,13 @@ docker compose up -d
 
 ## Cloudflare
 
-Cloudflare 使用一个 Worker、静态 Dashboard assets 和一个 D1 数据库。
+Cloudflare 使用一个 Worker、静态 Dashboard assets、一个 D1 数据库和一个私有 R2 对象桶。首次部署先创建与 `wrangler.jsonc` 一致的桶：
+
+```bash
+pnpm exec wrangler r2 bucket create trendpublish-objects
+```
+
+Worker 通过 `ARTICLE_OBJECTS` binding 访问 R2，不需要配置 S3 endpoint 或 Access Key。
 
 ```bash
 vp run cf:sync-secrets

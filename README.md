@@ -29,6 +29,7 @@ flowchart LR
 - 作者与大模型只编辑带引用注解的 Markdown `ArticleSource`；系统编译为稳定的 `ArticleDocument` AST。有效引用会被严格校验，无效引用会移除链接并作为普通文本保留。
 - 共享 ReAct Agent 自主决定搜索、抓取、证据核验、写作和增强顺序，并在明确的 turn 与工具预算内提交 `MasterContent`。
 - 每个发布类型拥有版本化领域规则、输出 JSON Schema 和独立 ReAct 会话；单个渠道适配失败不会影响其他渠道。
+- 微信排版由 ReAct 选择强类型 DSL 组件，版本化编译器确定性生成 `renderId` 和专用内联 HTML；固定模板按渠道与发布类型隔离并固定不可变版本。
 - 真实发布不是 Agent 工具。Runtime 在渠道稿校验通过后确定性上传资源和调用渠道 API。
 - 外部 API 统一通过 `packages/connectors` 调用。`source-search` 只发现候选 URL，`source-fetch` 负责抓取正文；搜索摘要不会直接成为证据。Connector 只做协议映射和一次请求，不承载业务重试、任务恢复或流程状态。
 - `ContentAsset.checksum` 是资源实际字节的 SHA-256；`ContentPackage.checksum` 保护冻结包载荷，并在发布前再次验证。
@@ -53,7 +54,7 @@ vp run dev
 4. 创建自动化任务并选择内容方案；发布方式和目标由内容方案保存。
 5. 从任务列表手动运行；完成后的内容包和发布结果分别进入内容库与运行记录。
 
-`trendpublish.config.ts` 只配置部署基础设施：服务鉴权、SQLite 路径和可观测性。连接、密钥和业务对象只从 Dashboard 写入运行时存储，不从旧配置或环境变量导入。
+部署配置只管理基础设施：服务鉴权、SQLite、对象存储和可观测性。连接、模型密钥和业务对象只从 Dashboard 写入运行时存储，不从旧配置或环境变量导入。对象资源默认写入本地 `data/objects`，普通服务器可通过环境变量切换通用 S3，Cloudflare 使用声明的 R2 binding。
 
 ## 常用命令
 
@@ -77,6 +78,7 @@ vp run cf:smoke --url https://<worker> --api-key <key>
 | `packages/agent`      | 原生 Tool Calling ReAct 循环、工具预算与持久化 observation |
 | `packages/article`    | `MasterContent`、`ContentPackage v5`、文章来源与确定性编译 |
 | `packages/publishing` | 内部渠道注册表、发布类型、Adapter 与独立目的地扇出发布     |
+| `packages/storage`    | 私有对象 URI、存储端口与本地、S3、Cloudflare R2 实现       |
 | `packages/core`       | 工作区模型，以及文章/发布应用用例                          |
 | `apps/server`         | HTTP API、本地 SQLite、Cloudflare D1 与运行时装配          |
 | `apps/dashboard`      | React 管理界面                                             |

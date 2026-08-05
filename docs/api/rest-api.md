@@ -16,6 +16,11 @@ Authorization: Bearer <server.apiKey>
 - `GET /api/source-collections`
 - `GET /api/content-plans`
 - `GET /api/channel-accounts`
+- `GET /api/channel-templates?channel=...&publicationType=...`
+- `GET /api/chatbot-profiles/:profileId`
+- `GET /api/chat-sessions`
+- `GET /api/chat-sessions/:id`
+- `GET /api/chat-sessions/:id/timeline`
 - `GET /api/runs`
 - `GET /api/runs/:runId`
 - `GET /api/runs/:runId/activities`
@@ -31,8 +36,22 @@ Authorization: Bearer <server.apiKey>
 - `POST|PATCH|DELETE /api/source-collections[/:id]`
 - `POST|PATCH|DELETE /api/content-plans[/:id]`
 - `POST|PATCH|DELETE /api/channel-accounts[/:id]`
+- `POST /api/channel-templates/:id/versions/:versionId/activate`：显式激活一个已保存版本。
 
 工作区对象更新可携带 `revision`。版本落后时返回 `409`，避免覆盖他人修改。
+
+## ChatBot
+
+- `POST /api/chat-sessions`：按 Profile 创建持久化多轮会话并冻结 Profile 版本。
+- `GET /api/chat-sessions`：按 Profile、业务对象和状态分页查询会话。
+- `GET /api/chat-sessions/:id/events`：按稳定 `sequence` 续传持久化事件 SSE。
+- `POST /api/chat-sessions/:id/turns`：以 POST SSE 执行一个自由文本或结构化回答 Turn；`clientTurnId` 提供幂等与中断恢复。
+- `POST /api/chat-sessions/:id/artifacts/:artifactId/select`：切换当前不可变候选。
+- `POST /api/chat-sessions/:id/artifacts/:artifactId/preview`：生成真实内容与覆盖样稿双预览，并签发 30 分钟回执。
+- `POST /api/chat-sessions/:id/artifacts/:artifactId/confirm`：校验回执后把候选写入正式业务实体。
+- `DELETE /api/chat-sessions/:id`：删除制作会话；已经确认的正式模板版本不受影响。
+
+Turn 中的完整消息、结构化问题、脱敏工具活动和候选会持久化。模型文本 delta 与 Tool Call 参数 delta 只在当前 POST SSE 中出现；服务端不把它们写入数据库、日志或错误追踪。首个 Profile 是 `channel-template-authoring/weixin/article`。
 
 ## 执行
 

@@ -260,6 +260,14 @@ export class D1ChatStore implements ChatStore {
     return row ? parseJson(row.turn_json) : null;
   }
 
+  async getTurn(id: string): Promise<ChatTurnRecord | null> {
+    const row = await this.db
+      .prepare("SELECT turn_json FROM chat_turns WHERE id = ?")
+      .bind(id)
+      .first<{ turn_json: string }>();
+    return row ? parseJson(row.turn_json) : null;
+  }
+
   async updateTurn(turn: ChatTurnRecord): Promise<ChatTurnRecord> {
     const result = await this.db
       .prepare("UPDATE chat_turns SET status = ?, turn_json = ?, updated_at = ? WHERE id = ?")

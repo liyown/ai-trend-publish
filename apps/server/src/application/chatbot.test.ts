@@ -75,6 +75,59 @@ test("ask_user pauses one turn and accepts structured answers with free text", a
   expect(events.some((event) => event.content?.includes("克制一些"))).toBe(true);
 });
 
+test("ask_user returns malformed options to the model for correction", async () => {
+  const store = new MemoryChatStore();
+  let modelCalls = 0;
+  const profile = testProfile();
+  profile.resolveModel = async () => ({
+    async complete() {
+      modelCalls += 1;
+      return {
+        content: modelCalls === 1 ? "先选择一种风格。" : "请确认修正后的选项。",
+        toolCalls: [
+          {
+            id: `ask-${modelCalls}`,
+            name: "ask_user",
+            arguments: JSON.stringify({
+              questions: [
+                {
+                  id: "style",
+                  prompt: "选择风格",
+                  type: "single_select",
+                  options: [
+                    {
+                      id: modelCalls === 1 ? "" : "restrained",
+                      label: "克制",
+                    },
+                  ],
+                },
+              ],
+            }),
+          },
+        ],
+      };
+    },
+  });
+  const app = new ChatbotApplication(
+    store,
+    new ChatbotProfileRegistry([profile]),
+    new RuntimeEventHub(),
+  );
+  const session = await app.createSession("test/chat", { method: "test" });
+
+  await app.executeTurn(
+    session.id,
+    { clientTurnId: "turn-correct-question", message: "帮我选择" },
+    { signal: new AbortController().signal, emit() {} },
+  );
+
+  const timeline = await store.listEvents(session.id, { limit: 100 });
+  const question = timeline.find((event) => event.type === ChatEventType.Question);
+  expect(modelCalls).toBe(2);
+  expect(question?.question?.questions[0]?.options?.[0]?.id).toBe("restrained");
+  expect(timeline.some((event) => event.type === ChatEventType.TurnInterrupted)).toBe(false);
+});
+
 test("an interrupted Turn resumes with the same client id without duplicating the user message", async () => {
   const store = new MemoryChatStore();
   let calls = 0;
@@ -149,6 +202,61 @@ test("a session rejects a concurrent Turn without creating an orphan Turn", asyn
   release();
   await first;
   expect((await store.getTurnByClientId(session.id, "turn-first"))?.status).toBe("completed");
+});
+
+test("a restarted runtime recovers an expired running Turn and resumes it idempotently", async () => {
+  const store = new MemoryChatStore();
+  const profile = testProfile();
+  const registry = new ChatbotProfileRegistry([profile]);
+  const events = new RuntimeEventHub();
+  const createdAt = "2026-08-05T00:00:00.000Z";
+  const initial = new ChatbotApplication(store, registry, events, () => new Date(createdAt));
+  const session = await initial.createSession("test/chat", { method: "test" });
+  const turn = await store.createTurn({
+    id: "chat-turn-before-restart",
+    sessionId: session.id,
+    clientTurnId: "turn-before-restart",
+    status: "running",
+    firstSequence: 1,
+    lastSequence: 1,
+    createdAt,
+    updatedAt: createdAt,
+  });
+  await store.appendEvent({
+    sessionId: session.id,
+    turnId: turn.id,
+    type: ChatEventType.UserMessage,
+    content: "继续这条消息",
+    occurredAt: createdAt,
+  });
+  await store.updateSession({
+    ...session,
+    status: ChatSessionStatus.Generating,
+    activeTurnId: turn.id,
+    revision: session.revision + 1,
+    updatedAt: createdAt,
+  });
+
+  const restarted = new ChatbotApplication(
+    store,
+    registry,
+    events,
+    () => new Date("2026-08-05T00:01:00.000Z"),
+  );
+  const recovered = await restarted.getSession(session.id);
+  expect(recovered?.session.status).toBe(ChatSessionStatus.Interrupted);
+  expect(recovered?.session.activeTurnId).toBeUndefined();
+  expect((await store.getTurn(turn.id))?.status).toBe("interrupted");
+
+  await restarted.executeTurn(
+    session.id,
+    { clientTurnId: turn.clientTurnId, message: "继续这条消息" },
+    { signal: new AbortController().signal, emit() {} },
+  );
+  const timeline = await store.listEvents(session.id, { limit: 100 });
+  expect(timeline.filter((event) => event.type === ChatEventType.UserMessage)).toHaveLength(1);
+  expect(timeline.filter((event) => event.type === ChatEventType.AssistantMessage)).toHaveLength(1);
+  expect((await store.getTurn(turn.id))?.status).toBe("completed");
 });
 
 test("artifacts are immutable drafts and preview confirmation is idempotent", async () => {

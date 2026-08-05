@@ -224,6 +224,8 @@ function TemplateAuthoringDialog({
     queryKey: ["chat-session", sessionId],
     queryFn: () => getChatSession(sessionId!),
     enabled: Boolean(open && sessionId),
+    refetchInterval: (query) =>
+      query.state.data?.session.status === ChatSessionStatus.Generating ? 1_000 : false,
   });
   const timeline = useQuery({
     queryKey: ["chat-timeline", sessionId],
@@ -303,7 +305,8 @@ function TemplateAuthoringDialog({
               event.type === ChatEventType.ArtifactProposed ||
               event.type === ChatEventType.ArtifactSelected ||
               event.type === ChatEventType.ArtifactPreviewed ||
-              event.type === ChatEventType.ArtifactConfirmed
+              event.type === ChatEventType.ArtifactConfirmed ||
+              event.type === ChatEventType.TurnInterrupted
             ) {
               void queryClient.invalidateQueries({ queryKey: ["chat-session", sessionId] });
             }
@@ -333,7 +336,8 @@ function TemplateAuthoringDialog({
     input: { message?: string; answers?: ChatQuestionAnswer[] },
     clientTurnId: string = crypto.randomUUID(),
   ) => {
-    if (!sessionId || generating) return;
+    if (!sessionId || generating || detail.data?.session.status === ChatSessionStatus.Generating)
+      return;
     const turn = { clientTurnId, ...input };
     const abort = new AbortController();
     abortRef.current = abort;
@@ -405,6 +409,7 @@ function TemplateAuthoringDialog({
   };
 
   const session = detail.data?.session;
+  const effectiveGenerating = generating || session?.status === ChatSessionStatus.Generating;
   const artifacts = detail.data?.artifacts ?? [];
   const currentArtifact =
     artifacts.find((artifact) => artifact.id === session?.currentArtifactId) ?? artifacts.at(-1);
@@ -503,10 +508,10 @@ function TemplateAuthoringDialog({
             liveToolCalls={liveToolCalls}
             canLoadEarlier={timeline.data.hasMore}
             loadingEarlier={loadEarlier.isPending}
-            generating={generating}
+            generating={effectiveGenerating}
             onLoadEarlier={() => loadEarlier.mutate()}
             onSend={(input) => void send(input)}
-            onStop={() => abortRef.current?.abort()}
+            onStop={generating ? () => abortRef.current?.abort() : undefined}
             onRetry={
               retryTurn
                 ? () => {

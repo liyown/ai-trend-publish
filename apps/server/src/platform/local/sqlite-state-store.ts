@@ -804,6 +804,13 @@ export class SQLiteStateStore implements WorkspaceRepository {
     return Promise.resolve(row ? parseJson(row.turn_json) : null);
   }
 
+  getChatTurn(id: string): Promise<ChatTurnRecord | null> {
+    const row = this.db.prepare("SELECT turn_json FROM chat_turns WHERE id = ?").get(id) as
+      | { turn_json: string }
+      | undefined;
+    return Promise.resolve(row ? parseJson(row.turn_json) : null);
+  }
+
   updateChatTurn(turn: ChatTurnRecord): Promise<ChatTurnRecord> {
     const result = this.db
       .prepare("UPDATE chat_turns SET status = ?, turn_json = ?, updated_at = ? WHERE id = ?")
@@ -913,6 +920,7 @@ export function asChatStore(store: SQLiteStateStore): ChatStore {
     listArtifacts: (sessionId) => store.listChatArtifacts(sessionId),
     updateArtifact: (artifact) => store.updateChatArtifact(artifact),
     createTurn: (turn) => store.createChatTurn(turn),
+    getTurn: (id) => store.getChatTurn(id),
     getTurnByClientId: (sessionId, clientTurnId) =>
       store.getChatTurnByClientId(sessionId, clientTurnId),
     updateTurn: (turn) => store.updateChatTurn(turn),

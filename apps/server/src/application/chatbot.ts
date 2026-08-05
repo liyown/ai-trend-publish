@@ -103,6 +103,9 @@ export class ChatbotProfileRegistry {
 }
 
 export class ChatbotApplication {
+  private readonly activeTurns = new Map<string, string>();
+  private readonly orphanRecoveries = new Map<string, Promise<ChatSession>>();
+
   constructor(
     readonly store: ChatStore,
     readonly profiles: ChatbotProfileRegistry,
@@ -151,8 +154,9 @@ export class ChatbotApplication {
   async getSession(
     id: string,
   ): Promise<{ session: ChatSession; artifacts: ChatArtifact[] } | null> {
-    const session = await this.store.getSession(id);
+    let session = await this.store.getSession(id);
     if (!session) return null;
+    session = await this.recoverOrphanedTurn(session);
     const compatible = this.profiles.resolve(session.profileId, session.profileVersion);
     if (!compatible && session.status !== ChatSessionStatus.Incompatible) {
       const updated = await this.updateSession(session, { status: ChatSessionStatus.Incompatible });
@@ -163,8 +167,9 @@ export class ChatbotApplication {
 
   async listSessions(filter: ChatSessionFilter, page: number, pageSize: number) {
     const offset = (page - 1) * pageSize;
+    const sessions = await this.store.listSessions(filter, pageSize, offset);
     return {
-      items: await this.store.listSessions(filter, pageSize, offset),
+      items: await Promise.all(sessions.map((session) => this.recoverOrphanedTurn(session))),
       total: await this.store.countSessions(filter),
       page,
       pageSize,
@@ -172,7 +177,8 @@ export class ChatbotApplication {
   }
 
   async deleteSession(id: string): Promise<boolean> {
-    const session = await this.store.getSession(id);
+    const stored = await this.store.getSession(id);
+    const session = stored ? await this.recoverOrphanedTurn(stored) : null;
     if (!session) return false;
     if (session.status === ChatSessionStatus.Generating) throw new Error("生成中的会话不能删除");
     return await this.store.deleteSession(id);
@@ -200,7 +206,7 @@ export class ChatbotApplication {
     },
     options: { signal: AbortSignal; emit(event: ChatTurnStreamEvent): void | Promise<void> },
   ): Promise<void> {
-    let session = await this.requireSession(sessionId);
+    let session = await this.recoverOrphanedTurn(await this.requireSession(sessionId));
     const profile = this.profiles.resolve(session.profileId, session.profileVersion);
     if (!profile) throw new Error("该会话使用的 ChatBot Profile 版本已不可用");
     if (
@@ -209,7 +215,7 @@ export class ChatbotApplication {
     ) {
       throw new Error("该 ChatBot 会话当前不可继续");
     }
-    const replay = await this.store.getTurnByClientId(sessionId, input.clientTurnId);
+    let replay = await this.store.getTurnByClientId(sessionId, input.clientTurnId);
     if (replay?.status === "completed") {
       const events = await this.store.listEvents(sessionId, {
         afterSequence: Math.max(0, (replay.firstSequence ?? 1) - 1),
@@ -223,7 +229,15 @@ export class ChatbotApplication {
       await options.emit({ type: "completed", turn: replay, session });
       return;
     }
-    if (replay?.status === "running") throw new Error("该 Turn 仍在生成中");
+    if (this.activeTurns.has(sessionId)) throw new Error("该会话已有正在生成的回复");
+    if (replay?.status === "running") {
+      replay = await this.store.updateTurn({
+        ...replay,
+        status: "interrupted",
+        error: "上次回复在执行期间中断",
+        updatedAt: this.now().toISOString(),
+      });
+    }
     if (session.activeTurnId) throw new Error("该会话已有正在生成的回复");
 
     const timestamp = this.now().toISOString();
@@ -242,11 +256,21 @@ export class ChatbotApplication {
           createdAt: timestamp,
           updatedAt: timestamp,
         };
-    session = await this.updateSession(session, {
-      status: ChatSessionStatus.Generating,
-      activeTurnId: turn.id,
-    });
-    turn = replay ? await this.store.updateTurn(turn) : await this.store.createTurn(turn);
+    this.activeTurns.set(sessionId, turn.id);
+    try {
+      session = await this.updateSession(session, {
+        status: ChatSessionStatus.Generating,
+        activeTurnId: turn.id,
+      });
+      turn = replay ? await this.store.updateTurn(turn) : await this.store.createTurn(turn);
+    } catch (error) {
+      this.activeTurns.delete(sessionId);
+      throw error;
+    }
+    let stopHeartbeat: (() => Promise<void>) | undefined = this.startTurnHeartbeat(
+      sessionId,
+      turn.id,
+    );
     let firstSequence = replay?.firstSequence;
     let lastSequence = replay?.lastSequence;
     const persist = async (event: Parameters<ChatbotApplication["appendEvent"]>[0]) => {
@@ -283,7 +307,9 @@ export class ChatbotApplication {
         replay ? await this.store.listEvents(sessionId, { limit: 200 }) : [],
         turn.id,
       );
-      const result = await new InteractiveChatAgent(await profile.resolveModel()).runTurn({
+      const result = await new InteractiveChatAgent(await profile.resolveModel()).runTurn<
+        ChatQuestion[] | ChatbotArtifactDraft
+      >({
         messages: history,
         tools,
         interrupts: [askUserInterrupt(), profile.artifactInterrupt],
@@ -307,7 +333,7 @@ export class ChatbotApplication {
         });
       }
       if (result.outcome?.name === "ask_user") {
-        const questions = parseQuestions(result.outcome.value);
+        const questions = result.outcome.value as ChatQuestion[];
         await persist({
           sessionId,
           type: ChatEventType.Question,
@@ -354,6 +380,8 @@ export class ChatbotApplication {
         await options.emit({ type: "artifact", artifact });
       }
 
+      await stopHeartbeat();
+      stopHeartbeat = undefined;
       turn = await this.store.updateTurn({
         ...turn,
         status: "completed",
@@ -368,6 +396,8 @@ export class ChatbotApplication {
       await this.maybeCheckpoint(session, profile);
       await options.emit({ type: "completed", turn, session });
     } catch (error) {
+      await stopHeartbeat?.();
+      stopHeartbeat = undefined;
       const message = describe(error);
       const interrupted = options.signal.aborted;
       const event = await persist({
@@ -389,6 +419,9 @@ export class ChatbotApplication {
         activeTurnId: undefined,
       });
       await options.emit({ type: "error", turnId: turn.id, message });
+    } finally {
+      await stopHeartbeat?.();
+      if (this.activeTurns.get(sessionId) === turn.id) this.activeTurns.delete(sessionId);
     }
   }
 
@@ -587,6 +620,67 @@ export class ChatbotApplication {
     return session;
   }
 
+  private async recoverOrphanedTurn(session: ChatSession): Promise<ChatSession> {
+    const activeTurnId = session.activeTurnId;
+    if (!activeTurnId || this.activeTurns.get(session.id) === activeTurnId) return session;
+    const existing = this.orphanRecoveries.get(session.id);
+    if (existing) return await existing;
+    const recovery = (async () => {
+      const current = await this.requireSession(session.id);
+      const turnId = current.activeTurnId;
+      if (!turnId || this.activeTurns.get(session.id) === turnId) return current;
+      const turn = await this.store.getTurn(turnId);
+      if (turn?.status === "running" && !isExpiredTurn(turn, this.now())) return current;
+      const timestamp = this.now().toISOString();
+      if (turn?.status === "running") {
+        await this.store.updateTurn({
+          ...turn,
+          status: "interrupted",
+          error: "服务中断，回复未完成",
+          updatedAt: timestamp,
+        });
+        await this.appendEvent({
+          sessionId: current.id,
+          type: ChatEventType.TurnInterrupted,
+          turnId,
+          content: "上次回复因服务中断而停止，可以继续发送或重试",
+          occurredAt: timestamp,
+        });
+      }
+      return await this.updateSession(current, {
+        status: ChatSessionStatus.Interrupted,
+        activeTurnId: undefined,
+      });
+    })();
+    this.orphanRecoveries.set(session.id, recovery);
+    try {
+      return await recovery;
+    } finally {
+      this.orphanRecoveries.delete(session.id);
+    }
+  }
+
+  private startTurnHeartbeat(sessionId: string, turnId: string): () => Promise<void> {
+    let stopped = false;
+    let pending = Promise.resolve();
+    const heartbeat = () => {
+      pending = pending
+        .then(async () => {
+          if (stopped || this.activeTurns.get(sessionId) !== turnId) return;
+          const turn = await this.store.getTurn(turnId);
+          if (turn?.status !== "running") return;
+          await this.store.updateTurn({ ...turn, updatedAt: this.now().toISOString() });
+        })
+        .catch(() => undefined);
+    };
+    const timer = setInterval(heartbeat, 10_000);
+    return async () => {
+      stopped = true;
+      clearInterval(timer);
+      await pending;
+    };
+  }
+
   private async requireArtifact(sessionId: string, artifactId: string): Promise<ChatArtifact> {
     const artifact = await this.store.getArtifact(artifactId);
     if (!artifact || artifact.sessionId !== sessionId) throw new Error("ChatBot 候选不存在");
@@ -619,7 +713,7 @@ export class ChatbotApplication {
   }
 }
 
-function askUserInterrupt(): InteractiveChatInterrupt<unknown> {
+function askUserInterrupt(): InteractiveChatInterrupt<ChatQuestion[]> {
   return {
     name: "ask_user",
     description:
@@ -635,13 +729,32 @@ function askUserInterrupt(): InteractiveChatInterrupt<unknown> {
           maxItems: 3,
           items: {
             type: "object",
+            additionalProperties: false,
             required: ["id", "prompt", "type"],
             properties: {
-              id: { type: "string" },
-              prompt: { type: "string" },
+              id: { type: "string", minLength: 1, maxLength: 100 },
+              prompt: { type: "string", minLength: 1, maxLength: 500 },
               description: { type: "string" },
               type: { enum: Object.values(ChatQuestionType) },
-              options: { type: "array", maxItems: 12 },
+              options: {
+                type: "array",
+                maxItems: 12,
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["id", "label"],
+                  properties: {
+                    id: { type: "string", minLength: 1, maxLength: 100 },
+                    label: { type: "string", minLength: 1, maxLength: 200 },
+                    description: { type: "string", maxLength: 500 },
+                    swatches: {
+                      type: "array",
+                      maxItems: 5,
+                      items: { type: "string", minLength: 1, maxLength: 32 },
+                    },
+                  },
+                },
+              },
               minSelections: { type: "integer", minimum: 0 },
               maxSelections: { type: "integer", minimum: 1 },
             },
@@ -649,8 +762,13 @@ function askUserInterrupt(): InteractiveChatInterrupt<unknown> {
         },
       },
     },
-    parse: (value) => value,
+    parse: parseQuestions,
   };
+}
+
+function isExpiredTurn(turn: ChatTurnRecord, now: Date): boolean {
+  const updatedAt = Date.parse(turn.updatedAt);
+  return !Number.isFinite(updatedAt) || now.getTime() - updatedAt >= 45_000;
 }
 
 function parseQuestions(value: unknown): ChatQuestion[] {

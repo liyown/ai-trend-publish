@@ -53,7 +53,7 @@ export function ChatbotSurface({
   generating: boolean;
   onLoadEarlier?(): void;
   onSend(input: { message?: string; answers?: ChatQuestionAnswer[] }): void;
-  onStop(): void;
+  onStop?(): void;
   onRetry?(): void;
   onSelectArtifact(artifactId: string): void;
   artifactWorkspace?: ReactNode;
@@ -270,7 +270,7 @@ export function ChatComposer({
   generating: boolean;
   onChange(value: string): void;
   onSubmit(): void;
-  onStop(): void;
+  onStop?(): void;
   onRetry?(): void;
 }) {
   return (
@@ -301,9 +301,13 @@ export function ChatComposer({
               }
             }}
           />
-          {generating ? (
+          {generating && onStop ? (
             <IconButton label="停止生成" onClick={onStop}>
               <Square className="size-4 fill-current" />
+            </IconButton>
+          ) : generating ? (
+            <IconButton label="回复正在其他页面生成" disabled>
+              <Loader2 className="size-4 animate-spin" />
             </IconButton>
           ) : (
             <IconButton label={pendingAnswers ? "提交回答" : "发送消息"} onClick={onSubmit}>

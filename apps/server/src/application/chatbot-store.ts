@@ -35,6 +35,7 @@ export interface ChatStore {
   listArtifacts(sessionId: string): Promise<ChatArtifact[]>;
   updateArtifact(artifact: ChatArtifact): Promise<ChatArtifact>;
   createTurn(turn: ChatTurnRecord): Promise<ChatTurnRecord>;
+  getTurn(id: string): Promise<ChatTurnRecord | null>;
   getTurnByClientId(sessionId: string, clientTurnId: string): Promise<ChatTurnRecord | null>;
   updateTurn(turn: ChatTurnRecord): Promise<ChatTurnRecord>;
   getCheckpoint(sessionId: string): Promise<ChatContextCheckpoint | null>;
@@ -169,6 +170,11 @@ export class MemoryChatStore implements ChatStore {
     return Promise.resolve(
       structuredClone(this.turns.get(turnKey(sessionId, clientTurnId)) ?? null),
     );
+  }
+
+  getTurn(id: string): Promise<ChatTurnRecord | null> {
+    const turn = [...this.turns.values()].find((item) => item.id === id);
+    return Promise.resolve(structuredClone(turn ?? null));
   }
 
   updateTurn(turn: ChatTurnRecord): Promise<ChatTurnRecord> {

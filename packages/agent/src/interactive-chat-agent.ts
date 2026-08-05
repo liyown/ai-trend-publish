@@ -108,14 +108,25 @@ export class InteractiveChatAgent {
       }
 
       for (const call of calls) {
-        const parsed = parseArguments(call);
+        let parsed: JsonObject;
+        try {
+          parsed = parseArguments(call);
+        } catch (error) {
+          messages.push(toolObservation(call, { ok: false, error: describe(error) }));
+          continue;
+        }
         const interrupt = interrupts.get(call.name);
         if (interrupt) {
-          return {
-            content: output.content,
-            messages,
-            outcome: { name: call.name, value: await interrupt.parse(parsed) },
-          };
+          try {
+            return {
+              content: output.content,
+              messages,
+              outcome: { name: call.name, value: await interrupt.parse(parsed) },
+            };
+          } catch (error) {
+            messages.push(toolObservation(call, { ok: false, error: describe(error) }));
+            continue;
+          }
         }
         const tool = tools.get(call.name);
         if (!tool) {

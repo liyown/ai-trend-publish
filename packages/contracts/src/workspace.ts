@@ -2,7 +2,11 @@ import type { ContentPackage, ReviewRequest } from "./article.ts";
 import type { PublicConnection, PublicConnectorDefinition } from "./connectors.ts";
 import type { JobRecord, RunRecord } from "./execution.ts";
 import type { JsonValue } from "./json.ts";
-import type { PublicationBatchResult, PublicationTypeProfileDefinition } from "./publishing.ts";
+import type {
+  PublicationBatchResult,
+  PublicationLayoutSelection,
+  PublicationTypeProfileDefinition,
+} from "./publishing.ts";
 
 type ValueOf<T> = T[keyof T];
 
@@ -16,6 +20,8 @@ export const WorkspaceKind = {
   ContentPackage: "content-package",
   ReviewRequest: "review-request",
   Publication: "publication",
+  ChannelTemplate: "channel-template",
+  ChannelTemplateBuild: "channel-template-build",
 } as const;
 export type WorkspaceKind = ValueOf<typeof WorkspaceKind>;
 
@@ -117,6 +123,7 @@ export interface ChannelAccount extends WorkspaceEntity {
   /** Generic connector references used only by this account's channel publication ReAct. */
   publisher?: {
     toolConnectionIds: string[];
+    layouts?: Record<string, PublicationLayoutSelection>;
   };
 }
 
@@ -124,6 +131,62 @@ export interface PublicationDestinationSelection {
   accountId: string;
   publicationType: string;
   options?: Record<string, WorkspaceJson>;
+}
+
+export const ChannelTemplateSourceKind = {
+  BuiltIn: "built-in",
+  Prompt: "prompt",
+  HistoryUrl: "history-url",
+  HistoryHtml: "history-html",
+  ExternalAgent: "external-agent",
+  Chatbot: "chatbot",
+} as const;
+export type ChannelTemplateSourceKind = ValueOf<typeof ChannelTemplateSourceKind>;
+
+export interface ChannelTemplateVersion {
+  id: string;
+  version: number;
+  schemaVersion: string;
+  checksum: string;
+  compilerVersion: string;
+  /** Legacy v1 templates store only DSL. V2 stores the complete immutable ChatBot artifact. */
+  dsl?: WorkspaceJson;
+  artifact?: WorkspaceJson;
+  artifactSchemaVersion?: string;
+  profileId?: string;
+  profileVersion?: string;
+  artifactChecksum?: string;
+  source: {
+    kind: ChannelTemplateSourceKind;
+    promptVersion?: string;
+    references?: Array<{ url?: string; title?: string; contentHash: string }>;
+    method?: string;
+    tags?: string[];
+  };
+  createdAt: string;
+}
+
+export interface ChannelPublicationTemplate extends WorkspaceEntity {
+  name: string;
+  description?: string;
+  enabled: boolean;
+  channel: string;
+  publicationType: string;
+  templateKind: string;
+  activeVersionId?: string;
+  versions: ChannelTemplateVersion[];
+}
+
+export interface ChannelTemplateBuildRecord extends WorkspaceEntity {
+  channel: string;
+  publicationType: string;
+  templateKind: string;
+  status: "draft" | "validated" | "failed" | "saved";
+  source: ChannelTemplateSourceKind;
+  contentPackageId?: string;
+  diagnostics: Array<{ pointer: string; message: string }>;
+  templateId?: string;
+  templateVersionId?: string;
 }
 
 export type AutomationTrigger =
@@ -179,6 +242,8 @@ export interface WorkspaceDataSnapshot {
   contentPackages: StoredContentPackage[];
   reviewRequests: StoredReviewRequest[];
   publications: StoredPublication[];
+  channelTemplates: ChannelPublicationTemplate[];
+  channelTemplateBuilds: ChannelTemplateBuildRecord[];
 }
 
 export interface ContentPlanTemplateDefinition {
@@ -240,6 +305,7 @@ export type SaveChannelAccountPayload = Pick<ChannelAccount, "name" | "enabled" 
   clearCredentials?: string[];
   publisher?: {
     toolConnectionIds: string[];
+    layouts?: Record<string, PublicationLayoutSelection>;
   };
 };
 

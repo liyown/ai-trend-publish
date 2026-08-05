@@ -19,6 +19,10 @@ export interface AgentTool {
   version: string;
   effect?: TaskEffect;
   execute(input: JsonObject, context: AgentToolContext): Promise<JsonValue>;
+  /** Rehydrates process-local indexes from both fresh and replayed durable tool results. */
+  observe?(result: JsonValue): void | Promise<void>;
+  /** Keeps durable output rich while limiting what is sent back into the model context. */
+  observation?(result: JsonValue): JsonValue;
 }
 
 export interface AgentTerminal<T> {
@@ -250,7 +254,13 @@ export class ReactAgent {
             },
             (signal, task) => tool.execute(parsed, { signal, task }),
           );
-          messages.push(toolObservation(call, { ok: true, result }));
+          await tool.observe?.(structuredClone(result));
+          messages.push(
+            toolObservation(call, {
+              ok: true,
+              result: tool.observation ? tool.observation(structuredClone(result)) : result,
+            }),
+          );
         } catch (error) {
           messages.push(toolObservation(call, { ok: false, error: describeUnknown(error) }));
         }

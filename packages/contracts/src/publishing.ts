@@ -27,6 +27,31 @@ export const ChannelVariantSchemaVersion = "channel-variant.v1" as const;
 
 export type ContentModality = "article" | "image" | "video" | "audio";
 
+export const PublicationLayoutMode = {
+  Inherit: "inherit",
+  Adaptive: "adaptive",
+  Prompt: "prompt",
+  Template: "template",
+  TemplatePrompt: "template-prompt",
+} as const;
+export type PublicationLayoutMode = ValueOf<typeof PublicationLayoutMode>;
+
+/** User-visible layout selection. Explicit templates always pin an immutable version. */
+export interface PublicationLayoutSelection {
+  mode: PublicationLayoutMode;
+  prompt?: string;
+  templateId?: string;
+  templateVersionId?: string;
+}
+
+export interface PublicationLayoutCapability {
+  templateKind: string;
+  modes: PublicationLayoutMode[];
+  compilerVersion: string;
+  authoringCapabilities: Array<"prompt" | "history-url" | "history-html" | "external-agent">;
+  chatbotProfileId?: string;
+}
+
 /** A safe capability slot that a channel publication session may use. */
 export interface PublisherToolRequirement {
   id: string;
@@ -47,6 +72,8 @@ export interface PublicationTypeProfileDefinition {
   optionalArtifacts: string[];
   /** Connector capabilities that can be referenced by an account's publisher configuration. */
   publisherTools?: PublisherToolRequirement[];
+  /** Safe catalog only. Internal prompts and complete schemas are never serialized here. */
+  layout?: PublicationLayoutCapability;
 }
 
 /** Validated output of one target-specific channel adaptation ReAct session. */

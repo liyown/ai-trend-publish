@@ -3,7 +3,8 @@ import type { ContentPackage } from "@trendpublish/article";
 import { ConnectorError, type ChatClient, type WeixinClient } from "@trendpublish/connectors";
 import { MemoryTaskStore, TaskNeedsAttentionError, TaskRunner } from "@trendpublish/runtime";
 import type { ChannelAccount, PreparedPublication, PublicationDestination } from "../domain.ts";
-import { WeixinChannelAdapter } from "./weixin.ts";
+import { FetchPublicationAssetLoader, WeixinChannelAdapter } from "./weixin.ts";
+import { MemoryObjectStorage, parseObjectStorageUri } from "@trendpublish/storage";
 
 test("weixin adapter checkpoints uploads and draft creation independently", async () => {
   const calls = { cover: 0, content: 0, draft: 0 };
@@ -30,6 +31,7 @@ test("weixin adapter checkpoints uploads and draft creation independently", asyn
 
 test("weixin ReAct creates its required cover inside the publication session", async () => {
   let modelCalls = 0;
+  const objects = new MemoryObjectStorage();
   const adapter = new WeixinChannelAdapter({
     resolveClient: async () => client({ cover: 0, content: 0, draft: 0 }),
     assetLoader: {
@@ -53,11 +55,31 @@ test("weixin ReAct creates its required cover inside the publication session", a
             ],
           };
         }
-        const observation = input.messages.find(
+        const coverObservation = input.messages.find(
           (message) => message.role === "tool" && message.toolCallId === "create-cover",
         );
-        const result = JSON.parse(observation?.content ?? "{}") as {
+        const coverResult = JSON.parse(coverObservation?.content ?? "{}") as {
           result?: { assetId?: string };
+        };
+        const renderObservation = input.messages.find(
+          (message) => message.role === "tool" && message.toolCallId === "render-layout",
+        );
+        if (!renderObservation) {
+          return {
+            content: "",
+            toolCalls: [
+              {
+                id: "render-layout",
+                name: "render_weixin_layout",
+                arguments: JSON.stringify({
+                  blocks: [{ nodeId: "body", componentId: "paragraph" }],
+                }),
+              },
+            ],
+          };
+        }
+        const renderResult = JSON.parse(renderObservation.content ?? "{}") as {
+          result?: { renderId?: string };
         };
         return {
           content: "",
@@ -68,15 +90,15 @@ test("weixin ReAct creates its required cover inside the publication session", a
               arguments: JSON.stringify({
                 title: "标题",
                 digest: "摘要",
-                contentHtml: "<p>正文</p>",
-                coverAssetId: result.result?.assetId,
-                contentAssetIds: [],
+                renderId: renderResult.result?.renderId,
+                coverAssetId: coverResult.result?.assetId,
               }),
             },
           ],
         };
       },
     },
+    objectStorage: objects,
   });
 
   const prepared = await adapter.prepare(
@@ -101,11 +123,35 @@ test("weixin ReAct creates its required cover inside the publication session", a
     },
   );
 
-  expect(modelCalls).toBe(2);
+  expect(modelCalls).toBe(3);
   expect(prepared.assets).toHaveLength(1);
   expect(prepared.assets[0]?.metadata?.fallback).toBeUndefined();
-  expect(prepared.assets[0]?.source.uri).toBe(`data:image/jpeg;base64,${btoa("generated-cover")}`);
+  const objectKey = parseObjectStorageUri(prepared.assets[0]!.source.uri);
+  expect(objectKey).toMatch(/^assets\/[a-f0-9]{64}\.jpg$/);
+  expect(new TextDecoder().decode((await objects.get(objectKey!))!.body)).toBe("generated-cover");
   expect(prepared.metadata?.coverAssetId).toBe(prepared.assets[0]?.id);
+});
+
+test("publication asset loader reads internal object URIs", async () => {
+  const objects = new MemoryObjectStorage();
+  await objects.put({
+    key: "assets/cover.jpg",
+    body: new TextEncoder().encode("cover-bytes"),
+    contentType: "image/jpeg",
+  });
+  const loaded = await new FetchPublicationAssetLoader({ objects }).load(
+    {
+      id: "cover",
+      mediaType: "image",
+      source: { uri: "object://assets/cover.jpg" },
+      mimeType: "image/jpeg",
+      checksum: "0".repeat(64),
+      alt: "封面",
+    },
+    new AbortController().signal,
+  );
+  expect(new TextDecoder().decode(loaded.bytes)).toBe("cover-bytes");
+  expect(loaded.filename).toBe("cover.jpg");
 });
 
 test("weixin unknown network outcome becomes needs attention and is not retried", async () => {
@@ -198,7 +244,30 @@ function adapterWithClient(weixin: WeixinClient): WeixinChannelAdapter {
 
 function channelModel(): ChatClient {
   return {
-    async complete() {
+    async complete(input) {
+      const renderObservation = input.messages.find(
+        (message) => message.role === "tool" && message.toolCallId === "render-layout",
+      );
+      if (!renderObservation) {
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: "render-layout",
+              name: "render_weixin_layout",
+              arguments: JSON.stringify({
+                blocks: [
+                  { nodeId: "body", componentId: "paragraph" },
+                  { nodeId: "image-paragraph", componentId: "image" },
+                ],
+              }),
+            },
+          ],
+        };
+      }
+      const renderResult = JSON.parse(renderObservation.content ?? "{}") as {
+        result?: { renderId?: string };
+      };
       return {
         content: "",
         toolCalls: [
@@ -208,9 +277,8 @@ function channelModel(): ChatClient {
             arguments: JSON.stringify({
               title: "标题",
               digest: "摘要",
-              contentHtml: '<p>正文</p><p><img src="asset://body-image" alt="配图"></p>',
+              renderId: renderResult.result?.renderId,
               coverAssetId: "cover",
-              contentAssetIds: ["body-image"],
             }),
           },
         ],
@@ -360,7 +428,7 @@ function preparedPublication(
     accountId: "account-1",
     accountRevision: 1,
     adapterId: "weixin-official-account",
-    adapterVersion: "2",
+    adapterVersion: "3",
     createdAt: "2026-07-14T00:00:00.000Z",
   };
 }

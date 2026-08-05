@@ -5,6 +5,8 @@ export type {
   Automation,
   AutomationTrigger,
   ChannelAccount,
+  ChannelPublicationTemplate,
+  ChannelTemplateBuildRecord,
   ContentIdentity,
   ContentPlan,
   KnowledgeBase,

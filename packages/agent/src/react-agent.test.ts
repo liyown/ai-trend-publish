@@ -6,6 +6,7 @@ import { ReactAgent, ReactAgentFinalizationError } from "./react-agent.ts";
 test("native ReAct keeps model turns transient while checkpointing tools and submission", async () => {
   let modelCalls = 0;
   let toolCalls = 0;
+  let observedResults = 0;
   const model: ChatClient = {
     async complete(input) {
       modelCalls += 1;
@@ -45,6 +46,12 @@ test("native ReAct keeps model turns transient while checkpointing tools and sub
             toolCalls += 1;
             return { items: [{ title: typeof value.query === "string" ? value.query : "" }] };
           },
+          observe() {
+            observedResults += 1;
+          },
+          observation() {
+            return { count: 1 };
+          },
         },
       ],
       terminal: {
@@ -63,6 +70,7 @@ test("native ReAct keeps model turns transient while checkpointing tools and sub
   await expect(run()).resolves.toEqual({ title: "完成" });
   expect(modelCalls).toBe(4);
   expect(toolCalls).toBe(1);
+  expect(observedResults).toBe(2);
   expect(await store.get("agent-job", "agent/turn/1")).toBeNull();
   expect(await store.get("agent-job", "agent/submission/2/1-submit_result")).not.toBeNull();
 });

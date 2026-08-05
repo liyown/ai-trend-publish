@@ -8,6 +8,8 @@ import type {
   Automation,
   ContentPlan,
   ChannelAccount,
+  ChannelPublicationTemplate,
+  ChannelTemplateBuildRecord,
   ContentIdentity,
   KnowledgeBase,
   SourceCollection,
@@ -46,6 +48,8 @@ export interface WorkspaceDocumentMap {
   [WorkspaceKind.SourceCollection]: SourceCollection;
   [WorkspaceKind.ContentPlan]: ContentPlan;
   [WorkspaceKind.ChannelAccount]: ChannelAccount;
+  [WorkspaceKind.ChannelTemplate]: ChannelPublicationTemplate;
+  [WorkspaceKind.ChannelTemplateBuild]: ChannelTemplateBuildRecord;
   [LegacyWorkspaceKind.PublishTarget]: LegacyPublishTarget;
   [LegacyWorkspaceKind.Migration]: InternalMigrationRecord;
   [WorkspaceKind.ContentPackage]: StoredContentPackage;
@@ -80,6 +84,8 @@ export async function loadWorkspaceSnapshot(
     contentPackages,
     reviewRequests,
     publications,
+    channelTemplates,
+    channelTemplateBuilds,
   ] = await Promise.all([
     repository.list(WorkspaceKind.Automation),
     repository.list(WorkspaceKind.Identity),
@@ -90,6 +96,8 @@ export async function loadWorkspaceSnapshot(
     repository.list(WorkspaceKind.ContentPackage),
     repository.list(WorkspaceKind.ReviewRequest),
     repository.list(WorkspaceKind.Publication),
+    repository.list(WorkspaceKind.ChannelTemplate),
+    repository.list(WorkspaceKind.ChannelTemplateBuild),
   ]);
   return {
     automations,
@@ -101,6 +109,8 @@ export async function loadWorkspaceSnapshot(
     contentPackages,
     reviewRequests,
     publications,
+    channelTemplates,
+    channelTemplateBuilds,
   };
 }
 
@@ -118,6 +128,8 @@ export class MemoryWorkspaceRepository implements WorkspaceRepository {
       [WorkspaceKind.ContentPackage, initial.contentPackages],
       [WorkspaceKind.ReviewRequest, initial.reviewRequests],
       [WorkspaceKind.Publication, initial.publications],
+      [WorkspaceKind.ChannelTemplate, initial.channelTemplates],
+      [WorkspaceKind.ChannelTemplateBuild, initial.channelTemplateBuilds],
     ] as const) {
       for (const value of values ?? [])
         this.documents.set(key(kind, value.id), structuredClone(value));

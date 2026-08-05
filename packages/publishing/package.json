@@ -14,6 +14,8 @@
     "@trendpublish/article": "workspace:*",
     "@trendpublish/connectors": "workspace:*",
     "@trendpublish/contracts": "workspace:*",
-    "@trendpublish/runtime": "workspace:*"
+    "@trendpublish/runtime": "workspace:*",
+    "@trendpublish/storage": "workspace:*",
+    "parse5": "^8.0.1"
   }
 }

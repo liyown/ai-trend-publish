@@ -1,4 +1,8 @@
-import type { ContentPackage, PublicationMetadataValue } from "@trendpublish/contracts";
+import type {
+  ContentPackage,
+  PublicationLayoutSelection,
+  PublicationMetadataValue,
+} from "@trendpublish/contracts";
 
 export type {
   PreparedPublication,
@@ -19,6 +23,7 @@ export interface ChannelAccount {
   config?: Record<string, PublicationMetadataValue>;
   publisher?: {
     toolConnectionIds: string[];
+    layouts?: Record<string, PublicationLayoutSelection>;
   };
 }
 

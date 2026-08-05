@@ -51,18 +51,24 @@ export class SseParser {
 
 export async function consumeSse(
   stream: ReadableStream<Uint8Array>,
-  onData: (data: string) => void,
+  onData: (data: string) => unknown,
 ): Promise<void> {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
-  const parser = new SseParser(onData);
+  const queued: string[] = [];
+  const parser = new SseParser((data) => queued.push(data));
+  const drain = async () => {
+    for (const data of queued.splice(0)) await onData(data);
+  };
   try {
     while (true) {
       const { value, done } = await reader.read();
       if (value) parser.push(decoder.decode(value, { stream: !done }));
+      await drain();
       if (done) {
         parser.push(decoder.decode());
         parser.finish();
+        await drain();
         return;
       }
     }

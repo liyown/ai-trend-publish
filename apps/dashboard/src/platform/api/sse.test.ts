@@ -38,6 +38,25 @@ test("SSE stream consumer decodes split UTF-8 text", async () => {
   expect(received).toEqual(["你好"]);
 });
 
+test("SSE stream consumer awaits event handlers in wire order", async () => {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode("data: first\n\ndata: second\n\n"));
+      controller.close();
+    },
+  });
+  const received: string[] = [];
+
+  await consumeSse(stream, async (data) => {
+    received.push(`start:${data}`);
+    await Promise.resolve();
+    received.push(`end:${data}`);
+  });
+
+  expect(received).toEqual(["start:first", "end:first", "start:second", "end:second"]);
+});
+
 test("event stream content type allows parameters but rejects ordinary responses", () => {
   expect(isEventStreamContentType("text/event-stream; charset=utf-8")).toBe(true);
   expect(isEventStreamContentType("TEXT/EVENT-STREAM")).toBe(true);

@@ -129,7 +129,10 @@ export async function streamChatTurn(
     message?: string;
     answers?: ChatQuestionAnswer[];
   },
-  options: { signal: AbortSignal; onEvent(event: ChatTurnStreamEvent): void },
+  options: {
+    signal: AbortSignal;
+    onEvent(event: ChatTurnStreamEvent): void | Promise<void>;
+  },
 ): Promise<void> {
   const path = `/api/chat-sessions/${encodeURIComponent(sessionId)}/turns`;
   const apiKey = sessionAuthStore.read();
@@ -156,9 +159,65 @@ export async function streamChatTurn(
     throw new DashboardEventStreamError("ChatBot 实时接口返回了无效的 Content-Type", false);
   }
   if (!response.body) throw new DashboardEventStreamError("浏览器没有提供 ChatBot 响应流", false);
-  await consumeSse(response.body, (data) => {
+  await consumeSse(response.body, async (data) => {
     const event = JSON.parse(data) as ChatTurnStreamEvent;
     if (event.type === "error") throw new DashboardEventStreamError(event.message, true);
-    options.onEvent(event);
+    await presentTurnEvent(event, options.onEvent);
   });
+}
+
+const STREAM_DELTA_CHUNK_SIZE = 48;
+
+async function presentTurnEvent(
+  event: ChatTurnStreamEvent,
+  emit: (event: ChatTurnStreamEvent) => void | Promise<void>,
+): Promise<void> {
+  if (event.type !== "assistant.delta" && event.type !== "tool.arguments_delta") {
+    await emit(event);
+    return;
+  }
+  const chunks = splitStreamDelta(event.delta);
+  if (chunks.length === 1) {
+    await emit(event);
+    return;
+  }
+  let consumed = 0;
+  for (const [index, chunk] of chunks.entries()) {
+    consumed += chunk.length;
+    if (event.type === "assistant.delta") {
+      await emit({
+        ...event,
+        delta: chunk,
+        accumulatedCharacters: event.accumulatedCharacters - event.delta.length + consumed,
+      });
+    } else {
+      await emit({
+        ...event,
+        delta: chunk,
+        accumulatedArguments:
+          event.accumulatedArguments.slice(
+            0,
+            event.accumulatedArguments.length - event.delta.length,
+          ) + event.delta.slice(0, consumed),
+      });
+    }
+    if (index < chunks.length - 1) await yieldForStreamingPaint();
+  }
+}
+
+export function splitStreamDelta(value: string): string[] {
+  if (value.length <= STREAM_DELTA_CHUNK_SIZE) return [value];
+  const chunks: string[] = [];
+  for (let start = 0; start < value.length; ) {
+    let end = Math.min(start + STREAM_DELTA_CHUNK_SIZE, value.length);
+    const lastCodeUnit = value.charCodeAt(end - 1);
+    if (end < value.length && lastCodeUnit >= 0xd800 && lastCodeUnit <= 0xdbff) end -= 1;
+    chunks.push(value.slice(start, end));
+    start = end;
+  }
+  return chunks;
+}
+
+function yieldForStreamingPaint(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 12));
 }

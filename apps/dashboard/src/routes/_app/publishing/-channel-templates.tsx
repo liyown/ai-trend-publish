@@ -348,7 +348,9 @@ function TemplateAuthoringDialog({
       await streamChatTurn(sessionId, turn, {
         signal: abort.signal,
         onEvent: (event) => {
-          if (event.type === "assistant.delta") {
+          if (event.type === "assistant.started") {
+            setLiveToolCalls([]);
+          } else if (event.type === "assistant.delta") {
             setLiveText((current) => current + event.delta);
           } else if (event.type === "tool.arguments_delta") {
             const id = `${event.turnId}:${event.callIndex}`;
@@ -415,7 +417,6 @@ function TemplateAuthoringDialog({
     } finally {
       setGenerating(false);
       setLiveText("");
-      setLiveToolCalls([]);
       abortRef.current = undefined;
     }
   };

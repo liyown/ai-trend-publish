@@ -362,14 +362,6 @@ function testProfile(onConfirm: () => void = () => {}): ChatbotProfile {
           argumentsDelta: "{",
           accumulatedArguments: "{",
         });
-        context?.onEvent?.({
-          type: "response.tool_delta",
-          index: 0,
-          id: "ask-1",
-          name: "ask_user",
-          argumentsDelta: argumentsText.slice(1),
-          accumulatedArguments: argumentsText,
-        });
         return {
           content: "先确定信息密度。",
           toolCalls: [

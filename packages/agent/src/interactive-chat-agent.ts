@@ -82,6 +82,8 @@ export class InteractiveChatAgent {
       const availableDefinitions = finalTurn
         ? definitions.filter((item) => interrupts.has(item.name))
         : definitions;
+      const streamedToolArguments = new Map<number, string>();
+      let modelEventDelivery = Promise.resolve();
       const output = await this.model.complete(
         {
           messages: structuredClone(messages),
@@ -90,11 +92,37 @@ export class InteractiveChatAgent {
         },
         {
           signal: input.signal,
-          onEvent: (event) => void input.onEvent?.({ type: "model", event, turn }),
+          onEvent: (event) => {
+            if (event.type === "response.tool_delta") {
+              streamedToolArguments.set(event.index, event.accumulatedArguments);
+            }
+            modelEventDelivery = modelEventDelivery.then(() =>
+              input.onEvent?.({ type: "model", event, turn }),
+            );
+          },
         },
       );
+      await modelEventDelivery;
       visibleContent = output.content || visibleContent;
       const calls = output.toolCalls ?? [];
+      for (const [index, call] of calls.entries()) {
+        const streamed = streamedToolArguments.get(index) ?? "";
+        if (streamed === call.arguments) continue;
+        await input.onEvent?.({
+          type: "model",
+          turn,
+          event: {
+            type: "response.tool_delta",
+            index,
+            id: call.id,
+            name: call.name,
+            argumentsDelta: call.arguments.startsWith(streamed)
+              ? call.arguments.slice(streamed.length)
+              : call.arguments,
+            accumulatedArguments: call.arguments,
+          },
+        });
+      }
       messages.push({
         role: "assistant",
         content: output.content || undefined,

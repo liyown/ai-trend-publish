@@ -4,6 +4,7 @@ import { requireBearer } from "./middleware/auth.ts";
 import { errorMapper } from "./middleware/errors.ts";
 import { requestContext } from "./middleware/logger.ts";
 import { automationRoutes } from "./routes/automation-routes.ts";
+import { chatbotRoutes } from "./routes/chatbot-routes.ts";
 import { connectionRoutes } from "./routes/connections.ts";
 import { contentConfigRoutes } from "./routes/content-config-routes.ts";
 import { executionRoutes } from "./routes/executions.ts";
@@ -25,6 +26,7 @@ export function createHttpApp(deps: HttpDeps): Hono<{ Variables: AppVariables }>
     .route("/", deps.dashboardApp)
     .route("/", healthRoutes)
     .route("/", connectionRoutes)
+    .route("/", chatbotRoutes)
     .route("/", contentConfigRoutes)
     .route("/", publishingConfigRoutes)
     .route("/", automationRoutes)

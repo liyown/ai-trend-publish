@@ -5,6 +5,7 @@ import path from "node:path";
 import { serveFetch } from "@trendpublish/core/node";
 import { getAppConfig } from "@trendpublish/core/config";
 import { createLocalApplicationRuntime } from "./application/runtime.ts";
+import { createConfiguredObjectStorage } from "./application/object-storage.ts";
 import { createHttpApp } from "./http/app.ts";
 import { type AppVariables, type HttpDeps } from "./http/deps.ts";
 import {
@@ -145,7 +146,10 @@ function resolveRepoRootDistDashboard(): string {
 
 export function buildLocalDeps(): HttpDeps {
   const config = getAppConfig();
-  const runtime = createLocalApplicationRuntime(path.resolve(config.database.sqlitePath));
+  const runtime = createLocalApplicationRuntime(
+    path.resolve(config.database.sqlitePath),
+    createConfiguredObjectStorage(config.objectStorage),
+  );
   return {
     mode: "local",
     async getApiKey() {

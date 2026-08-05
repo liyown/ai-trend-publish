@@ -26,6 +26,10 @@ import {
 } from "@trendpublish/publishing";
 import { WorkspaceKind } from "@trendpublish/contracts";
 import { EventedJobStore, RunManager, RuntimeEventHub } from "@trendpublish/runtime";
+import {
+  CloudflareR2ObjectStorage,
+  type CloudflareR2Bucket,
+} from "@trendpublish/storage/cloudflare";
 import { connectorEventObserver, type ApplicationRuntime } from "./runtime.ts";
 import {
   D1ConnectionStore,
@@ -38,10 +42,17 @@ import {
 import type { CloudflareD1Database } from "../platform/cloudflare/cloudflare-bindings.ts";
 import { migratePublishingModel } from "./publishing-model-migration.ts";
 import { migrateRunRecords } from "./run-record-migration.ts";
+import { migrateChannelTemplates } from "./channel-template-migration.ts";
+import { ChatbotApplication, ChatbotProfileRegistry } from "./chatbot.ts";
+import { createWeixinTemplateChatbotProfile } from "./weixin-template-chatbot-profile.ts";
+import { D1ChatStore } from "../platform/cloudflare/d1-chat-store.ts";
 
-export async function createCloudflareApplicationRuntime(
-  db: CloudflareD1Database,
-): Promise<ApplicationRuntime> {
+export async function createCloudflareApplicationRuntime(options: {
+  db: CloudflareD1Database;
+  objects: CloudflareR2Bucket;
+}): Promise<ApplicationRuntime> {
+  const db = options.db;
+  const objects = new CloudflareR2ObjectStorage({ bucket: options.objects });
   const workspace = new D1WorkspaceRepository(db);
   const connections = new D1ConnectionStore(db);
   const credentials = new D1CredentialStore(db);
@@ -59,6 +70,13 @@ export async function createCloudflareApplicationRuntime(
     observer: connectorEventObserver(events),
   });
   const connectionManager = new ConnectorManager(connectors, registry, connections, credentials);
+  const chatbots = new ChatbotApplication(
+    new D1ChatStore(db),
+    new ChatbotProfileRegistry([
+      createWeixinTemplateChatbotProfile({ workspace, connectionManager, connectors }),
+    ]),
+    events,
+  );
   const channels = new ChannelRegistry([
     {
       definition: WEIXIN_CHANNEL_DEFINITION,
@@ -66,7 +84,9 @@ export async function createCloudflareApplicationRuntime(
       adapters: [
         new WeixinChannelAdapter({
           resolveClient: (connectionId) => connectors.get(connectionId, WeixinCapability),
-          assetLoader: new FetchPublicationAssetLoader(),
+          assetLoader: new FetchPublicationAssetLoader({ objects }),
+          objectStorage: objects,
+          resolveTemplate: (id) => workspace.get(WorkspaceKind.ChannelTemplate, id),
         }),
       ],
     },
@@ -132,8 +152,11 @@ export async function createCloudflareApplicationRuntime(
     publishing,
     automations: new AutomationApplication({ workspace, jobs, articles, publishing, events }),
     background: new InProcessBackgroundTasks(),
+    objects,
+    chatbots,
   };
   await migratePublishingModel(runtime);
+  await migrateChannelTemplates(runtime);
   await migrateRunRecords(runtime);
   return runtime;
 }

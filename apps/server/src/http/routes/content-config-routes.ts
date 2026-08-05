@@ -1,6 +1,12 @@
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
-import { RunKind, WorkspaceKind, type RunRecord } from "@trendpublish/contracts";
+import {
+  PublicationLayoutMode,
+  RunKind,
+  WorkspaceKind,
+  type RunRecord,
+} from "@trendpublish/contracts";
+import { parseLayoutSelection } from "@trendpublish/publishing";
 import {
   createWorkspaceEntity,
   type ContentIdentity,
@@ -205,6 +211,12 @@ const listContentPlans = factory.createHandlers(async (c) => {
   return c.json(paginate(all, page, pageSize));
 });
 
+const listContentPackages = factory.createHandlers(async (c) => {
+  const { page, pageSize } = parsePage(c.req.queries());
+  const all = await (await c.var.deps.getRuntime()).workspace.list(WorkspaceKind.ContentPackage);
+  return c.json(paginate(all, page, pageSize));
+});
+
 const getContentPackageRunContext = factory.createHandlers(
   zValidator("param", objectIdParam, jsonValidator),
   async (c) => {
@@ -295,6 +307,7 @@ export const contentConfigRoutes = new Hono<{ Variables: AppVariables }>()
   .post("/api/content-plans", ...createContentPlan)
   .patch("/api/content-plans/:id", ...updateContentPlan)
   .delete("/api/content-plans/:id", ...deleteContentPlan)
+  .get("/api/content-packages", ...listContentPackages)
   .get("/api/content-packages/:id/run-context", ...getContentPackageRunContext);
 
 function resolveGenerationRun(
@@ -339,6 +352,30 @@ async function validateContentPlan(
       runtime.channels.getAdapter(account.channel, destination.publicationType);
     } catch (error) {
       throw new HttpError(error instanceof Error ? error.message : String(error), 400);
+    }
+    let layout;
+    try {
+      layout = parseLayoutSelection(destination.options?.layout);
+    } catch (error) {
+      throw new HttpError(error instanceof Error ? error.message : String(error), 400);
+    }
+    if (
+      layout &&
+      [PublicationLayoutMode.Template, PublicationLayoutMode.TemplatePrompt].includes(layout.mode)
+    ) {
+      const template = await runtime.workspace.get(
+        WorkspaceKind.ChannelTemplate,
+        layout.templateId!,
+      );
+      if (
+        !template ||
+        !template.enabled ||
+        template.channel !== account.channel ||
+        template.publicationType !== destination.publicationType ||
+        !template.versions.some((version) => version.id === layout!.templateVersionId)
+      ) {
+        throw new HttpError("内容方案引用的排版模板不存在、已停用或与发布类型不兼容", 400);
+      }
     }
   }
   const connections = new Map(

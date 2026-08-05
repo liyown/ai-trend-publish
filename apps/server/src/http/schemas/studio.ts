@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { ContentPlanTemplateId, type JsonValue } from "@trendpublish/contracts";
+import {
+  ContentPlanTemplateId,
+  PublicationLayoutMode,
+  type JsonValue,
+} from "@trendpublish/contracts";
 
 export const idParam = z.string().trim().min(1).max(200);
 const revision = z.number().int().positive();
@@ -14,6 +18,36 @@ const jsonValue: z.ZodType<JsonValue> = z.lazy(() =>
   ]),
 );
 const settings = z.record(z.string().min(1).max(120), jsonValue);
+export const publicationLayoutSchema = z
+  .object({
+    mode: z.enum([
+      PublicationLayoutMode.Inherit,
+      PublicationLayoutMode.Adaptive,
+      PublicationLayoutMode.Template,
+    ]),
+    prompt: z.string().trim().max(4_000).optional(),
+    templateId: idParam.optional(),
+    templateVersionId: idParam.optional(),
+  })
+  .superRefine((value, context) => {
+    if (value.prompt) {
+      context.addIssue({
+        code: "custom",
+        path: ["prompt"],
+        message: "运行时排版提示词已停用，请制作并选择固定模板版本",
+      });
+    }
+    if (
+      value.mode === PublicationLayoutMode.Template &&
+      (!value.templateId || !value.templateVersionId)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["templateVersionId"],
+        message: "请选择具体模板版本",
+      });
+    }
+  });
 
 export const saveConnectionSchema = z.object({
   id: idParam.optional(),
@@ -171,6 +205,7 @@ export const saveChannelAccountSchema = z.object({
   publisher: z
     .object({
       toolConnectionIds: z.array(idParam).max(20).default([]),
+      layouts: z.record(idParam, publicationLayoutSchema).optional(),
     })
     .optional(),
 });
@@ -240,3 +275,17 @@ export const publishContentSchema = z
 
 export const objectIdParam = z.object({ id: idParam });
 export const jobIdParam = z.object({ jobId: idParam });
+
+export const channelTemplateQuerySchema = z.object({
+  channel: idParam,
+  publicationType: idParam,
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+export const activateChannelTemplateSchema = z.object({ revision });
+
+export const channelTemplateVersionParam = z.object({
+  id: idParam,
+  versionId: idParam,
+});

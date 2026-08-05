@@ -1,22 +1,43 @@
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
-import { WorkspaceKind, type ChannelAccount, type JsonObject } from "@trendpublish/contracts";
+import {
+  ChannelId,
+  PublicationLayoutMode,
+  WorkspaceKind,
+  type ChannelAccount,
+  type JsonObject,
+} from "@trendpublish/contracts";
 import type { SaveConnectionInput } from "@trendpublish/connectors";
 import { createWorkspaceEntity } from "@trendpublish/core/workspace";
+import { WEIXIN_LAYOUT_TEMPLATE_KIND, parseLayoutSelection } from "@trendpublish/publishing";
 import { factory, type AppVariables } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
 import {
   objectIdParam,
+  activateChannelTemplateSchema,
+  channelTemplateQuerySchema,
+  channelTemplateVersionParam,
   saveChannelAccountSchema,
   testChannelAccountSchema,
 } from "../schemas/studio.ts";
-import { removeWorkspaceDocument, updateWorkspaceDocument } from "./workspace-route-helpers.ts";
+import {
+  paginate,
+  parsePage,
+  removeWorkspaceDocument,
+  updateWorkspaceDocument,
+} from "./workspace-route-helpers.ts";
 
 const listAccounts = factory.createHandlers(async (c) => {
   const runtime = await c.var.deps.getRuntime();
-  const accounts = await runtime.workspace.list(WorkspaceKind.ChannelAccount);
+  const { page, pageSize } = parsePage(c.req.queries());
+  const channel = c.req.query("channel")?.trim();
+  const accounts = (await runtime.workspace.list(WorkspaceKind.ChannelAccount)).filter(
+    (account) => !channel || account.channel === channel,
+  );
+  const result = paginate(accounts, page, pageSize);
   return c.json({
-    channelAccounts: await Promise.all(accounts.map((account) => publicAccount(runtime, account))),
+    ...result,
+    items: await Promise.all(result.items.map((account) => publicAccount(runtime, account))),
   });
 });
 
@@ -40,6 +61,7 @@ const createAccount = factory.createHandlers(
     const body = c.req.valid("json");
     validateChannelConnector(runtime, body.channel, body.connectorId);
     await validatePublisherTools(runtime, body.channel, body.publisher?.toolConnectionIds ?? []);
+    await validateStoredLayouts(runtime, body.channel, body.publisher?.layouts ?? {});
     const id = `account-${crypto.randomUUID()}`;
     const connectionId = `channel-${id}`;
     const connection = await runtime.connectionManager.save({
@@ -62,7 +84,10 @@ const createAccount = factory.createHandlers(
         settings: body.settings,
         connectorId: connection.connectorId,
         credentialState: connection.credentialState,
-        publisher: { toolConnectionIds: body.publisher?.toolConnectionIds ?? [] },
+        publisher: {
+          toolConnectionIds: body.publisher?.toolConnectionIds ?? [],
+          layouts: body.publisher?.layouts,
+        },
       }) as ChannelAccount;
       await runtime.workspace.save(WorkspaceKind.ChannelAccount, channelAccount);
       return c.json({ channelAccount }, 201);
@@ -84,6 +109,7 @@ const updateAccount = factory.createHandlers(
     if (!current) throw new HttpError("发布账号不存在", 404);
     validateChannelConnector(runtime, body.channel, body.connectorId);
     await validatePublisherTools(runtime, body.channel, body.publisher?.toolConnectionIds ?? []);
+    await validateStoredLayouts(runtime, body.channel, body.publisher?.layouts ?? {});
     const existingConnection = await runtime.connectionManager.get(current.connectionId);
     const switchingConnector = existingConnection?.connectorId !== body.connectorId;
     const connectionId = switchingConnector
@@ -114,7 +140,10 @@ const updateAccount = factory.createHandlers(
           settings: body.settings,
           connectorId: connection.connectorId,
           credentialState: connection.credentialState,
-          publisher: { toolConnectionIds: body.publisher?.toolConnectionIds ?? [] },
+          publisher: {
+            toolConnectionIds: body.publisher?.toolConnectionIds ?? [],
+            layouts: body.publisher?.layouts,
+          },
         },
       );
       if (switchingConnector && existingConnection) {
@@ -177,13 +206,61 @@ const testAccount = factory.createHandlers(
   },
 );
 
+const listChannelTemplates = factory.createHandlers(
+  zValidator("query", channelTemplateQuerySchema, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const query = c.req.valid("query");
+    assertTemplateCapability(runtime, query.channel, query.publicationType);
+    const templates = (await runtime.workspace.list(WorkspaceKind.ChannelTemplate)).filter(
+      (template) =>
+        template.channel === query.channel && template.publicationType === query.publicationType,
+    );
+    return c.json(paginate(templates, query.page, query.pageSize));
+  },
+);
+
+const activateChannelTemplate = factory.createHandlers(
+  zValidator("param", channelTemplateVersionParam, jsonValidator),
+  zValidator("json", activateChannelTemplateSchema, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const { id, versionId } = c.req.valid("param");
+    const body = c.req.valid("json");
+    const current = await runtime.workspace.get(WorkspaceKind.ChannelTemplate, id);
+    if (!current) throw new HttpError("排版模板不存在", 404);
+    if (!current.versions.some((version) => version.id === versionId)) {
+      throw new HttpError("排版模板版本不存在", 404);
+    }
+    const template = await updateWorkspaceDocument(
+      runtime.workspace,
+      WorkspaceKind.ChannelTemplate,
+      id,
+      {
+        revision: body.revision,
+        name: current.name,
+        description: current.description,
+        enabled: current.enabled,
+        channel: current.channel,
+        publicationType: current.publicationType,
+        templateKind: current.templateKind,
+        activeVersionId: versionId,
+        versions: current.versions,
+      },
+    );
+    return c.json({ channelTemplate: template });
+  },
+);
+
 export const publishingConfigRoutes = new Hono<{ Variables: AppVariables }>()
   .get("/api/channel-accounts", ...listAccounts)
   .get("/api/channel-accounts/:id", ...getAccount)
   .post("/api/channel-accounts/test", ...testAccount)
   .post("/api/channel-accounts", ...createAccount)
   .patch("/api/channel-accounts/:id", ...updateAccount)
-  .delete("/api/channel-accounts/:id", ...deleteAccount);
+  .delete("/api/channel-accounts/:id", ...deleteAccount)
+  .get("/api/channel-templates", ...listChannelTemplates)
+  .post("/api/channel-templates/:id/versions/:versionId/activate", ...activateChannelTemplate);
 
 function validateChannelConnector(
   runtime: Awaited<ReturnType<AppVariables["deps"]["getRuntime"]>>,
@@ -248,6 +325,38 @@ async function validatePublisherTools(
   }
 }
 
+async function validateStoredLayouts(
+  runtime: Awaited<ReturnType<AppVariables["deps"]["getRuntime"]>>,
+  channel: string,
+  layouts: Record<string, unknown>,
+): Promise<void> {
+  for (const [publicationType, raw] of Object.entries(layouts)) {
+    const profile = runtime.channels.getProfile(channel, publicationType).definition;
+    if (!profile.layout) throw new HttpError(`发布类型 ${publicationType} 不支持排版策略`, 400);
+    let layout;
+    try {
+      layout = parseLayoutSelection(raw);
+    } catch (error) {
+      throw new HttpError(error instanceof Error ? error.message : String(error), 400);
+    }
+    if (
+      !layout ||
+      ![PublicationLayoutMode.Template, PublicationLayoutMode.TemplatePrompt].includes(layout.mode)
+    )
+      continue;
+    const template = await runtime.workspace.get(WorkspaceKind.ChannelTemplate, layout.templateId!);
+    if (
+      !template ||
+      !template.enabled ||
+      template.channel !== channel ||
+      template.publicationType !== publicationType ||
+      !template.versions.some((version) => version.id === layout!.templateVersionId)
+    ) {
+      throw new HttpError("账号默认排版模板不存在、已停用或与发布类型不兼容", 400);
+    }
+  }
+}
+
 async function publicAccount(
   runtime: Awaited<ReturnType<AppVariables["deps"]["getRuntime"]>>,
   account: ChannelAccount,
@@ -264,4 +373,18 @@ async function publicAccount(
 
 function managedMetadata(accountId: string): JsonObject {
   return { managedBy: "channel-account", accountId };
+}
+
+function assertTemplateCapability(
+  runtime: Awaited<ReturnType<AppVariables["deps"]["getRuntime"]>>,
+  channel: string,
+  publicationType: string,
+): void {
+  const profile = runtime.channels.getProfile(channel, publicationType).definition;
+  if (!profile.layout || profile.layout.templateKind !== WEIXIN_LAYOUT_TEMPLATE_KIND) {
+    throw new HttpError("该渠道发布类型不支持排版模板", 400);
+  }
+  if (channel !== ChannelId.WeixinOfficialAccount || publicationType !== "article") {
+    throw new HttpError("第一版仅支持微信公众号图文模板", 400);
+  }
 }

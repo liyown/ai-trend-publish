@@ -2,10 +2,12 @@ import { createCloudflareApplicationRuntime } from "../../application/cloudflare
 import { createHttpApp } from "../../http/app.ts";
 import type { HttpDeps } from "../../http/deps.ts";
 import type { CloudflareD1Database } from "./cloudflare-bindings.ts";
+import type { CloudflareR2Bucket } from "@trendpublish/storage/cloudflare";
 import { buildCloudflareDashboardApp, type DashboardAssetsEnv } from "./dashboard-assets.ts";
 
 export interface CloudflareEnv extends DashboardAssetsEnv {
   ARTICLE_DB: CloudflareD1Database;
+  ARTICLE_OBJECTS: CloudflareR2Bucket;
   SERVER_API_KEY: string;
 }
 
@@ -14,7 +16,10 @@ const runtimes = new WeakMap<object, ReturnType<typeof createCloudflareApplicati
 export function buildCloudflareDeps(env: CloudflareEnv): HttpDeps {
   let runtime = runtimes.get(env.ARTICLE_DB as object);
   if (!runtime) {
-    runtime = createCloudflareApplicationRuntime(env.ARTICLE_DB);
+    runtime = createCloudflareApplicationRuntime({
+      db: env.ARTICLE_DB,
+      objects: env.ARTICLE_OBJECTS,
+    });
     runtimes.set(env.ARTICLE_DB as object, runtime);
   }
   return {

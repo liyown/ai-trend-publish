@@ -1,6 +1,5 @@
 import { Hono } from "hono";
-import type { WorkspaceSnapshot } from "@trendpublish/contracts";
-import { loadWorkspaceSnapshot } from "@trendpublish/core/workspace";
+import { WorkspaceKind, type WorkspaceSnapshot } from "@trendpublish/contracts";
 import { CONTENT_PLAN_TEMPLATES } from "@trendpublish/article/application";
 import { factory, type AppVariables } from "../deps.ts";
 
@@ -34,13 +33,31 @@ const health = factory.createHandlers(async (c) => {
 
 const workspace = factory.createHandlers(async (c) => {
   const runtime = await c.var.deps.getRuntime();
-  const [snapshot, jobs, connections] = await Promise.all([
-    loadWorkspaceSnapshot(runtime.workspace),
+  const [
+    automations,
+    identities,
+    knowledgeBases,
+    sourceCollections,
+    contentPlans,
+    storedChannelAccounts,
+    channelTemplates,
+    channelTemplateBuilds,
+    jobs,
+    connections,
+  ] = await Promise.all([
+    runtime.workspace.list(WorkspaceKind.Automation),
+    runtime.workspace.list(WorkspaceKind.Identity),
+    runtime.workspace.list(WorkspaceKind.KnowledgeBase),
+    runtime.workspace.list(WorkspaceKind.SourceCollection),
+    runtime.workspace.list(WorkspaceKind.ContentPlan),
+    runtime.workspace.list(WorkspaceKind.ChannelAccount),
+    runtime.workspace.list(WorkspaceKind.ChannelTemplate),
+    runtime.workspace.list(WorkspaceKind.ChannelTemplateBuild),
     runtime.jobs.list(undefined, 100),
     runtime.connectionManager.list(),
   ]);
   const channelAccounts = await Promise.all(
-    snapshot.channelAccounts.map(async (account) => {
+    storedChannelAccounts.map(async (account) => {
       const connection = connections.find((item) => item.id === account.connectionId);
       return {
         ...account,
@@ -54,8 +71,17 @@ const workspace = factory.createHandlers(async (c) => {
   const workspaceSnapshot: WorkspaceSnapshot = {
     generatedAt: new Date().toISOString(),
     mode: c.var.deps.mode,
-    ...snapshot,
+    automations,
+    identities,
+    knowledgeBases,
+    sourceCollections,
+    contentPlans,
     channelAccounts,
+    contentPackages: [],
+    reviewRequests: [],
+    publications: [],
+    channelTemplates,
+    channelTemplateBuilds,
     jobs,
     connections: connections.filter(
       (connection) => connection.metadata["managedBy"] !== "channel-account",

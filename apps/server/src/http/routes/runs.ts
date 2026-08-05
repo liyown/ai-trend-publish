@@ -14,6 +14,8 @@ import {
 } from "@trendpublish/contracts";
 import type { JobRecord, RuntimeEvent } from "@trendpublish/runtime";
 import type { PublishContentInput } from "@trendpublish/core/application";
+import { encodeContentDataUri } from "@trendpublish/article";
+import { parseObjectStorageUri, type ObjectStorageReader } from "@trendpublish/storage";
 import { type AppVariables, factory } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
 import { paginate, parsePage } from "./workspace-route-helpers.ts";
@@ -71,7 +73,7 @@ const getSessionPreview = factory.createHandlers(
     }
     const prepared = await resolvePreparedPublication(runtime, session);
     if (!prepared) throw new HttpError("渠道内容尚未准备完成", 409);
-    return c.json(toChannelPublicationPreview(session, prepared));
+    return c.json(await toChannelPublicationPreview(session, prepared, runtime.objects));
   },
 );
 
@@ -357,10 +359,11 @@ async function resolvePreparedPublication(
   return null;
 }
 
-function toChannelPublicationPreview(
+async function toChannelPublicationPreview(
   session: RunSession,
   prepared: PreparedPublicationInput,
-): ChannelPublicationPreview {
+  objects: ObjectStorageReader,
+): Promise<ChannelPublicationPreview> {
   const destination = session.destination!;
   const coverAssetId =
     typeof prepared.metadata?.coverAssetId === "string"
@@ -369,7 +372,9 @@ function toChannelPublicationPreview(
   const coverAsset = coverAssetId
     ? prepared.assets.find((asset) => asset.id === coverAssetId)
     : undefined;
-  const coverSource = coverAsset ? safePreviewImageSource(coverAsset.source.uri) : undefined;
+  const coverSource = coverAsset
+    ? await resolvePreviewImageSource(coverAsset.source.uri, coverAsset.mimeType, objects)
+    : undefined;
   return {
     destinationId: destination.destinationId,
     channel: destination.channel,
@@ -378,7 +383,7 @@ function toChannelPublicationPreview(
     digest: prepared.digest,
     body: {
       format: prepared.body.format,
-      content: resolvePreviewAssetUris(prepared.body.content, prepared.assets),
+      content: await resolvePreviewAssetUris(prepared.body.content, prepared.assets, objects),
     },
     ...(coverAsset && coverSource
       ? {
@@ -395,10 +400,14 @@ function toChannelPublicationPreview(
   };
 }
 
-function resolvePreviewAssetUris(content: string, assets: ContentAsset[]): string {
+async function resolvePreviewAssetUris(
+  content: string,
+  assets: ContentAsset[],
+  objects: ObjectStorageReader,
+): Promise<string> {
   let resolved = content;
   for (const asset of assets) {
-    const source = safePreviewImageSource(asset.source.uri);
+    const source = await resolvePreviewImageSource(asset.source.uri, asset.mimeType, objects);
     if (!source) continue;
     resolved = resolved
       .split(`asset://${encodeURIComponent(asset.id)}`)
@@ -407,9 +416,20 @@ function resolvePreviewAssetUris(content: string, assets: ContentAsset[]): strin
   return resolved;
 }
 
-function safePreviewImageSource(value: string): string | undefined {
+async function resolvePreviewImageSource(
+  value: string,
+  fallbackMimeType: string | undefined,
+  objects: ObjectStorageReader,
+): Promise<string | undefined> {
   const source = value.trim();
-  return /^(https?:|data:image\/[a-z0-9.+-]+;base64,)/i.test(source) ? source : undefined;
+  if (/^(https?:|data:image\/[a-z0-9.+-]+;base64,)/i.test(source)) return source;
+  const key = parseObjectStorageUri(source);
+  if (!key) return undefined;
+  const object = await objects.get(key);
+  if (!object) return undefined;
+  const contentType = object.contentType || fallbackMimeType || "application/octet-stream";
+  if (!contentType.startsWith("image/")) return undefined;
+  return encodeContentDataUri(object.body, contentType);
 }
 
 function escapeHtmlAttribute(value: string): string {

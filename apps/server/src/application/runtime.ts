@@ -36,16 +36,21 @@ import {
   RunManager,
   type TaskStore,
 } from "@trendpublish/runtime";
+import type { ObjectStorage } from "@trendpublish/storage";
 import {
   SQLiteStateStore,
+  asChatStore,
   asConnectionStore,
   asCredentialStore,
   asJobStore,
   asTaskStore,
   asRunStore,
 } from "../platform/local/sqlite-state-store.ts";
+import { ChatbotApplication, ChatbotProfileRegistry } from "./chatbot.ts";
+import { createWeixinTemplateChatbotProfile } from "./weixin-template-chatbot-profile.ts";
 import { migratePublishingModel } from "./publishing-model-migration.ts";
 import { migrateRunRecords } from "./run-record-migration.ts";
+import { migrateChannelTemplates } from "./channel-template-migration.ts";
 
 export interface ApplicationRuntime {
   workspace: WorkspaceRepository;
@@ -60,10 +65,13 @@ export interface ApplicationRuntime {
   publishing: PublishingApplication;
   automations: AutomationApplication;
   background: BackgroundTasks;
+  objects: ObjectStorage;
+  chatbots: ChatbotApplication;
 }
 
 export async function createLocalApplicationRuntime(
   databasePath: string,
+  objects: ObjectStorage,
 ): Promise<ApplicationRuntime> {
   const state = new SQLiteStateStore(databasePath);
   await state.ensureSchema();
@@ -83,6 +91,13 @@ export async function createLocalApplicationRuntime(
     observer: connectorEventObserver(events),
   });
   const connectionManager = new ConnectorManager(connectors, registry, connections, credentials);
+  const chatbots = new ChatbotApplication(
+    asChatStore(state),
+    new ChatbotProfileRegistry([
+      createWeixinTemplateChatbotProfile({ workspace: state, connectionManager, connectors }),
+    ]),
+    events,
+  );
   const channels = new ChannelRegistry([
     {
       definition: WEIXIN_CHANNEL_DEFINITION,
@@ -90,7 +105,9 @@ export async function createLocalApplicationRuntime(
       adapters: [
         new WeixinChannelAdapter({
           resolveClient: (connectionId) => connectors.get(connectionId, WeixinCapability),
-          assetLoader: new FetchPublicationAssetLoader(),
+          assetLoader: new FetchPublicationAssetLoader({ objects }),
+          objectStorage: objects,
+          resolveTemplate: (id) => state.get(WorkspaceKind.ChannelTemplate, id),
         }),
       ],
     },
@@ -165,8 +182,11 @@ export async function createLocalApplicationRuntime(
     publishing,
     automations,
     background,
+    objects,
+    chatbots,
   };
   await migratePublishingModel(runtime);
+  await migrateChannelTemplates(runtime);
   await migrateRunRecords(runtime);
   await recoverBackgroundJobs({
     jobs,

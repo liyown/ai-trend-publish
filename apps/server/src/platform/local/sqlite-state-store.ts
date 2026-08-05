@@ -29,10 +29,24 @@ import {
   type RunListFilter,
   type RunStore,
 } from "@trendpublish/runtime";
-import type { RunActivity, RunRecord, RunSession } from "@trendpublish/contracts";
+import type {
+  ChatArtifact,
+  ChatContextCheckpoint,
+  ChatEvent,
+  ChatSession,
+  ChatTurnRecord,
+  RunActivity,
+  RunRecord,
+  RunSession,
+} from "@trendpublish/contracts";
+import type {
+  ChatSessionFilter,
+  ChatStore,
+  NewChatEvent,
+} from "../../application/chatbot-store.ts";
 
-const SCHEMA_FILES = ["0001_modular_runtime.sql", "0002_react_runs.sql"].map((file) =>
-  resolve(import.meta.dirname, "../../../../../migrations", file),
+const SCHEMA_FILES = ["0001_modular_runtime.sql", "0002_react_runs.sql", "0003_chatbot.sql"].map(
+  (file) => resolve(import.meta.dirname, "../../../../../migrations", file),
 );
 
 export class SQLiteStateStore implements WorkspaceRepository {
@@ -564,6 +578,263 @@ export class SQLiteStateStore implements WorkspaceRepository {
         record.updatedAt,
       );
   }
+
+  createChatSession(session: ChatSession): Promise<ChatSession> {
+    this.db
+      .prepare(
+        `INSERT INTO chat_sessions
+         (id, profile_id, status, subject_kind, subject_id, revision, session_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        session.id,
+        session.profileId,
+        session.status,
+        session.subject.kind,
+        session.subject.id ?? null,
+        session.revision,
+        JSON.stringify(session),
+        session.createdAt,
+        session.updatedAt,
+      );
+    return Promise.resolve(structuredClone(session));
+  }
+
+  getChatSession(id: string): Promise<ChatSession | null> {
+    const row = this.db.prepare("SELECT session_json FROM chat_sessions WHERE id = ?").get(id) as
+      | { session_json: string }
+      | undefined;
+    return Promise.resolve(row ? parseJson(row.session_json) : null);
+  }
+
+  listChatSessions(filter: ChatSessionFilter = {}, limit = 50, offset = 0): Promise<ChatSession[]> {
+    const { where, values } = chatSessionWhere(filter);
+    const rows = this.db
+      .prepare(
+        `SELECT session_json FROM chat_sessions ${where} ORDER BY updated_at DESC LIMIT ? OFFSET ?`,
+      )
+      .all(...values, limit, offset) as Array<{ session_json: string }>;
+    return Promise.resolve(rows.map((row) => parseJson<ChatSession>(row.session_json)));
+  }
+
+  countChatSessions(filter: ChatSessionFilter = {}): Promise<number> {
+    const { where, values } = chatSessionWhere(filter);
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS total FROM chat_sessions ${where}`)
+      .get(...values) as {
+      total: number;
+    };
+    return Promise.resolve(row.total);
+  }
+
+  updateChatSession(session: ChatSession): Promise<ChatSession> {
+    const result = this.db
+      .prepare(
+        `UPDATE chat_sessions SET status = ?, subject_kind = ?, subject_id = ?, revision = ?,
+           session_json = ?, updated_at = ? WHERE id = ? AND revision = ?`,
+      )
+      .run(
+        session.status,
+        session.subject.kind,
+        session.subject.id ?? null,
+        session.revision,
+        JSON.stringify(session),
+        session.updatedAt,
+        session.id,
+        session.revision - 1,
+      );
+    if (!result.changes) throw new Error("ChatBot 会话已被其他操作更新");
+    return Promise.resolve(structuredClone(session));
+  }
+
+  deleteChatSession(id: string): Promise<boolean> {
+    this.db.prepare("DELETE FROM chat_context_checkpoints WHERE session_id = ?").run(id);
+    this.db.prepare("DELETE FROM chat_turns WHERE session_id = ?").run(id);
+    this.db.prepare("DELETE FROM chat_artifacts WHERE session_id = ?").run(id);
+    this.db.prepare("DELETE FROM chat_events WHERE session_id = ?").run(id);
+    this.db.prepare("DELETE FROM chat_event_sequences WHERE session_id = ?").run(id);
+    return Promise.resolve(
+      this.db.prepare("DELETE FROM chat_sessions WHERE id = ?").run(id).changes > 0,
+    );
+  }
+
+  appendChatEvent(input: NewChatEvent): Promise<ChatEvent> {
+    const sequence = (
+      this.db
+        .prepare(
+          `INSERT INTO chat_event_sequences(session_id, last_sequence) VALUES (?, 1)
+           ON CONFLICT(session_id) DO UPDATE SET last_sequence = last_sequence + 1
+           RETURNING last_sequence`,
+        )
+        .get(input.sessionId) as { last_sequence: number }
+    ).last_sequence;
+    const event: ChatEvent = {
+      ...structuredClone(input),
+      id: `chat-event-${crypto.randomUUID()}`,
+      sequence,
+    };
+    this.db
+      .prepare(
+        `INSERT INTO chat_events(id, session_id, sequence, type, event_json, occurred_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        event.id,
+        event.sessionId,
+        event.sequence,
+        event.type,
+        JSON.stringify(event),
+        event.occurredAt,
+      );
+    return Promise.resolve(structuredClone(event));
+  }
+
+  listChatEvents(
+    sessionId: string,
+    options: { afterSequence?: number; beforeSequence?: number; limit?: number } = {},
+  ): Promise<ChatEvent[]> {
+    const limit = Math.max(1, Math.min(options.limit ?? 100, 200));
+    const rows = options.beforeSequence
+      ? (
+          this.db
+            .prepare(
+              `SELECT event_json FROM chat_events WHERE session_id = ? AND sequence > ? AND sequence < ?
+             ORDER BY sequence DESC LIMIT ?`,
+            )
+            .all(sessionId, options.afterSequence ?? 0, options.beforeSequence, limit) as Array<{
+            event_json: string;
+          }>
+        ).reverse()
+      : options.afterSequence !== undefined
+        ? (this.db
+            .prepare(
+              `SELECT event_json FROM chat_events WHERE session_id = ? AND sequence > ?
+               ORDER BY sequence ASC LIMIT ?`,
+            )
+            .all(sessionId, options.afterSequence ?? 0, limit) as Array<{ event_json: string }>)
+        : (
+            this.db
+              .prepare(
+                `SELECT event_json FROM chat_events WHERE session_id = ?
+               ORDER BY sequence DESC LIMIT ?`,
+              )
+              .all(sessionId, limit) as Array<{ event_json: string }>
+          ).reverse();
+    return Promise.resolve(rows.map((row) => parseJson<ChatEvent>(row.event_json)));
+  }
+
+  createChatArtifact(artifact: ChatArtifact): Promise<ChatArtifact> {
+    const existing = this.db
+      .prepare("SELECT artifact_json FROM chat_artifacts WHERE session_id = ? AND checksum = ?")
+      .get(artifact.sessionId, artifact.checksum) as { artifact_json: string } | undefined;
+    if (existing) return Promise.resolve(parseJson(existing.artifact_json));
+    this.db
+      .prepare(
+        `INSERT INTO chat_artifacts
+         (id, session_id, ordinal, checksum, status, artifact_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        artifact.id,
+        artifact.sessionId,
+        artifact.ordinal,
+        artifact.checksum,
+        artifact.status,
+        JSON.stringify(artifact),
+        artifact.createdAt,
+        artifact.updatedAt,
+      );
+    return Promise.resolve(structuredClone(artifact));
+  }
+
+  getChatArtifact(id: string): Promise<ChatArtifact | null> {
+    const row = this.db.prepare("SELECT artifact_json FROM chat_artifacts WHERE id = ?").get(id) as
+      | { artifact_json: string }
+      | undefined;
+    return Promise.resolve(row ? parseJson(row.artifact_json) : null);
+  }
+
+  findChatArtifactByChecksum(sessionId: string, checksum: string): Promise<ChatArtifact | null> {
+    const row = this.db
+      .prepare("SELECT artifact_json FROM chat_artifacts WHERE session_id = ? AND checksum = ?")
+      .get(sessionId, checksum) as { artifact_json: string } | undefined;
+    return Promise.resolve(row ? parseJson(row.artifact_json) : null);
+  }
+
+  listChatArtifacts(sessionId: string): Promise<ChatArtifact[]> {
+    const rows = this.db
+      .prepare("SELECT artifact_json FROM chat_artifacts WHERE session_id = ? ORDER BY ordinal ASC")
+      .all(sessionId) as Array<{ artifact_json: string }>;
+    return Promise.resolve(rows.map((row) => parseJson(row.artifact_json)));
+  }
+
+  updateChatArtifact(artifact: ChatArtifact): Promise<ChatArtifact> {
+    const result = this.db
+      .prepare(
+        "UPDATE chat_artifacts SET status = ?, artifact_json = ?, updated_at = ? WHERE id = ?",
+      )
+      .run(artifact.status, JSON.stringify(artifact), artifact.updatedAt, artifact.id);
+    if (!result.changes) throw new Error(`ChatBot 候选不存在：${artifact.id}`);
+    return Promise.resolve(structuredClone(artifact));
+  }
+
+  createChatTurn(turn: ChatTurnRecord): Promise<ChatTurnRecord> {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO chat_turns
+         (id, session_id, client_turn_id, status, turn_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        turn.id,
+        turn.sessionId,
+        turn.clientTurnId,
+        turn.status,
+        JSON.stringify(turn),
+        turn.createdAt,
+        turn.updatedAt,
+      );
+    return this.getChatTurnByClientId(turn.sessionId, turn.clientTurnId).then((stored) => stored!);
+  }
+
+  getChatTurnByClientId(sessionId: string, clientTurnId: string): Promise<ChatTurnRecord | null> {
+    const row = this.db
+      .prepare("SELECT turn_json FROM chat_turns WHERE session_id = ? AND client_turn_id = ?")
+      .get(sessionId, clientTurnId) as { turn_json: string } | undefined;
+    return Promise.resolve(row ? parseJson(row.turn_json) : null);
+  }
+
+  updateChatTurn(turn: ChatTurnRecord): Promise<ChatTurnRecord> {
+    const result = this.db
+      .prepare("UPDATE chat_turns SET status = ?, turn_json = ?, updated_at = ? WHERE id = ?")
+      .run(turn.status, JSON.stringify(turn), turn.updatedAt, turn.id);
+    if (!result.changes) throw new Error(`ChatBot Turn 不存在：${turn.id}`);
+    return Promise.resolve(structuredClone(turn));
+  }
+
+  getChatCheckpoint(sessionId: string): Promise<ChatContextCheckpoint | null> {
+    const row = this.db
+      .prepare("SELECT checkpoint_json FROM chat_context_checkpoints WHERE session_id = ?")
+      .get(sessionId) as { checkpoint_json: string } | undefined;
+    return Promise.resolve(row ? parseJson(row.checkpoint_json) : null);
+  }
+
+  saveChatCheckpoint(checkpoint: ChatContextCheckpoint): Promise<ChatContextCheckpoint> {
+    this.db
+      .prepare(
+        `INSERT INTO chat_context_checkpoints(session_id, through_sequence, checkpoint_json, created_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(session_id) DO UPDATE SET through_sequence = excluded.through_sequence,
+           checkpoint_json = excluded.checkpoint_json, created_at = excluded.created_at`,
+      )
+      .run(
+        checkpoint.sessionId,
+        checkpoint.throughSequence,
+        JSON.stringify(checkpoint),
+        checkpoint.createdAt,
+      );
+    return Promise.resolve(structuredClone(checkpoint));
+  }
 }
 
 export function asConnectionStore(store: SQLiteStateStore): ConnectionStore {
@@ -625,6 +896,31 @@ export function asRunStore(store: SQLiteStateStore): RunStore {
   };
 }
 
+export function asChatStore(store: SQLiteStateStore): ChatStore {
+  return {
+    createSession: (session) => store.createChatSession(session),
+    getSession: (id) => store.getChatSession(id),
+    listSessions: (filter, limit, offset) => store.listChatSessions(filter, limit, offset),
+    countSessions: (filter) => store.countChatSessions(filter),
+    updateSession: (session) => store.updateChatSession(session),
+    deleteSession: (id) => store.deleteChatSession(id),
+    appendEvent: (event) => store.appendChatEvent(event),
+    listEvents: (sessionId, options) => store.listChatEvents(sessionId, options),
+    createArtifact: (artifact) => store.createChatArtifact(artifact),
+    getArtifact: (id) => store.getChatArtifact(id),
+    findArtifactByChecksum: (sessionId, checksum) =>
+      store.findChatArtifactByChecksum(sessionId, checksum),
+    listArtifacts: (sessionId) => store.listChatArtifacts(sessionId),
+    updateArtifact: (artifact) => store.updateChatArtifact(artifact),
+    createTurn: (turn) => store.createChatTurn(turn),
+    getTurnByClientId: (sessionId, clientTurnId) =>
+      store.getChatTurnByClientId(sessionId, clientTurnId),
+    updateTurn: (turn) => store.updateChatTurn(turn),
+    getCheckpoint: (sessionId) => store.getChatCheckpoint(sessionId),
+    saveCheckpoint: (checkpoint) => store.saveChatCheckpoint(checkpoint),
+  };
+}
+
 function decideTaskClaim<T>(current: TaskRecord<T> | null, input: TaskClaimInput): TaskClaim<T> {
   if (current && (current.fingerprint !== input.fingerprint || current.version !== input.version)) {
     return { kind: TaskClaimKind.Conflict, record: current };
@@ -674,4 +970,26 @@ function parseJson<T = unknown>(value: string): T {
 
 function activityKey(activity: NewRunActivity): string {
   return `${activity.sessionId}:${activity.taskId ?? activity.kind}:${activity.attempt ?? 1}`;
+}
+
+function chatSessionWhere(filter: ChatSessionFilter): { where: string; values: string[] } {
+  const clauses: string[] = [];
+  const values: string[] = [];
+  if (filter.profileId) {
+    clauses.push("profile_id = ?");
+    values.push(filter.profileId);
+  }
+  if (filter.subjectKind) {
+    clauses.push("subject_kind = ?");
+    values.push(filter.subjectKind);
+  }
+  if (filter.subjectId) {
+    clauses.push("subject_id = ?");
+    values.push(filter.subjectId);
+  }
+  if (filter.status) {
+    clauses.push("status = ?");
+    values.push(filter.status);
+  }
+  return { where: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "", values };
 }

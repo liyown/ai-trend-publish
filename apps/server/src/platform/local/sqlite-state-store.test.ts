@@ -6,7 +6,14 @@ import { test } from "vite-plus/test";
 import { RunKind, RunTriggerKind } from "@trendpublish/contracts";
 import { createWorkspaceEntity } from "@trendpublish/core/workspace";
 import { createJob, RunManager, RuntimeEventHub } from "@trendpublish/runtime";
-import { asJobStore, asRunStore, asTaskStore, SQLiteStateStore } from "./sqlite-state-store.ts";
+import {
+  asChatStore,
+  asJobStore,
+  asRunStore,
+  asTaskStore,
+  SQLiteStateStore,
+} from "./sqlite-state-store.ts";
+import { ChatSessionStatus } from "@trendpublish/contracts";
 
 test("SQLite state survives restart and persists unknown unsafe outcomes", async () => {
   const directory = await mkdtemp(join(tmpdir(), "trendpublish-state-"));
@@ -132,6 +139,45 @@ test("SQLite run activities update in place and survive restart", async () => {
     equal(activities[0]?.status, "succeeded");
     equal(JSON.stringify(activities[0]?.output), JSON.stringify({ count: 3 }));
     equal(await asRunStore(reopened).getSchemaVersion?.("react-run-records"), "1");
+    reopened.close();
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("SQLite ChatBot sessions, events and artifacts survive restart", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "trendpublish-chat-state-"));
+  const databasePath = join(directory, "state.sqlite3");
+  try {
+    const first = new SQLiteStateStore(databasePath);
+    await first.ensureSchema();
+    const chats = asChatStore(first);
+    const now = "2026-08-05T00:00:00.000Z";
+    await chats.createSession({
+      id: "chat-1",
+      profileId: "test/chat",
+      profileVersion: "1",
+      title: "测试",
+      status: ChatSessionStatus.Active,
+      subject: { kind: "test" },
+      context: {},
+      revision: 1,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await chats.appendEvent({
+      sessionId: "chat-1",
+      type: "user_message",
+      content: "持久消息",
+      occurredAt: now,
+    });
+    first.close();
+
+    const reopened = new SQLiteStateStore(databasePath);
+    await reopened.ensureSchema();
+    const restored = asChatStore(reopened);
+    equal((await restored.getSession("chat-1"))?.title, "测试");
+    equal((await restored.listEvents("chat-1"))[0]?.content, "持久消息");
     reopened.close();
   } finally {
     await rm(directory, { recursive: true, force: true });

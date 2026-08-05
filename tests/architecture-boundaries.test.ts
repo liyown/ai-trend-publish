@@ -94,6 +94,7 @@ test("packages expose only named public entry points", async () => {
     "packages/publishing/package.json",
     "packages/core/package.json",
     "packages/ops/package.json",
+    "packages/storage/package.json",
     "apps/server/package.json",
   ]) {
     const manifest = JSON.parse(await readFile(packageJson, "utf8")) as {
@@ -145,6 +146,10 @@ test("cross-package imports use stable public entry points", async () => {
     "@trendpublish/ops/print-relay-systemd",
     "@trendpublish/publishing",
     "@trendpublish/runtime",
+    "@trendpublish/storage",
+    "@trendpublish/storage/cloudflare",
+    "@trendpublish/storage/local",
+    "@trendpublish/storage/s3",
     "@trendpublish/server/local-state",
     "@trendpublish/server/server",
   ]);

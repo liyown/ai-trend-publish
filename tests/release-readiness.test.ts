@@ -4,7 +4,7 @@ import { assertEquals } from "@trendpublish/core/test";
 
 test("fresh deployments include modular runtime and ReAct run migrations", async () => {
   const migrations = (await readdir("migrations")).filter((file) => file.endsWith(".sql"));
-  assertEquals(migrations, ["0001_modular_runtime.sql", "0002_react_runs.sql"]);
+  assertEquals(migrations, ["0001_modular_runtime.sql", "0002_react_runs.sql", "0003_chatbot.sql"]);
   const schema = (
     await Promise.all(migrations.map((migration) => readFile(`migrations/${migration}`, "utf8")))
   ).join("\n");
@@ -19,6 +19,11 @@ test("fresh deployments include modular runtime and ReAct run migrations", async
     "runtime_run_activities",
     "runtime_run_activity_sequences",
     "internal_schema_versions",
+    "chat_sessions",
+    "chat_events",
+    "chat_artifacts",
+    "chat_turns",
+    "chat_context_checkpoints",
   ]) {
     assertEquals(schema.includes(table), true, `${table} missing from schema`);
   }
@@ -51,12 +56,14 @@ test("package graph and aliases contain no removed architecture", async () => {
   }
 });
 
-test("Cloudflare uses D1 and does not provision the retired workflow storage stack", async () => {
+test("Cloudflare uses D1 and private R2 without the retired workflow storage stack", async () => {
   const config = await readFile("wrangler.jsonc", "utf8");
   assertEquals(config.includes('"d1_databases"'), true);
   assertEquals(config.includes('"workflows"'), false);
   assertEquals(config.includes('"kv_namespaces"'), false);
-  assertEquals(config.includes('"r2_buckets"'), false);
+  assertEquals(config.includes('"r2_buckets"'), true);
+  assertEquals(config.includes('"binding": "ARTICLE_OBJECTS"'), true);
+  assertEquals(config.includes('"bucket_name": "trendpublish-objects"'), true);
 });
 
 test("temporary outputs are ignored and no generated type cache is required", async () => {

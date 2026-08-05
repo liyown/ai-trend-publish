@@ -6,8 +6,16 @@ import {
   MemoryConnectionStore,
   MemoryCredentialStore,
   createBuiltInConnectorRegistry,
+  type ChatClient,
 } from "@trendpublish/connectors";
-import { ChannelId, ContentPlanTemplateId, WorkspaceKind } from "@trendpublish/contracts";
+import {
+  ChannelId,
+  ChatEventType,
+  ChatSessionStatus,
+  ContentPlanTemplateId,
+  WorkspaceKind,
+  type JsonObject,
+} from "@trendpublish/contracts";
 import { assert, assertEquals } from "@trendpublish/core/test";
 import { createWorkspaceEntity, MemoryWorkspaceRepository } from "@trendpublish/core/workspace";
 import {
@@ -31,6 +39,13 @@ import {
 } from "@trendpublish/publishing";
 import type { ApplicationRuntime } from "../application/runtime.ts";
 import type { AppVariables, HttpDeps } from "./deps.ts";
+import { MemoryObjectStorage } from "@trendpublish/storage";
+import {
+  ChatbotApplication,
+  ChatbotProfileRegistry,
+  type ChatbotProfile,
+} from "../application/chatbot.ts";
+import { MemoryChatStore } from "../application/chatbot-store.ts";
 
 const API_KEY = "test-key-12345";
 
@@ -61,6 +76,8 @@ function buildTestDeps(overrides: Partial<ApplicationRuntime> = {}): HttpDeps {
     publishing: {} as never,
     automations: {} as never,
     background: new InProcessBackgroundTasks(),
+    objects: new MemoryObjectStorage(),
+    chatbots: new ChatbotApplication(new MemoryChatStore(), new ChatbotProfileRegistry(), events),
     ...overrides,
   };
   return {
@@ -308,6 +325,12 @@ test("publication session preview exposes complete safe HTML and its selected co
   });
   const fullHtml = `<section>${"完整微信正文".repeat(180)}<img src="asset://cover-image"></section>`;
   const coverSource = "data:image/png;base64,aW1hZ2U=";
+  await runtime.objects.put({
+    key: "assets/preview-cover.png",
+    body: new TextEncoder().encode("image"),
+    contentType: "image/png",
+    metadata: { internal: "must-not-leak" },
+  });
   await runtime.tasks.succeed(
     job.id,
     taskId,
@@ -319,7 +342,7 @@ test("publication session preview exposes complete safe HTML and its selected co
         {
           id: "cover-image",
           mediaType: "image",
-          source: { uri: coverSource },
+          source: { uri: "object://assets/preview-cover.png" },
           mimeType: "image/png",
           checksum: "cover-checksum",
           alt: "渠道封面",
@@ -352,6 +375,7 @@ test("publication session preview exposes complete safe HTML and its selected co
     mimeType: "image/png",
   });
   assert(!JSON.stringify(body).includes("must-not-leak"));
+  assert(!JSON.stringify(body).includes("object://"));
 });
 
 test("content package context resolves its generation run and later publication runs", async () => {
@@ -404,6 +428,38 @@ test("content package context resolves its generation run and later publication 
     body.publicationRuns.map((run) => run.id),
     [publicationRun.id],
   );
+});
+
+test("content packages expose a paginated list contract", async () => {
+  const deps = buildTestDeps();
+  const runtime = await deps.getRuntime();
+  for (let index = 0; index < 23; index++) {
+    await runtime.workspace.save(
+      WorkspaceKind.ContentPackage,
+      createWorkspaceEntity({
+        id: `package-page-${index}`,
+        jobId: `job-page-${index}`,
+        planId: "plan-page",
+        contentPackage: { schemaVersion: "content-package.v5" },
+      }) as never,
+    );
+  }
+
+  const response = await createHttpApp(deps).request("/api/content-packages?page=2&pageSize=10", {
+    headers: auth,
+  });
+  const body = (await response.json()) as {
+    items: Array<{ id: string }>;
+    total: number;
+    page: number;
+    pageSize: number;
+  };
+
+  assertEquals(response.status, 200);
+  assertEquals(body.items.length, 10);
+  assertEquals(body.total, 23);
+  assertEquals(body.page, 2);
+  assertEquals(body.pageSize, 10);
 });
 
 test("article resume returns the claimed running job before background execution", async () => {
@@ -724,6 +780,111 @@ test("connections are web-managed and never return credentials", async () => {
   assertEquals((body.connection.credentialState as Record<string, boolean>).apiKey, true);
 });
 
+test("connections paginate while keeping the safe connector catalog complete", async () => {
+  const deps = buildTestDeps();
+  const runtime = await deps.getRuntime();
+  for (let index = 0; index < 105; index++) {
+    await runtime.connectionManager.save({
+      id: `connection-page-${index}`,
+      connectorId: "openai-compatible",
+      name: `模型连接 ${index}`,
+      enabled: true,
+      settings: { baseUrl: "https://api.example.com/v1", model: "example-chat" },
+      credentials: { apiKey: `secret-${index}` },
+    });
+  }
+
+  const response = await createHttpApp(deps).request("/api/connections?page=1&pageSize=500", {
+    headers: auth,
+  });
+  const body = (await response.json()) as {
+    definitions: Array<{ id: string }>;
+    items: Array<Record<string, unknown>>;
+    total: number;
+    page: number;
+    pageSize: number;
+  };
+
+  assertEquals(response.status, 200);
+  assertEquals(body.items.length, 100);
+  assertEquals(body.total, 105);
+  assertEquals(body.page, 1);
+  assertEquals(body.pageSize, 100);
+  assert(body.definitions.some((definition) => definition.id === "openai-compatible"));
+  assert(body.items.every((connection) => !("credentials" in connection)));
+});
+
+test("channel accounts expose paginated public account views", async () => {
+  const deps = buildTestDeps();
+  const runtime = await deps.getRuntime();
+  for (let index = 0; index < 21; index++) {
+    await runtime.workspace.save(
+      WorkspaceKind.ChannelAccount,
+      createWorkspaceEntity({
+        id: `account-page-${index}`,
+        name: `公众号 ${index}`,
+        enabled: true,
+        channel: ChannelId.WeixinOfficialAccount,
+        connectionId: `missing-managed-connection-${index}`,
+        connectorId: ChannelId.WeixinOfficialAccount,
+        settings: {},
+        credentialState: { appId: true, appSecret: true },
+      }),
+    );
+  }
+
+  const response = await createHttpApp(deps).request("/api/channel-accounts?page=2&pageSize=20", {
+    headers: auth,
+  });
+  const body = (await response.json()) as {
+    items: Array<Record<string, unknown>>;
+    total: number;
+    page: number;
+    pageSize: number;
+  };
+
+  assertEquals(response.status, 200);
+  assertEquals(body.items.length, 1);
+  assertEquals(body.total, 21);
+  assertEquals(body.page, 2);
+  assertEquals(body.pageSize, 20);
+  assertEquals(body.items[0]?.enabled, false);
+  assert(body.items.every((account) => !("credentials" in account)));
+});
+
+test("channel accounts paginate within the selected channel", async () => {
+  const deps = buildTestDeps();
+  const runtime = await deps.getRuntime();
+  for (let index = 0; index < 3; index++) {
+    await runtime.workspace.save(
+      WorkspaceKind.ChannelAccount,
+      createWorkspaceEntity({
+        id: `filtered-account-${index}`,
+        name: `筛选账号 ${index}`,
+        enabled: true,
+        channel: index === 2 ? "another-channel" : ChannelId.WeixinOfficialAccount,
+        connectionId: `filtered-connection-${index}`,
+        connectorId: ChannelId.WeixinOfficialAccount,
+        settings: {},
+        credentialState: {},
+      }),
+    );
+  }
+
+  const response = await createHttpApp(deps).request(
+    `/api/channel-accounts?channel=${ChannelId.WeixinOfficialAccount}&page=1&pageSize=20`,
+    { headers: auth },
+  );
+  const body = (await response.json()) as {
+    items: Array<{ channel: string }>;
+    total: number;
+  };
+
+  assertEquals(response.status, 200);
+  assertEquals(body.total, 2);
+  assert(body.items.every((account) => account.channel === ChannelId.WeixinOfficialAccount));
+});
+
 test("channel account connection tests reuse the managed connection without exposing secrets", async () => {
   const checked: Array<{ id: string; connectorId: string; credentials?: unknown }> = [];
   const deps = buildTestDeps({
@@ -844,6 +1005,137 @@ test("channel accounts reference eligible generic connectors as publisher tools"
     }),
   });
   assertEquals(rejected.status, 400);
+});
+
+test("ChatBot HTTP API supports catalog, paginated history, Turn SSE, preview and confirm", async () => {
+  const store = new MemoryChatStore();
+  const events = new RuntimeEventHub();
+  const chatbots = new ChatbotApplication(
+    store,
+    new ChatbotProfileRegistry([httpChatbotProfile()]),
+    events,
+    () => new Date("2026-08-05T08:00:00.000Z"),
+  );
+  const app = createHttpApp(buildTestDeps({ events, chatbots }));
+
+  const catalogResponse = await app.request("/api/chatbot-profiles/test%2Fhttp", {
+    headers: auth,
+  });
+  const catalog = (await catalogResponse.json()) as {
+    id: string;
+    version: string;
+    ready: boolean;
+  };
+  assertEquals(catalogResponse.status, 200);
+  assertEquals(catalog.id, "test/http");
+  assertEquals(catalog.version, "1");
+  assertEquals(catalog.ready, true);
+
+  const createResponse = await app.request("/api/chat-sessions", {
+    method: "POST",
+    headers: { ...auth, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      profileId: "test/http",
+      context: { subjectId: "template-http", method: "style" },
+    }),
+  });
+  const created = (await createResponse.json()) as { session: { id: string; status: string } };
+  assertEquals(createResponse.status, 201);
+  assertEquals(created.session.status, ChatSessionStatus.Active);
+
+  const listResponse = await app.request(
+    "/api/chat-sessions?profileId=test%2Fhttp&subjectKind=template&page=1&pageSize=1",
+    { headers: auth },
+  );
+  const listed = (await listResponse.json()) as {
+    items: unknown[];
+    total: number;
+    pageSize: number;
+  };
+  assertEquals(listResponse.status, 200);
+  assertEquals(listed.total, 1);
+  assertEquals(listed.items.length, 1);
+  assertEquals(listed.pageSize, 1);
+
+  const turnResponse = await app.request(`/api/chat-sessions/${created.session.id}/turns`, {
+    method: "POST",
+    headers: { ...auth, "Content-Type": "application/json", Accept: "text/event-stream" },
+    body: JSON.stringify({ clientTurnId: "http-turn-1", message: "先正常聊聊" }),
+  });
+  const turnStream = await turnResponse.text();
+  assertEquals(turnResponse.status, 200);
+  assert(turnResponse.headers.get("Content-Type")?.startsWith("text/event-stream"));
+  assert(turnStream.includes('"type":"assistant.delta"'));
+  assert(turnStream.includes("仅在 SSE 中出现"));
+  assert(turnStream.includes('"type":"completed"'));
+
+  const timelineResponse = await app.request(
+    `/api/chat-sessions/${created.session.id}/timeline?limit=20`,
+    { headers: auth },
+  );
+  const timeline = (await timelineResponse.json()) as {
+    events: Array<{ type: string; content?: string; sequence: number }>;
+  };
+  assertEquals(timelineResponse.status, 200);
+  assertEquals(
+    timeline.events.map((event) => event.type),
+    [ChatEventType.UserMessage, ChatEventType.AssistantMessage],
+  );
+  assert(!JSON.stringify(timeline).includes("仅在 SSE 中出现"));
+
+  const eventResponse = await app.request(
+    `/api/chat-sessions/${created.session.id}/events?afterSequence=1`,
+    { headers: auth },
+  );
+  const eventReader = eventResponse.body!.getReader();
+  const replayFrame = new TextDecoder().decode((await eventReader.read()).value);
+  await eventReader.cancel();
+  assert(replayFrame.includes("event: event"));
+  assert(replayFrame.includes("id: 2"));
+
+  const artifactResponse = await app.request(`/api/chat-sessions/${created.session.id}/turns`, {
+    method: "POST",
+    headers: { ...auth, "Content-Type": "application/json", Accept: "text/event-stream" },
+    body: JSON.stringify({ clientTurnId: "http-turn-2", message: "生成候选" }),
+  });
+  assert((await artifactResponse.text()).includes('"type":"artifact"'));
+  const sessionResponse = await app.request(`/api/chat-sessions/${created.session.id}`, {
+    headers: auth,
+  });
+  const detail = (await sessionResponse.json()) as {
+    session: { currentArtifactId?: string };
+    artifacts: Array<{ id: string }>;
+  };
+  const artifactId = detail.session.currentArtifactId!;
+  assertEquals(detail.artifacts.length, 1);
+
+  const previewResponse = await app.request(
+    `/api/chat-sessions/${created.session.id}/artifacts/${artifactId}/preview`,
+    {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ contentPackageId: "package-http" }),
+    },
+  );
+  const previewed = (await previewResponse.json()) as {
+    artifact: { preview?: { receipt: string } };
+  };
+  assertEquals(previewResponse.status, 200);
+  assert(previewed.artifact.preview?.receipt);
+
+  const confirmResponse = await app.request(
+    `/api/chat-sessions/${created.session.id}/artifacts/${artifactId}/confirm`,
+    {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ receipt: previewed.artifact.preview!.receipt, name: "HTTP 模板" }),
+    },
+  );
+  const confirmed = (await confirmResponse.json()) as {
+    artifact: { confirmation?: { entityVersionId: string } };
+  };
+  assertEquals(confirmResponse.status, 200);
+  assertEquals(confirmed.artifact.confirmation?.entityVersionId, "template-version-http");
 });
 
 test("content identities use optimistic revisions", async () => {
@@ -1063,4 +1355,97 @@ function testChannels(): ChannelRegistry {
       adapters: [adapter],
     },
   ]);
+}
+
+function httpChatbotProfile(): ChatbotProfile {
+  const model: ChatClient = {
+    async complete(input, context) {
+      const latest = [...input.messages]
+        .reverse()
+        .find((message) => message.role === "user")?.content;
+      if (latest?.includes("生成候选")) {
+        return {
+          content: "候选已经生成，可以继续修改。",
+          toolCalls: [
+            {
+              id: "artifact-http",
+              name: "propose_http_artifact",
+              arguments: JSON.stringify({ prompt: "HTTP 固定排版要求" }),
+            },
+          ],
+        };
+      }
+      context?.onEvent?.({ type: "response.started", model: "http-test" });
+      context?.onEvent?.({
+        type: "response.delta",
+        delta: "仅在 SSE 中出现",
+        accumulatedCharacters: 10,
+      });
+      context?.onEvent?.({
+        type: "response.completed",
+        model: "http-test",
+        accumulatedCharacters: 6,
+      });
+      return { content: "完整回复" };
+    },
+  };
+  return {
+    id: "test/http",
+    version: "1",
+    name: "HTTP ChatBot",
+    description: "HTTP 契约测试",
+    artifactKinds: ["http-template"],
+    initializationSchema: { type: "object" },
+    budget: { maxTurns: 8 },
+    async validateContext(input) {
+      return {
+        title: "HTTP 会话",
+        subject: {
+          kind: "template",
+          id: typeof input.subjectId === "string" ? input.subjectId : "",
+        },
+        context: structuredClone(input),
+      };
+    },
+    async readiness() {
+      return { ready: true, missingCapabilities: [] };
+    },
+    async resolveModel() {
+      return model;
+    },
+    systemPrompt() {
+      return "正常对话并按需生成候选";
+    },
+    async tools() {
+      return [];
+    },
+    artifactInterrupt: {
+      name: "propose_http_artifact",
+      description: "提交候选",
+      inputSchema: { type: "object" },
+      parse(value) {
+        return {
+          kind: "http-template",
+          schemaVersion: "http-template.v1",
+          payload: { prompt: typeof value.prompt === "string" ? value.prompt : "" },
+        };
+      },
+    },
+    async preview() {
+      return {
+        content: { html: "<p>content</p>" },
+        coverage: { html: "<p>coverage</p>" },
+      };
+    },
+    async confirm() {
+      return {
+        entityId: "template-http",
+        entityVersionId: "template-version-http",
+        result: {
+          templateId: "template-http",
+          versionId: "template-version-http",
+        } as JsonObject,
+      };
+    },
+  };
 }

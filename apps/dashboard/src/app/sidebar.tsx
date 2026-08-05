@@ -29,7 +29,7 @@ export function ProductSidebar({
       className={cn(
         "fixed inset-y-0 left-0 z-40 w-[288px] max-w-[calc(100vw-20px)] -translate-x-full overflow-hidden border-r border-[var(--border)] bg-[var(--surface)] shadow-xl transition-[transform,width]",
         "lg:inset-y-2 lg:left-2 lg:translate-x-0 lg:rounded-[var(--radius-lg)] lg:border lg:border-[color-mix(in_srgb,var(--border)_82%,transparent)] lg:shadow-[var(--shadow-card)]",
-        collapsed ? "lg:w-[72px]" : "lg:w-[252px]",
+        collapsed ? "lg:w-[72px]" : "lg:w-[220px]",
         open && "translate-x-0",
       )}
     >
@@ -114,7 +114,7 @@ export function ProductSidebar({
                         <motion.span
                           layoutId="nav-active-bg"
                           aria-hidden
-                          className="absolute inset-0 rounded-[10px] border-l-2 border-[var(--accent)] bg-[var(--surface-3)]"
+                          className="absolute inset-0 rounded-[10px] border-l border-[var(--accent)] bg-[var(--surface-3)]"
                           transition={{ type: "spring", stiffness: 380, damping: 32 }}
                         />
                       )}

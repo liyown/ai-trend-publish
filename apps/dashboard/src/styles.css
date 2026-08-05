@@ -479,10 +479,14 @@ input[type="radio"] {
   animation: dialog-overlay-out var(--motion-fast) var(--ease-standard) both;
 }
 
-.dialog-content-motion {
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
+.dialog-positioner {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  pointer-events: none;
 }
 
 .dialog-content-motion[data-state="open"] {
@@ -644,22 +648,22 @@ input[type="radio"] {
 @keyframes dialog-content-in {
   from {
     opacity: 0;
-    transform: translate(-50%, calc(-50% + 8px)) scale(0.985);
+    transform: translateY(8px) scale(0.985);
   }
   to {
     opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
+    transform: translateY(0) scale(1);
   }
 }
 
 @keyframes dialog-content-out {
   from {
     opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
+    transform: translateY(0) scale(1);
   }
   to {
     opacity: 0;
-    transform: translate(-50%, calc(-50% + 4px)) scale(0.99);
+    transform: translateY(4px) scale(0.99);
   }
 }
 

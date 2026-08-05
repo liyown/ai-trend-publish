@@ -3,11 +3,14 @@ import { Badge } from "#components/ui/badge.tsx";
 import { Button } from "#components/ui/button.tsx";
 import { EmptyState } from "#components/product/empty-state.tsx";
 import { SetupObjectList } from "#components/product/setup-page-frame.tsx";
+import { DeleteConfirmationPopover } from "#components/product/delete-confirmation-popover.tsx";
 
 export function EntityList({
   title,
   description,
   action,
+  compact,
+  summary,
   empty,
   emptyTitle,
   emptyDescription,
@@ -18,6 +21,8 @@ export function EntityList({
   title: string;
   description: string;
   action?: React.ReactNode;
+  compact?: boolean;
+  summary?: React.ReactNode;
   empty?: boolean;
   emptyTitle?: string;
   emptyDescription?: string;
@@ -26,7 +31,13 @@ export function EntityList({
   children: React.ReactNode;
 }) {
   return (
-    <SetupObjectList title={title} description={description} action={action}>
+    <SetupObjectList
+      title={title}
+      description={description}
+      action={action}
+      compact={compact}
+      summary={summary}
+    >
       {empty ? (
         <EmptyState
           title={emptyTitle ?? "暂无内容"}
@@ -34,11 +45,9 @@ export function EntityList({
           action={emptyAction}
         />
       ) : (
-        <>
-          {children}
-          {pagination}
-        </>
+        children
       )}
+      {pagination}
     </SetupObjectList>
   );
 }
@@ -50,6 +59,7 @@ export function EntityRow({
   meta,
   onEdit,
   onDelete,
+  deleteDescription,
   children,
 }: {
   title: string;
@@ -57,7 +67,8 @@ export function EntityRow({
   status?: "ready" | "disabled" | "warning";
   meta?: React.ReactNode;
   onEdit?: () => void;
-  onDelete?: () => void;
+  onDelete?: () => unknown;
+  deleteDescription?: string;
   children?: React.ReactNode;
 }) {
   return (
@@ -84,9 +95,11 @@ export function EntityRow({
           </Button>
         ) : null}
         {onDelete ? (
-          <Button variant="ghost" onClick={onDelete}>
-            删除
-          </Button>
+          <DeleteConfirmationPopover
+            name={title}
+            description={deleteDescription}
+            onConfirm={onDelete}
+          />
         ) : null}
       </div>
     </div>

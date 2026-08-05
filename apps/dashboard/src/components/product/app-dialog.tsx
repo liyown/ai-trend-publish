@@ -16,6 +16,7 @@ interface AppDialogProps {
   description?: string;
   size?: "default" | "medium" | "wide";
   children: ReactNode;
+  contentClassName?: string;
 }
 
 const AppDialogFooterRootContext = createContext<HTMLElement | null>(null);
@@ -27,6 +28,7 @@ export function AppDialog({
   description,
   size = "default",
   children,
+  contentClassName,
 }: AppDialogProps) {
   const [footerRoot, setFooterRoot] = useState<HTMLDivElement | null>(null);
 
@@ -55,7 +57,10 @@ export function AppDialog({
           </DialogHeader>
           <div
             data-slot="app-dialog-content"
-            className="scrollbar-stable min-h-0 overflow-y-auto overscroll-contain bg-[var(--surface)] p-5"
+            className={cn(
+              "scrollbar-stable min-h-0 overflow-y-auto overscroll-contain bg-[var(--surface)] p-5",
+              contentClassName,
+            )}
           >
             {children}
           </div>

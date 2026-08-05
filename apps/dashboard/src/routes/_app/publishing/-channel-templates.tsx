@@ -193,7 +193,7 @@ function TemplateAuthoringDialog({
   const [sessionId, setSessionId] = useState<string>();
   const [liveText, setLiveText] = useState("");
   const [liveToolCalls, setLiveToolCalls] = useState<
-    Array<{ id: string; name?: string; argumentsText: string }>
+    Array<{ id: string; callId?: string; name?: string; argumentsText: string }>
   >([]);
   const [generating, setGenerating] = useState(false);
   const [retryTurn, setRetryTurn] = useState<{
@@ -351,7 +351,7 @@ function TemplateAuthoringDialog({
           if (event.type === "assistant.delta") {
             setLiveText((current) => current + event.delta);
           } else if (event.type === "tool.arguments_delta") {
-            const id = event.callId ?? event.name ?? "pending-tool";
+            const id = `${event.turnId}:${event.callIndex}`;
             setLiveToolCalls((current) => {
               const existing = current.find((item) => item.id === id);
               return existing
@@ -359,18 +359,30 @@ function TemplateAuthoringDialog({
                     item.id === id
                       ? {
                           ...item,
+                          callId: event.callId ?? item.callId,
                           name: event.name ?? item.name,
-                          argumentsText: item.argumentsText + event.delta,
+                          argumentsText:
+                            event.accumulatedArguments.length >= item.argumentsText.length
+                              ? event.accumulatedArguments
+                              : item.argumentsText,
                         }
                       : item,
                   )
-                : [...current, { id, name: event.name, argumentsText: event.delta }];
+                : [
+                    ...current,
+                    {
+                      id,
+                      callId: event.callId,
+                      name: event.name,
+                      argumentsText: event.accumulatedArguments,
+                    },
+                  ];
             });
           } else if (event.type === "event") {
             if (event.event.type === ChatEventType.AssistantMessage) setLiveText("");
             if (event.event.type === ChatEventType.ToolStarted && event.event.tool?.callId) {
               setLiveToolCalls((current) =>
-                current.filter((item) => item.id !== event.event.tool!.callId),
+                current.filter((item) => item.callId !== event.event.tool!.callId),
               );
             }
             queryClient.setQueryData<ChatTimelinePage>(["chat-timeline", sessionId], (current) => ({

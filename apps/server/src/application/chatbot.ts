@@ -950,9 +950,11 @@ async function emitModelEvent(
     await emit({
       type: "tool.arguments_delta",
       turnId,
+      callIndex: value.index,
       callId: value.id,
       name: value.name,
       delta: value.argumentsDelta,
+      accumulatedArguments: value.accumulatedArguments,
     });
   }
 }

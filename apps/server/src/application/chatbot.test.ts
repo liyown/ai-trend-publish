@@ -1,6 +1,11 @@
 import { expect, test } from "vite-plus/test";
 import type { ChatClient } from "@trendpublish/connectors";
-import { ChatEventType, ChatSessionStatus, type JsonObject } from "@trendpublish/contracts";
+import {
+  ChatEventType,
+  ChatSessionStatus,
+  type ChatTurnStreamEvent,
+  type JsonObject,
+} from "@trendpublish/contracts";
 import { RuntimeEventHub } from "@trendpublish/runtime";
 import { ChatbotApplication, ChatbotProfileRegistry, type ChatbotProfile } from "./chatbot.ts";
 import { MemoryChatStore } from "./chatbot-store.ts";
@@ -51,15 +56,41 @@ test("ask_user pauses one turn and accepts structured answers with free text", a
     new RuntimeEventHub(),
   );
   const session = await app.createSession("test/chat", { method: "test" });
+  const streamed: ChatTurnStreamEvent[] = [];
   await app.executeTurn(
     session.id,
     { clientTurnId: "turn-question", message: "给我选择" },
-    { signal: new AbortController().signal, emit() {} },
+    {
+      signal: new AbortController().signal,
+      emit(event) {
+        streamed.push(event);
+      },
+    },
   );
   const question = (await store.listEvents(session.id, { limit: 100 })).find(
     (event) => event.type === ChatEventType.Question,
   );
   expect(question?.question?.questions).toHaveLength(1);
+  expect(streamed.filter((event) => event.type === "tool.arguments_delta")).toEqual([
+    {
+      type: "tool.arguments_delta",
+      turnId: expect.any(String),
+      callIndex: 0,
+      callId: "ask-1",
+      name: "ask_user",
+      delta: "{",
+      accumulatedArguments: "{",
+    },
+    {
+      type: "tool.arguments_delta",
+      turnId: expect.any(String),
+      callIndex: 0,
+      callId: "ask-1",
+      name: "ask_user",
+      delta: expect.stringContaining("questions"),
+      accumulatedArguments: expect.stringContaining('"questions"'),
+    },
+  ]);
 
   await app.executeTurn(
     session.id,
@@ -310,25 +341,42 @@ function testProfile(onConfirm: () => void = () => {}): ChatbotProfile {
         .reverse()
         .find((message) => message.role === "user")?.content;
       if (latest?.includes("给我选择")) {
+        const argumentsText = JSON.stringify({
+          questions: [
+            {
+              id: "density",
+              prompt: "选择信息密度",
+              type: "single_select",
+              options: [
+                { id: "compact", label: "紧凑" },
+                { id: "relaxed", label: "舒展" },
+              ],
+            },
+          ],
+        });
+        context?.onEvent?.({
+          type: "response.tool_delta",
+          index: 0,
+          id: "ask-1",
+          name: "ask_user",
+          argumentsDelta: "{",
+          accumulatedArguments: "{",
+        });
+        context?.onEvent?.({
+          type: "response.tool_delta",
+          index: 0,
+          id: "ask-1",
+          name: "ask_user",
+          argumentsDelta: argumentsText.slice(1),
+          accumulatedArguments: argumentsText,
+        });
         return {
           content: "先确定信息密度。",
           toolCalls: [
             {
               id: "ask-1",
               name: "ask_user",
-              arguments: JSON.stringify({
-                questions: [
-                  {
-                    id: "density",
-                    prompt: "选择信息密度",
-                    type: "single_select",
-                    options: [
-                      { id: "compact", label: "紧凑" },
-                      { id: "relaxed", label: "舒展" },
-                    ],
-                  },
-                ],
-              }),
+              arguments: argumentsText,
             },
           ],
         };

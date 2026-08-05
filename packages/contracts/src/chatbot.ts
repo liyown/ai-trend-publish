@@ -174,7 +174,15 @@ export interface ChatbotProfileCatalog {
 export type ChatTurnStreamEvent =
   | { type: "assistant.started"; turnId: string; model?: string }
   | { type: "assistant.delta"; turnId: string; delta: string; accumulatedCharacters: number }
-  | { type: "tool.arguments_delta"; turnId: string; callId?: string; name?: string; delta: string }
+  | {
+      type: "tool.arguments_delta";
+      turnId: string;
+      callIndex: number;
+      callId?: string;
+      name?: string;
+      delta: string;
+      accumulatedArguments: string;
+    }
   | { type: "event"; event: ChatEvent }
   | { type: "artifact"; artifact: ChatArtifact }
   | { type: "completed"; turn: ChatTurnRecord; session: ChatSession }

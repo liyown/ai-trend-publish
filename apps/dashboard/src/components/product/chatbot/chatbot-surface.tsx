@@ -47,7 +47,12 @@ export function ChatbotSurface({
   events: ChatEvent[];
   artifacts: ChatArtifact[];
   liveText: string;
-  liveToolCalls: Array<{ id: string; name?: string; argumentsText: string }>;
+  liveToolCalls: Array<{
+    id: string;
+    callId?: string;
+    name?: string;
+    argumentsText: string;
+  }>;
   canLoadEarlier?: boolean;
   loadingEarlier?: boolean;
   generating: boolean;

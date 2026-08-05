@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, FlaskConical, Plus } from "lucide-react";
+import { ArrowLeft, ArrowRight, FlaskConical, LayoutTemplate, Plus } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 
 import {
@@ -19,20 +20,28 @@ import { FormField } from "#components/product/form-field.tsx";
 import { Badge } from "#components/ui/badge.tsx";
 import { EntityList, EntityRow } from "#components/product/entity-list.tsx";
 import { FormError } from "#components/product/form-error.tsx";
+import { notifications } from "#components/product/notifications.ts";
 import { PageGrid } from "#components/product/page-grid.tsx";
+import { Pagination } from "#components/ui/pagination.tsx";
 import { AssociationList } from "./content-plans/editor/-association-list.tsx";
 import type {
   ChannelAccount,
   ConnectorDefinition,
   JsonValue,
+  PublicationLayoutSelection,
   SaveChannelAccountPayload,
   WorkspaceSnapshot,
 } from "#platform/api/types.ts";
+import { PublicationLayoutMode } from "#platform/api/types.ts";
 
 export const channelAccountsKey = () => ["channel-accounts"] as const;
+const PAGE_SIZE = 20;
 
-export function useChannelAccounts() {
-  return useQuery({ queryKey: channelAccountsKey(), queryFn: listChannelAccounts });
+export function useChannelAccounts(page = 1, channel?: string) {
+  return useQuery({
+    queryKey: [...channelAccountsKey(), channel, page] as const,
+    queryFn: () => listChannelAccounts(page, PAGE_SIZE, channel),
+  });
 }
 
 function useDeleteChannelAccount() {
@@ -58,18 +67,36 @@ function useSaveChannelAccount() {
   });
 }
 
-export function PublishingPage() {
+export function PublishingPage({
+  page,
+  channel,
+  onPageChange,
+  onChannelChange,
+}: {
+  page: number;
+  channel?: string;
+  onPageChange(page: number): void;
+  onChannelChange(channel: string): void;
+}) {
   const { data: workspace } = useWorkspaceSnapshot({ live: false });
-  const { data } = useChannelAccounts();
+  const activeChannel =
+    workspace?.channelDefinitions.find((item) => item.id === channel)?.id ??
+    workspace?.channelDefinitions[0]?.id;
+  const { data } = useChannelAccounts(page, activeChannel);
   const [editor, setEditor] = useState<ChannelAccount | "new" | null>(null);
   const save = useSaveChannelAccount();
   const remove = useDeleteChannelAccount();
-  const accounts = data?.channelAccounts ?? [];
+  const accounts = data?.items ?? [];
+  useEffect(() => {
+    if (activeChannel && activeChannel !== channel) onChannelChange(activeChannel);
+  }, [activeChannel, channel, onChannelChange]);
   return (
     <PageGrid>
       <EntityList
         title="发布账号"
         description="账号统一维护渠道接入和发布器工具；系统会自动匹配对应的独立渠道 ReAct 会话。"
+        compact
+        summary={`共 ${data?.total ?? 0} 个账号`}
         action={
           <Button variant="primary" onClick={() => setEditor("new")}>
             <Plus className="size-4" />
@@ -77,6 +104,14 @@ export function PublishingPage() {
           </Button>
         }
         empty={!accounts.length}
+        pagination={
+          <Pagination
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={data?.total ?? 0}
+            onChange={onPageChange}
+          />
+        }
       >
         {accounts.map((account) => {
           const channel = workspace?.channelDefinitions.find((item) => item.id === account.channel);
@@ -100,9 +135,8 @@ export function PublishingPage() {
                 </span>
               }
               onEdit={() => setEditor(account)}
-              onDelete={() =>
-                confirm(`删除发布账号“${account.name}”？`) && remove.mutate(account.id)
-              }
+              deleteDescription="受管连接也会删除；正在被内容方案使用时不会删除。"
+              onDelete={() => remove.mutateAsync(account.id)}
             />
           );
         })}
@@ -110,12 +144,19 @@ export function PublishingPage() {
       <AccountDialog
         value={editor}
         workspace={workspace}
+        initialChannel={activeChannel}
         open={Boolean(editor)}
         onOpenChange={(open) => !open && setEditor(null)}
         onSave={(body) =>
           save.mutate(
             { id: editor === "new" ? undefined : editor!.id, body },
-            { onSuccess: () => setEditor(null) },
+            {
+              onSuccess: () => {
+                setEditor(null);
+                notifications.success("发布账号已保存", `“${body.name}”已可用于内容方案。`);
+              },
+              onError: (error) => notifications.error("保存发布账号失败", error),
+            },
           )
         }
         saving={save.isPending}
@@ -128,6 +169,7 @@ export function PublishingPage() {
 function AccountDialog({
   value,
   workspace,
+  initialChannel,
   open,
   onOpenChange,
   onSave,
@@ -136,6 +178,7 @@ function AccountDialog({
 }: {
   value: ChannelAccount | "new" | null;
   workspace: WorkspaceSnapshot | undefined;
+  initialChannel?: string;
   open: boolean;
   onOpenChange(open: boolean): void;
   onSave(body: SaveChannelAccountPayload): void;
@@ -154,7 +197,7 @@ function AccountDialog({
     connectorId: "",
     settings: {},
     credentials: {},
-    publisher: { toolConnectionIds: [] },
+    publisher: { toolConnectionIds: [], layouts: {} },
   });
   const [testResult, setTestResult] = useState<{
     success: boolean;
@@ -176,14 +219,16 @@ function AccountDialog({
       initializedEditorKey.current = null;
       return;
     }
-    const editorKey = value === "new" ? value : value.id;
+    const editorKey = value === "new" ? `${value}:${initialChannel ?? ""}` : value.id;
     if (!workspace || initializedEditorKey.current === editorKey) return;
     initializedEditorKey.current = editorKey;
     setStep(0);
     setStepDirection(1);
     test.reset();
     setTestResult(undefined);
-    const channel = workspace.channelDefinitions[0];
+    const channel =
+      workspace.channelDefinitions.find((item) => item.id === initialChannel) ??
+      workspace.channelDefinitions[0];
     const connectorId = channel?.connectorIds[0] ?? "";
     const definition = workspace.connectorDefinitions.find((item) => item.id === connectorId);
     setForm(
@@ -195,7 +240,10 @@ function AccountDialog({
             connectorId,
             settings: fieldDefaults(definition),
             credentials: {},
-            publisher: { toolConnectionIds: [] },
+            publisher: {
+              toolConnectionIds: [],
+              layouts: defaultAccountLayouts(workspace, channel?.id),
+            },
           }
         : {
             name: value.name,
@@ -205,10 +253,13 @@ function AccountDialog({
             settings: value.settings,
             credentials: {},
             revision: value.revision,
-            publisher: { toolConnectionIds: value.publisher?.toolConnectionIds ?? [] },
+            publisher: {
+              toolConnectionIds: value.publisher?.toolConnectionIds ?? [],
+              layouts: value.publisher?.layouts ?? defaultAccountLayouts(workspace, value.channel),
+            },
           },
     );
-  }, [value, workspace]);
+  }, [initialChannel, value, workspace]);
   const channel = workspace?.channelDefinitions.find((item) => item.id === form.channel);
   const connectorChoices = useMemo(
     () =>
@@ -338,9 +389,9 @@ function AccountDialog({
     >
       <ol
         aria-label="发布账号配置进度"
-        className="mb-5 grid grid-cols-3 border-b border-[var(--border)]"
+        className="mb-5 grid grid-cols-4 border-b border-[var(--border)]"
       >
-        {["账号信息", "接入配置", "发布器工具"].map((label, index) => (
+        {["账号信息", "接入配置", "发布器工具", "默认排版"].map((label, index) => (
           <li
             key={label}
             aria-current={step === index ? "step" : undefined}
@@ -407,7 +458,10 @@ function AccountDialog({
                           workspace?.connectorDefinitions.find((item) => item.id === connectorId),
                         ),
                         credentials: {},
-                        publisher: { toolConnectionIds: [] },
+                        publisher: {
+                          toolConnectionIds: [],
+                          layouts: defaultAccountLayouts(workspace, event.target.value),
+                        },
                       });
                     }}
                   >
@@ -507,6 +561,7 @@ function AccountDialog({
                       ...form,
                       publisher: {
                         toolConnectionIds: [...publisherToolConnectionIds, connectionId],
+                        layouts: form.publisher?.layouts,
                       },
                     })
                   }
@@ -517,6 +572,7 @@ function AccountDialog({
                         toolConnectionIds: publisherToolConnectionIds.filter(
                           (id) => id !== connectionId,
                         ),
+                        layouts: form.publisher?.layouts,
                       },
                     })
                   }
@@ -527,6 +583,22 @@ function AccountDialog({
                   </p>
                 ) : null}
               </FormField>
+            ) : null}
+            {step === 3 ? (
+              <AccountLayoutDefaults
+                workspace={workspace}
+                channel={form.channel}
+                value={form.publisher?.layouts ?? {}}
+                onChange={(layouts) =>
+                  updateForm({
+                    ...form,
+                    publisher: {
+                      toolConnectionIds: form.publisher?.toolConnectionIds ?? [],
+                      layouts,
+                    },
+                  })
+                }
+              />
             ) : null}
             <FormError error={error ?? test.error} />
           </motion.div>
@@ -551,7 +623,20 @@ function AccountDialog({
                     ...form,
                     name: form.name.trim() || connector?.displayName || "未保存发布账号",
                   },
-                  { onSuccess: (response) => setTestResult(response.test) },
+                  {
+                    onSuccess: (response) => {
+                      setTestResult(response.test);
+                      if (response.test.success) {
+                        notifications.success(
+                          "账号连接测试成功",
+                          `${response.test.message} · ${response.test.latencyMs} ms`,
+                        );
+                      } else {
+                        notifications.error("账号连接测试失败", response.test.message);
+                      }
+                    },
+                    onError: (error) => notifications.error("账号连接测试失败", error),
+                  },
                 );
               }}
             >
@@ -562,13 +647,15 @@ function AccountDialog({
         </div>
         <div className="flex gap-2">
           <Button onClick={() => onOpenChange(false)}>取消</Button>
-          {step < 2 ? (
+          {step < 3 ? (
             <Button
               variant="primary"
               disabled={
                 step === 0
                   ? !form.name.trim() || !form.channel
-                  : !form.connectorId || missingRequired
+                  : step === 1
+                    ? !form.connectorId || missingRequired
+                    : Boolean(missingPublisherTool)
               }
               onClick={() => goToStep(step + 1)}
             >
@@ -588,6 +675,102 @@ function AccountDialog({
         </div>
       </AppDialogFooter>
     </AppDialog>
+  );
+}
+
+function AccountLayoutDefaults({
+  workspace,
+  channel,
+  value,
+  onChange,
+}: {
+  workspace: WorkspaceSnapshot | undefined;
+  channel: string;
+  value: Record<string, PublicationLayoutSelection>;
+  onChange(value: Record<string, PublicationLayoutSelection>): void;
+}) {
+  const navigate = useNavigate();
+  const profiles = (workspace?.publicationTypeProfiles ?? []).filter(
+    (profile) => profile.channel === channel && profile.layout,
+  );
+  if (!profiles.length) {
+    return <p className="text-sm text-[var(--muted-strong)]">该渠道没有可配置的排版策略。</p>;
+  }
+  return (
+    <div className="divide-y divide-[var(--border)] border-y border-[var(--border)]">
+      {profiles.map((profile) => {
+        const layout = value[profile.type] ?? { mode: PublicationLayoutMode.Adaptive };
+        const templates = (workspace?.channelTemplates ?? []).filter(
+          (template) =>
+            template.enabled &&
+            template.channel === channel &&
+            template.publicationType === profile.type &&
+            template.templateKind === profile.layout?.templateKind,
+        );
+        const templateValue =
+          layout.templateId && layout.templateVersionId
+            ? `${layout.templateId}:${layout.templateVersionId}`
+            : "";
+        const update = (next: PublicationLayoutSelection) =>
+          onChange({ ...value, [profile.type]: next });
+        return (
+          <section key={profile.type} className="grid gap-3 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-medium text-[var(--ink)]">{profile.name}</h4>
+                <p className="mt-0.5 text-xs text-[var(--muted-strong)]">
+                  内容方案选择“跟随账号”时使用此策略。
+                </p>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  navigate({
+                    to: "/publishing/templates",
+                    search: { channel, publicationType: profile.type, page: 1 },
+                  })
+                }
+              >
+                <LayoutTemplate className="size-4" />
+                管理模板
+              </Button>
+            </div>
+            <NativeSelect
+              value={
+                layout.mode === PublicationLayoutMode.Inherit
+                  ? PublicationLayoutMode.Adaptive
+                  : layout.mode
+              }
+              onChange={(event) =>
+                update({ mode: event.target.value as PublicationLayoutSelection["mode"] })
+              }
+            >
+              <option value={PublicationLayoutMode.Adaptive}>自适应</option>
+              <option value={PublicationLayoutMode.Template}>固定模板</option>
+            </NativeSelect>
+            {layout.mode === PublicationLayoutMode.Template ? (
+              <NativeSelect
+                value={templateValue}
+                onChange={(event) => {
+                  const [templateId, templateVersionId] = event.target.value.split(":");
+                  update({ ...layout, templateId, templateVersionId });
+                }}
+              >
+                <option value="">请选择具体模板版本</option>
+                {templates.flatMap((template) =>
+                  template.versions.map((version) => (
+                    <option key={version.id} value={`${template.id}:${version.id}`}>
+                      {template.name} v{version.version}
+                    </option>
+                  )),
+                )}
+              </NativeSelect>
+            ) : null}
+          </section>
+        );
+      })}
+    </div>
   );
 }
 
@@ -648,6 +831,17 @@ function fieldDefaults(definition: ConnectorDefinition | undefined): Record<stri
     (definition?.fields ?? [])
       .filter((field) => field.location === "settings" && field.defaultValue !== undefined)
       .map((field) => [field.key, field.defaultValue!]),
+  );
+}
+
+function defaultAccountLayouts(
+  workspace: WorkspaceSnapshot | undefined,
+  channel: string | undefined,
+): Record<string, PublicationLayoutSelection> {
+  return Object.fromEntries(
+    (workspace?.publicationTypeProfiles ?? [])
+      .filter((profile) => profile.channel === channel && profile.layout)
+      .map((profile) => [profile.type, { mode: PublicationLayoutMode.Adaptive }]),
   );
 }
 

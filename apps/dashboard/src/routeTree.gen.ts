@@ -24,7 +24,9 @@ import { Route as AppSourcesRouteImport } from "./routes/_app/sources";
 import { Route as AppWorkspaceRouteImport } from "./routes/_app/workspace";
 import { Route as AppContentPlansNewRouteImport } from "./routes/_app/content-plans_.new";
 import { Route as AppJobsRunIdRouteImport } from "./routes/_app/jobs_.$runId";
+import { Route as AppPublishingTemplatesRouteImport } from "./routes/_app/publishing_.templates";
 import { Route as AppContentPlansPlanIdEditRouteImport } from "./routes/_app/content-plans_.$planId.edit";
+import { Route as AppPublishingChannelsChannelPublicationTypeTemplatesRouteImport } from "./routes/_app/publishing_.channels.$channel.$publicationType.templates";
 
 const IndexRoute = IndexRouteImport.update({
   id: "/",
@@ -100,10 +102,21 @@ const AppJobsRunIdRoute = AppJobsRunIdRouteImport.update({
   path: "/jobs/$runId",
   getParentRoute: () => AppRoute,
 } as any);
+const AppPublishingTemplatesRoute = AppPublishingTemplatesRouteImport.update({
+  id: "/publishing_/templates",
+  path: "/publishing/templates",
+  getParentRoute: () => AppRoute,
+} as any);
 const AppContentPlansPlanIdEditRoute =
   AppContentPlansPlanIdEditRouteImport.update({
     id: "/content-plans_/$planId/edit",
     path: "/content-plans/$planId/edit",
+    getParentRoute: () => AppRoute,
+  } as any);
+const AppPublishingChannelsChannelPublicationTypeTemplatesRoute =
+  AppPublishingChannelsChannelPublicationTypeTemplatesRouteImport.update({
+    id: "/publishing_/channels/$channel/$publicationType/templates",
+    path: "/publishing/channels/$channel/$publicationType/templates",
     getParentRoute: () => AppRoute,
   } as any);
 
@@ -122,7 +135,9 @@ export interface FileRoutesByFullPath {
   "/workspace": typeof AppWorkspaceRoute;
   "/content-plans/new": typeof AppContentPlansNewRoute;
   "/jobs/$runId": typeof AppJobsRunIdRoute;
+  "/publishing/templates": typeof AppPublishingTemplatesRoute;
   "/content-plans/$planId/edit": typeof AppContentPlansPlanIdEditRoute;
+  "/publishing/channels/$channel/$publicationType/templates": typeof AppPublishingChannelsChannelPublicationTypeTemplatesRoute;
 }
 export interface FileRoutesByTo {
   "/": typeof IndexRoute;
@@ -139,7 +154,9 @@ export interface FileRoutesByTo {
   "/workspace": typeof AppWorkspaceRoute;
   "/content-plans/new": typeof AppContentPlansNewRoute;
   "/jobs/$runId": typeof AppJobsRunIdRoute;
+  "/publishing/templates": typeof AppPublishingTemplatesRoute;
   "/content-plans/$planId/edit": typeof AppContentPlansPlanIdEditRoute;
+  "/publishing/channels/$channel/$publicationType/templates": typeof AppPublishingChannelsChannelPublicationTypeTemplatesRoute;
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport;
@@ -158,7 +175,9 @@ export interface FileRoutesById {
   "/_app/workspace": typeof AppWorkspaceRoute;
   "/_app/content-plans_/new": typeof AppContentPlansNewRoute;
   "/_app/jobs_/$runId": typeof AppJobsRunIdRoute;
+  "/_app/publishing_/templates": typeof AppPublishingTemplatesRoute;
   "/_app/content-plans_/$planId/edit": typeof AppContentPlansPlanIdEditRoute;
+  "/_app/publishing_/channels/$channel/$publicationType/templates": typeof AppPublishingChannelsChannelPublicationTypeTemplatesRoute;
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath;
@@ -177,7 +196,9 @@ export interface FileRouteTypes {
     | "/workspace"
     | "/content-plans/new"
     | "/jobs/$runId"
-    | "/content-plans/$planId/edit";
+    | "/publishing/templates"
+    | "/content-plans/$planId/edit"
+    | "/publishing/channels/$channel/$publicationType/templates";
   fileRoutesByTo: FileRoutesByTo;
   to:
     | "/"
@@ -194,7 +215,9 @@ export interface FileRouteTypes {
     | "/workspace"
     | "/content-plans/new"
     | "/jobs/$runId"
-    | "/content-plans/$planId/edit";
+    | "/publishing/templates"
+    | "/content-plans/$planId/edit"
+    | "/publishing/channels/$channel/$publicationType/templates";
   id:
     | "__root__"
     | "/"
@@ -212,7 +235,9 @@ export interface FileRouteTypes {
     | "/_app/workspace"
     | "/_app/content-plans_/new"
     | "/_app/jobs_/$runId"
-    | "/_app/content-plans_/$planId/edit";
+    | "/_app/publishing_/templates"
+    | "/_app/content-plans_/$planId/edit"
+    | "/_app/publishing_/channels/$channel/$publicationType/templates";
   fileRoutesById: FileRoutesById;
 }
 export interface RootRouteChildren {
@@ -327,11 +352,25 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof AppJobsRunIdRouteImport;
       parentRoute: typeof AppRoute;
     };
+    "/_app/publishing_/templates": {
+      id: "/_app/publishing_/templates";
+      path: "/publishing/templates";
+      fullPath: "/publishing/templates";
+      preLoaderRoute: typeof AppPublishingTemplatesRouteImport;
+      parentRoute: typeof AppRoute;
+    };
     "/_app/content-plans_/$planId/edit": {
       id: "/_app/content-plans_/$planId/edit";
       path: "/content-plans/$planId/edit";
       fullPath: "/content-plans/$planId/edit";
       preLoaderRoute: typeof AppContentPlansPlanIdEditRouteImport;
+      parentRoute: typeof AppRoute;
+    };
+    "/_app/publishing_/channels/$channel/$publicationType/templates": {
+      id: "/_app/publishing_/channels/$channel/$publicationType/templates";
+      path: "/publishing/channels/$channel/$publicationType/templates";
+      fullPath: "/publishing/channels/$channel/$publicationType/templates";
+      preLoaderRoute: typeof AppPublishingChannelsChannelPublicationTypeTemplatesRouteImport;
       parentRoute: typeof AppRoute;
     };
   }
@@ -351,7 +390,9 @@ interface AppRouteChildren {
   AppWorkspaceRoute: typeof AppWorkspaceRoute;
   AppContentPlansNewRoute: typeof AppContentPlansNewRoute;
   AppJobsRunIdRoute: typeof AppJobsRunIdRoute;
+  AppPublishingTemplatesRoute: typeof AppPublishingTemplatesRoute;
   AppContentPlansPlanIdEditRoute: typeof AppContentPlansPlanIdEditRoute;
+  AppPublishingChannelsChannelPublicationTypeTemplatesRoute: typeof AppPublishingChannelsChannelPublicationTypeTemplatesRoute;
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -368,7 +409,10 @@ const AppRouteChildren: AppRouteChildren = {
   AppWorkspaceRoute: AppWorkspaceRoute,
   AppContentPlansNewRoute: AppContentPlansNewRoute,
   AppJobsRunIdRoute: AppJobsRunIdRoute,
+  AppPublishingTemplatesRoute: AppPublishingTemplatesRoute,
   AppContentPlansPlanIdEditRoute: AppContentPlansPlanIdEditRoute,
+  AppPublishingChannelsChannelPublicationTypeTemplatesRoute:
+    AppPublishingChannelsChannelPublicationTypeTemplatesRoute,
 };
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren);

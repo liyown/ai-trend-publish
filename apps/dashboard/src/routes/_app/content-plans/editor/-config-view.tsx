@@ -419,6 +419,7 @@ function SectionContent({
           accounts={workspace.channelAccounts}
           channels={workspace.channelDefinitions}
           profiles={workspace.publicationTypeProfiles}
+          templates={workspace.channelTemplates}
           value={form.publishing.destinations}
           onChange={(destinations) => update({ ...form, publishing: { destinations } })}
         />

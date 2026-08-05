@@ -1,10 +1,11 @@
-import { Suspense, useState } from "react";
-import { Link, Outlet, useRouterState } from "@tanstack/react-router";
+import { Suspense, useState, type ReactNode } from "react";
+import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { AlertTriangle, ChevronRight, Command, LogOut, Menu, RefreshCw } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "./auth.tsx";
 import { CommandMenu } from "./command-menu.tsx";
 import { ProductSidebar } from "./sidebar.tsx";
+import { PublishingChannelHeader } from "#components/product/publishing-channel-header.tsx";
 import { Button, IconButton } from "#components/ui/button.tsx";
 import { Skeleton } from "#components/ui/skeleton.tsx";
 import { cn } from "../lib/utils.ts";
@@ -28,9 +29,11 @@ export function WorkspaceShell() {
   const [navOpen, setNavOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(readSidebarCollapsed);
-  const pathname = useRouterState({
-    select: (state) => state.location.pathname,
+  const navigate = useNavigate();
+  const location = useRouterState({
+    select: (state) => state.location,
   });
+  const pathname = location.pathname;
   const { domain: activeDomain, item: activeItem } = activeNavigation(pathname);
   const snapshot = useWorkspaceSnapshot();
   const queryClient = useQueryClient();
@@ -42,6 +45,31 @@ export function WorkspaceShell() {
   });
   const snapshotError = snapshot.error;
   const unauthorized = isUnauthorizedDashboardError(snapshotError);
+  const publishingChannels = snapshot.data?.channelDefinitions ?? [];
+  const locationSearch = location.search as Record<string, unknown>;
+  const selectedPublishingChannel =
+    publishingChannels.find((item) => item.id === locationSearch["channel"]) ??
+    publishingChannels[0];
+  const showPublishingChannels =
+    pathname.startsWith("/publishing") && publishingChannels.length > 0;
+
+  const selectPublishingChannel = (channel: string) => {
+    if (activeItem.to === "/publishing/templates") {
+      const definition = publishingChannels.find((item) => item.id === channel);
+      const profiles = (snapshot.data?.publicationTypeProfiles ?? []).filter(
+        (item) => item.channel === channel && item.layout,
+      );
+      const publicationType =
+        profiles.find((item) => item.type === definition?.defaultPublicationType)?.type ??
+        profiles[0]?.type;
+      void navigate({
+        to: "/publishing/templates",
+        search: { channel, publicationType, page: 1 },
+      });
+      return;
+    }
+    void navigate({ to: "/publishing", search: { channel, page: 1 } });
+  };
 
   const refreshWorkspace = () =>
     void queryClient.invalidateQueries({
@@ -80,7 +108,7 @@ export function WorkspaceShell() {
       <div
         className={cn(
           "flex min-h-dvh flex-col transition-[padding] duration-[var(--motion-base)] ease-[var(--ease-standard)]",
-          collapsed ? "lg:pl-[80px]" : "lg:pl-[260px]",
+          collapsed ? "lg:pl-[80px]" : "lg:pl-[228px]",
         )}
       >
         <WorkspaceTopBar
@@ -89,6 +117,15 @@ export function WorkspaceShell() {
           onOpenCommand={() => setCommandOpen(true)}
           onRefresh={refreshWorkspace}
           onLogout={logout}
+          channelNavigation={
+            showPublishingChannels ? (
+              <PublishingChannelHeader
+                channels={publishingChannels}
+                value={selectedPublishingChannel?.id}
+                onChange={selectPublishingChannel}
+              />
+            ) : undefined
+          }
         />
         <main className="flex-1 min-w-0 w-full px-2 pb-2">
           <div className="grid gap-2">
@@ -138,15 +175,24 @@ function WorkspaceTopBar({
   onOpenCommand,
   onRefresh,
   onLogout,
+  channelNavigation,
 }: {
   header: WorkspaceHeaderModel;
   onOpenNavigation: () => void;
   onOpenCommand: () => void;
   onRefresh: () => void;
   onLogout: () => void;
+  channelNavigation?: ReactNode;
 }) {
   return (
-    <header className="sticky top-2 z-20 mx-2 mt-2 mb-2 rounded-[var(--radius-lg)] border border-[color-mix(in_srgb,var(--border)_82%,transparent)] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] shadow-[var(--shadow-soft)] backdrop-blur-xl">
+    <header
+      className={cn(
+        "sticky top-2 z-20 mx-2 mt-2 mb-2 rounded-[var(--radius-lg)] border border-[color-mix(in_srgb,var(--border)_82%,transparent)] shadow-[var(--shadow-soft)]",
+        channelNavigation
+          ? "overflow-hidden bg-[var(--surface)]"
+          : "bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] backdrop-blur-xl",
+      )}
+    >
       <div className="flex min-h-[60px] items-center justify-between gap-4 px-4 sm:px-5">
         <div className="flex min-w-0 items-center gap-3">
           <IconButton
@@ -199,6 +245,7 @@ function WorkspaceTopBar({
           </IconButton>
         </div>
       </div>
+      {channelNavigation}
     </header>
   );
 }

@@ -4,6 +4,7 @@ import {
   FileArchive,
   Fingerprint,
   Gauge,
+  LayoutTemplate,
   ListChecks,
   ListTodo,
   Newspaper,
@@ -21,6 +22,7 @@ export type DashboardRoute =
   | "/sources"
   | "/content-plans"
   | "/publishing"
+  | "/publishing/templates"
   | "/jobs"
   | "/library"
   | "/connections"
@@ -32,6 +34,7 @@ export type NavItem = {
   description: string;
   detail: string;
   icon: React.ComponentType<{ className?: string }>;
+  activePrefixes?: readonly string[];
 };
 
 export type NavDomain = {
@@ -122,6 +125,14 @@ export const navDomains = [
         detail: "维护渠道、接入方式与账号凭证。",
         icon: RadioTower,
       },
+      {
+        to: "/publishing/templates",
+        label: "模板",
+        description: "渠道专用排版",
+        detail: "按渠道维护不可变模板版本与发布排版规则。",
+        icon: LayoutTemplate,
+        activePrefixes: ["/publishing/channels/"],
+      },
     ],
   },
   {
@@ -177,7 +188,19 @@ export const navDomains = [
 export const navItems: NavItem[] = navDomains.flatMap((domain) => [...domain.items]);
 
 export function activeNavigation(pathname: string): { domain: NavDomain; item: NavItem } {
-  const item = navItems.find((candidate) => pathname.startsWith(candidate.to)) ?? navItems[0];
+  const item =
+    navItems
+      .flatMap((candidate) =>
+        [candidate.to, ...(candidate.activePrefixes ?? [])].map((prefix) => ({
+          candidate,
+          prefix,
+        })),
+      )
+      .filter(
+        ({ prefix }) =>
+          pathname === prefix || pathname.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`),
+      )
+      .sort((left, right) => right.prefix.length - left.prefix.length)[0]?.candidate ?? navItems[0];
   const domain =
     navDomains.find((candidate) => candidate.items.some((value) => value.to === item.to)) ??
     navDomains[0];

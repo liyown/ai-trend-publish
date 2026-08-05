@@ -1,8 +1,12 @@
 import { apiJson, mutation } from "./http.ts";
 import type { ChannelAccount, ConnectorCheckResult, SaveChannelAccountPayload } from "./types.ts";
+import type { PageResult } from "./content-plans.ts";
 
-export const listChannelAccounts = () =>
-  apiJson<{ channelAccounts: ChannelAccount[] }>("/api/channel-accounts");
+export const listChannelAccounts = (page = 1, pageSize = 20, channel?: string) => {
+  const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+  if (channel) query.set("channel", channel);
+  return apiJson<PageResult<ChannelAccount>>(`/api/channel-accounts?${query}`);
+};
 
 export const getChannelAccount = (id: string) =>
   apiJson<{ channelAccount: ChannelAccount }>(`/api/channel-accounts/${encodeURIComponent(id)}`);

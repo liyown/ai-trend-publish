@@ -8,7 +8,7 @@ import {
   type OperationEndEvent,
   type HttpTransport,
 } from "./http.ts";
-import { ConnectorError } from "./errors.ts";
+import { ConnectorError, ConnectorOutcome } from "./errors.ts";
 
 test("request overrides merge JSON and credentials are applied last", () => {
   const request = buildConnectorRequest(
@@ -45,6 +45,54 @@ test("request overrides reject protected headers", async () => {
         { headers: { Authorization: "unsafe" } },
       ),
     ConnectorError,
+  );
+});
+
+test("request overrides reject protected credential query parameters", async () => {
+  for (const key of ["access_token", "secret", "appid", "api_key", "token"]) {
+    await rejects(
+      async () =>
+        buildConnectorRequest(
+          { url: "https://api.weixin.qq.com/cgi-bin/draft/add?access_token=real" },
+          { query: { [key]: "injected" } },
+        ),
+      /保留查询参数/,
+    );
+  }
+});
+
+test("request overrides reject protected top-level body fields", async () => {
+  await rejects(
+    async () =>
+      buildConnectorRequest(
+        {
+          url: "https://api.example.com/chat",
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: "base" }),
+        },
+        { body: { api_key: "injected" } },
+      ),
+    /保留请求体字段/,
+  );
+});
+
+test("buffered requests apply a default timeout reported as an unknown outcome", async () => {
+  const transport = new FetchHttpTransport(
+    (_url, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      }),
+    20,
+  );
+  await rejects(
+    () => transport.send({ url: "https://api.example.com/slow" }, {}),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      equal((error as ConnectorError).kind, "timeout");
+      equal((error as ConnectorError).outcome, ConnectorOutcome.Unknown);
+      return true;
+    },
   );
 });
 

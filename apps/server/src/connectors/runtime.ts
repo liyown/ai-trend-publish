@@ -213,6 +213,32 @@ export class ConnectorManager {
     return await Promise.all(connections.map((connection) => this.toPublicConnection(connection)));
   }
 
+  /**
+   * Enabled connections whose connector declares `capability`, ordered by connector priority
+   * (earlier entries preferred) then connection id. Single source of truth for capability-based
+   * connection selection shared by agents, publication and research resolution.
+   */
+  async listByCapability(
+    capability: string,
+    priorities: string[] = [],
+  ): Promise<PublicConnection[]> {
+    const definitions = new Map(
+      this.definitions().map((definition) => [definition.id, definition]),
+    );
+    const priority = new Map(priorities.map((id, index) => [id, index]));
+    return (await this.list())
+      .filter(
+        (connection) =>
+          connection.enabled &&
+          definitions.get(connection.connectorId)?.capabilities.includes(capability),
+      )
+      .sort(
+        (left, right) =>
+          (priority.get(left.connectorId) ?? 999) - (priority.get(right.connectorId) ?? 999) ||
+          left.id.localeCompare(right.id),
+      );
+  }
+
   async get(id: string): Promise<PublicConnection | null> {
     const connection = await this.connections.get(id);
     return connection ? await this.toPublicConnection(connection) : null;

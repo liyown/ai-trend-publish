@@ -1,4 +1,4 @@
-export class DashboardApiError extends Error {
+export class ApiError extends Error {
   readonly status: number;
   readonly statusText: string;
   readonly path: string;
@@ -15,7 +15,7 @@ export class DashboardApiError extends Error {
     path: string;
   }) {
     super(message);
-    this.name = "DashboardApiError";
+    this.name = "ApiError";
     this.status = status;
     this.statusText = statusText;
     this.path = path;
@@ -27,31 +27,31 @@ export class DashboardApiError extends Error {
  * retryable, while an HTTP endpoint that does not speak SSE should fall back to snapshot polling
  * instead of reconnecting forever.
  */
-export class DashboardEventStreamError extends Error {
+export class EventStreamError extends Error {
   readonly retryable: boolean;
 
   constructor(message: string, retryable: boolean) {
     super(message);
-    this.name = "DashboardEventStreamError";
+    this.name = "EventStreamError";
     this.retryable = retryable;
   }
 }
 
-export function isDashboardApiError(error: unknown): error is DashboardApiError {
-  return error instanceof DashboardApiError;
+export function isApiError(error: unknown): error is ApiError {
+  return error instanceof ApiError;
 }
 
 export function isPermanentEventStreamError(error: unknown): boolean {
-  if (error instanceof DashboardEventStreamError) return !error.retryable;
-  if (!isDashboardApiError(error)) return false;
+  if (error instanceof EventStreamError) return !error.retryable;
+  if (!isApiError(error)) return false;
   return error.status >= 400 && error.status < 500 && ![408, 425, 429].includes(error.status);
 }
 
-export function isUnauthorizedDashboardError(error: unknown) {
-  return isDashboardApiError(error) && (error.status === 401 || error.status === 403);
+export function isUnauthorizedError(error: unknown): boolean {
+  return isApiError(error) && (error.status === 401 || error.status === 403);
 }
 
-export function dashboardErrorMessage(error: unknown): string {
+export function formatErrorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   return typeof error === "string" ? error : "请求失败";
 }

@@ -5,13 +5,14 @@ import {
   type PublicationLayoutSelection,
 } from "@trendpublish/contracts";
 import { fingerprint } from "#runtime";
+import { requiredText } from "#shared/validation";
 import type { ChannelAccount, PublicationDestination } from "./domain.ts";
 import {
   WEIXIN_LAYOUT_COMPILER_VERSION,
   WEIXIN_LAYOUT_TEMPLATE_KIND,
   parseWeixinLayoutDsl,
   type WeixinLayoutDsl,
-} from "./channels/weixin-layout.ts";
+} from "./channels/weixin-layout/index.ts";
 
 export const WEIXIN_ADAPTIVE_LAYOUT_PROMPT = [
   "根据完整文章语义动态生成微信公众号内联 HTML。",
@@ -161,11 +162,6 @@ function firstConcreteLayout<T extends { layout: PublicationLayoutSelection }>(
   return candidates.find(
     (candidate) => candidate && candidate.layout.mode !== PublicationLayoutMode.Inherit,
   );
-}
-
-function requiredText(value: unknown, label: string): string {
-  if (typeof value !== "string" || !value.trim()) throw new Error(`${label}不能为空`);
-  return value.trim();
 }
 
 function isObject(value: unknown): value is JsonObject {

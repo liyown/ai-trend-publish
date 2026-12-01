@@ -107,6 +107,77 @@ test("automation run generates content and publishes configured targets", async 
   assertEquals(publishInputs.length, 2);
 });
 
+test("automation publishes the destination snapshot from input, not the live plan", async () => {
+  const now = () => new Date("2026-07-14T10:00:00.000Z");
+  const automation = createWorkspaceEntity(
+    {
+      id: "automation-snap",
+      name: "快照自动化",
+      enabled: true,
+      contentPlanId: "plan-snap",
+      keywords: [],
+      trigger: { type: "manual" },
+    } satisfies Omit<Automation, "revision" | "createdAt" | "updatedAt">,
+    now(),
+  );
+  const plan = createWorkspaceEntity(
+    {
+      id: "plan-snap",
+      name: "方案",
+      enabled: true,
+      identityId: "identity-1",
+      knowledgeBaseIds: [],
+      sourceCollectionIds: [],
+      plugins: [],
+      connections: { chat: "chat-main" },
+      publishing: { destinations: [{ accountId: "account-live", publicationType: "article" }] },
+    } satisfies Omit<ContentPlan, "revision" | "createdAt" | "updatedAt">,
+    now(),
+  );
+  const workspace = new MemoryWorkspaceRepository({
+    automations: [automation],
+    contentPlans: [plan],
+  });
+  const jobs = new MemoryJobStore();
+  const articleJob = finishJob(
+    startJob(createJob("article.generate", { planId: "plan-snap" }, now()), now()),
+    "succeeded",
+    { output: { resultKind: "content-package" as const, artifactId: "package-1" } },
+    now(),
+  );
+  const publicationJob = finishJob(
+    startJob(
+      createJob("content.publish", { packageId: "package-1", destinations: [] }, now()),
+      now(),
+    ),
+    "succeeded",
+    { output: { publicationId: "publication-1", status: "succeeded" as const } },
+    now(),
+  );
+  const publishInputs: unknown[] = [];
+  const application = new AutomationApplication({
+    workspace,
+    jobs,
+    now,
+    articles: {
+      createGenerateJob: () => Promise.resolve(articleJob),
+      resume: () => Promise.resolve(articleJob),
+    } as unknown as ArticleApplication,
+    publishing: {
+      createPublishJob: (input: unknown) => {
+        publishInputs.push(input);
+        return Promise.resolve(publicationJob);
+      },
+      resume: () => Promise.resolve(publicationJob),
+    } as unknown as PublishingApplication,
+  });
+
+  const snapshot = [{ accountId: "account-snapshot", publicationType: "article" }];
+  await application.run({ automationId: automation.id, destinations: snapshot });
+
+  assertEquals(publishInputs, [{ packageId: "package-1", destinations: snapshot }]);
+});
+
 test("disabled automation stops before generating content", async () => {
   const automation = createWorkspaceEntity({
     id: "automation-disabled",

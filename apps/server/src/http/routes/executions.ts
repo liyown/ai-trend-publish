@@ -1,21 +1,26 @@
 import { Hono } from "hono";
+import { streamSSE } from "hono/streaming";
 import { zValidator } from "@hono/zod-validator";
-import { JobType, RunKind, RunTriggerKind, WorkspaceKind } from "@trendpublish/contracts";
-import { fingerprint, JobClaimKind, JobStatus, type RuntimeEvent } from "#runtime";
-import type { GenerateArticleInput } from "#article/application";
-import type { PublishContentInput } from "#publishing";
-import type { RunAutomationInput } from "#automation";
-import { type AppVariables, factory } from "../deps.ts";
-import { HttpError, jsonValidator } from "../middleware/errors.ts";
 import {
   generateArticleSchema,
   jobIdParam,
+  JobType,
   objectIdParam,
   publishContentSchema,
   runAutomationSchema,
-} from "../schemas/studio.ts";
+  RunKind,
+  RunTriggerKind,
+  WorkspaceKind,
+} from "@trendpublish/contracts";
+import { JobClaimKind, JobStatus, type RuntimeEvent } from "#runtime";
+import type { GenerateArticleInput } from "#article/application";
+import type { PublishContentInput } from "#publishing";
+import type { RunAutomationInput } from "#automation";
+import { createPublicationSessions } from "#automation";
+import { type AppVariables, factory } from "../deps.ts";
+import { HttpError, jsonValidator } from "../middleware/errors.ts";
 
-import { paginate, parsePage } from "./workspace-route-helpers.ts";
+import { paginate, parsePage } from "./helpers.ts";
 
 const listJobs = factory.createHandlers(async (c) => {
   const { page, pageSize } = parsePage(c.req.queries());
@@ -39,67 +44,51 @@ const streamJobEvents = factory.createHandlers(
     const job = await runtime.jobs.get(jobId);
     if (!job) throw new HttpError("任务不存在", 404);
     const afterId = c.req.header("Last-Event-ID") || undefined;
-    const encoder = new TextEncoder();
-    let unsubscribe = () => {};
-    let heartbeat: ReturnType<typeof setInterval> | undefined;
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        let closed = false;
-        let replaying = true;
-        const pending: RuntimeEvent[] = [];
-        const delivered = new Set<string>();
-        const stop = () => {
-          unsubscribe();
-          if (heartbeat) clearInterval(heartbeat);
-        };
-        const write = (value: string) => {
-          if (closed) return;
-          try {
-            controller.enqueue(encoder.encode(value));
-          } catch {
-            closed = true;
-            stop();
-          }
-        };
-        const close = () => {
-          if (closed) return;
-          closed = true;
-          stop();
-          controller.close();
-        };
-        const deliver = (event: RuntimeEvent) => {
-          if (closed || delivered.has(event.id)) return;
-          delivered.add(event.id);
-          write(formatSseEvent(event));
-          if (isTerminalJobEvent(event)) close();
-        };
-        unsubscribe = runtime.events.subscribe(
-          (event) => {
-            if (replaying) pending.push(event);
-            else deliver(event);
-          },
-          { jobId },
-        );
-        const replay = runtime.events.recent({ jobId, afterId });
-        for (const event of replay) deliver(event);
-        replaying = false;
-        for (const event of pending) deliver(event);
-        if (closed) return;
-        if (isTerminalJobStatus(job.status)) return close();
-        heartbeat = setInterval(() => write(": heartbeat\n\n"), 15_000);
-      },
-      cancel() {
+    return streamSSE(c, async (stream) => {
+      let replaying = true;
+      let terminal = false;
+      const pending: RuntimeEvent[] = [];
+      const delivered = new Set<string>();
+      let signalDone = () => {};
+      const done = new Promise<void>((resolve) => {
+        signalDone = resolve;
+      });
+      const finish = () => {
+        terminal = true;
+        signalDone();
+      };
+      const deliver = async (event: RuntimeEvent) => {
+        if (stream.aborted || terminal || delivered.has(event.id)) return;
+        delivered.add(event.id);
+        await stream.writeSSE({ id: event.id, event: "runtime", data: JSON.stringify(event) });
+        if (isTerminalJobEvent(event)) finish();
+      };
+      const unsubscribe = runtime.events.subscribe(
+        (event) => {
+          if (replaying) pending.push(event);
+          else void deliver(event);
+        },
+        { jobId },
+      );
+      stream.onAbort(() => {
         unsubscribe();
-        if (heartbeat) clearInterval(heartbeat);
-      },
-    });
-    return new Response(body, {
-      headers: {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
-        "X-Accel-Buffering": "no",
-      },
+        signalDone();
+      });
+      const replay = runtime.events.recent({ jobId, afterId });
+      for (const event of replay) await deliver(event);
+      replaying = false;
+      for (const event of pending) await deliver(event);
+      if (terminal || isTerminalJobStatus(job.status)) {
+        unsubscribe();
+        await stream.close();
+        return;
+      }
+      while (!stream.aborted && !terminal) {
+        await Promise.race([stream.sleep(15_000), done]);
+        if (!stream.aborted && !terminal) await stream.write(": heartbeat\n\n");
+      }
+      unsubscribe();
+      await stream.close();
     });
   },
 );
@@ -120,12 +109,18 @@ const startArticleGeneration = factory.createHandlers(
       requestedTopic: input.requestedTopic,
     });
     await runtime.runs.createMainSession(run.id);
-    await createPublicationSessions(runtime, run.id, plan.publishing.destinations);
+    await createPublicationSessions(
+      runtime.runs,
+      runtime.workspace,
+      run.id,
+      plan.publishing.destinations,
+    );
     const job = await runtime.automations.createRunJob(
       {
         contentPlanId: plan.id,
         requestedTopic: input.requestedTopic,
         metadata: input.metadata,
+        destinations: plan.publishing.destinations,
       },
       {
         runId: run.id,
@@ -190,7 +185,8 @@ const startPublication = factory.createHandlers(
       planName: plan?.name,
     });
     const publicationSessions = await createPublicationSessions(
-      runtime,
+      runtime.runs,
+      runtime.workspace,
       run.id,
       input.destinations,
     );
@@ -230,6 +226,7 @@ const startAutomationRun = factory.createHandlers(
     const input = {
       automationId: c.req.valid("param").id,
       ...c.req.valid("json"),
+      destinations: plan.publishing.destinations,
     } as RunAutomationInput;
     const run = await runtime.runs.createRun({
       kind: RunKind.Content,
@@ -240,7 +237,12 @@ const startAutomationRun = factory.createHandlers(
       requestedTopic: input.requestedTopic,
     });
     await runtime.runs.createMainSession(run.id);
-    await createPublicationSessions(runtime, run.id, plan.publishing.destinations);
+    await createPublicationSessions(
+      runtime.runs,
+      runtime.workspace,
+      run.id,
+      plan.publishing.destinations,
+    );
     const job = await runtime.automations.createRunJob(input, { runId: run.id });
     runtime.background.start(`automation:${job.id}`, () => runtime.automations.resume(job.id));
     return c.json({ job, run: (await runtime.runs.getDetail(run.id))!.run }, 202);
@@ -272,10 +274,6 @@ export const executionRoutes = new Hono<{ Variables: AppVariables }>()
   .post("/api/automations/:id/run", ...startAutomationRun)
   .post("/api/automation-runs/:jobId/resume", ...resumeAutomationRun);
 
-function formatSseEvent(event: RuntimeEvent): string {
-  return `id: ${event.id}\nevent: runtime\ndata: ${JSON.stringify(event)}\n\n`;
-}
-
 function isTerminalJobEvent(event: RuntimeEvent): boolean {
   if (event.type !== "job.status.changed" || !event.data || typeof event.data !== "object") {
     return false;
@@ -291,35 +289,5 @@ function isTerminalJobStatus(status: unknown): boolean {
     status === JobStatus.Degraded ||
     status === JobStatus.Failed ||
     status === JobStatus.NeedsAttention
-  );
-}
-
-async function createPublicationSessions(
-  runtime: Awaited<ReturnType<AppVariables["deps"]["getRuntime"]>>,
-  runId: string,
-  destinations: PublishContentInput["destinations"],
-) {
-  return await Promise.all(
-    destinations.map(async (selection) => {
-      const account = await runtime.workspace.get(
-        WorkspaceKind.ChannelAccount,
-        selection.accountId,
-      );
-      const channel = account?.channel ?? "unknown";
-      const checksum = await fingerprint({
-        accountId: selection.accountId,
-        channel,
-        publicationType: selection.publicationType,
-        options: selection.options ?? {},
-      });
-      return await runtime.runs.ensurePublicationSession(runId, {
-        destinationId: `destination_${checksum.slice(0, 24)}`,
-        accountId: selection.accountId,
-        accountName: account?.name ?? "发布账号",
-        channel,
-        publicationType: selection.publicationType,
-        options: selection.options,
-      });
-    }),
   );
 }

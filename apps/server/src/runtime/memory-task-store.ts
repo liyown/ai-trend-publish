@@ -69,6 +69,25 @@ export class MemoryTaskStore implements TaskStore {
     return Promise.resolve(this.complete(jobId, taskId, TaskStatus.Unknown, now, { error }));
   }
 
+  resolve<T = unknown>(
+    jobId: string,
+    taskId: string,
+    resolution: { outcome: "failed"; error: string } | { outcome: "succeeded"; output: T },
+    now: string,
+  ): Promise<TaskRecord<T>> {
+    const key = taskKey(jobId, taskId);
+    const existing = this.records.get(key) as TaskRecord<T> | undefined;
+    if (!existing || existing.status !== TaskStatus.Unknown) {
+      throw new Error(`任务 ${jobId}/${taskId} 不处于未知状态，无法核销`);
+    }
+    const record =
+      resolution.outcome === "failed"
+        ? finish(existing, TaskStatus.Failed, now, { error: resolution.error })
+        : finish(existing, TaskStatus.Succeeded, now, { output: resolution.output });
+    this.records.set(key, clone(record));
+    return Promise.resolve(clone(record));
+  }
+
   get<T = unknown>(jobId: string, taskId: string): Promise<TaskRecord<T> | null> {
     const record = this.records.get(taskKey(jobId, taskId));
     return Promise.resolve(record ? clone(record as TaskRecord<T>) : null);
@@ -85,6 +104,15 @@ export class MemoryTaskStore implements TaskStore {
 
   seed(record: TaskRecord): void {
     this.records.set(taskKey(record.jobId, record.taskId), clone(record));
+  }
+
+  expireLeases(jobId: string, now: string): Promise<void> {
+    for (const [key, record] of this.records) {
+      if (record.jobId === jobId && record.status === TaskStatus.Running) {
+        this.records.set(key, clone({ ...record, leaseExpiresAt: now, updatedAt: now }));
+      }
+    }
+    return Promise.resolve();
   }
 
   private complete<T>(

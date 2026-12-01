@@ -21,6 +21,7 @@ import type { TaskContext } from "#runtime";
 import { ArticleCompiler } from "./compiler.ts";
 import { isBlockingDiagnostic } from "./domain.ts";
 import { EvidenceDiagnosticCode } from "./evidence.ts";
+import { requiredText, requiredTextArray } from "#shared/validation";
 
 export interface ContentReactAgentResult {
   master: MasterContent;
@@ -674,11 +675,6 @@ function jsonObject(value: unknown, label: string): JsonObject {
   return value as JsonObject;
 }
 
-function requiredText(value: unknown, label: string): string {
-  if (typeof value !== "string" || !value.trim()) throw new Error(`${label}不能为空`);
-  return value.trim();
-}
-
 function requiredNumber(value: unknown, label: string): number {
   if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`${label}必须是数字`);
   return value;
@@ -697,11 +693,6 @@ function array(value: unknown): JsonValue[] {
 function requiredArray(value: unknown, label: string): JsonValue[] {
   if (!Array.isArray(value)) throw new Error(`${label}必须是数组`);
   return value;
-}
-
-function requiredTextArray(value: unknown, label: string): string[] {
-  if (!Array.isArray(value)) throw new Error(`${label}必须是数组`);
-  return value.map((item, index) => requiredText(item, `${label} ${index + 1}`));
 }
 
 function requiredNonEmptyTextArray(value: unknown, label: string): string[] {

@@ -9,7 +9,7 @@ test("resolveTrendPublishConfig only resolves deployment concerns", () => {
     observability: { enabled: false, environment: "test" },
   });
 
-  assertEquals(config.server, { apiKey: "server-key", port: 9000 });
+  assertEquals(config.server, { apiKey: "server-key", port: 9000, previewReceiptSecret: "" });
   assertEquals(config.database.sqlitePath, "data/test.sqlite3");
   assertEquals(config.objectStorage.mode, "local");
   assertEquals(config.observability.enabled, false);
@@ -19,7 +19,7 @@ test("resolveTrendPublishConfig only resolves deployment concerns", () => {
 test("resolveTrendPublishConfig provides infrastructure defaults", () => {
   const config = resolveTrendPublishConfig({});
 
-  assertEquals(config.server, { apiKey: "", port: 8000 });
+  assertEquals(config.server, { apiKey: "", port: 8000, previewReceiptSecret: "" });
   assertEquals(config.database.sqlitePath, "data/trendpublish.sqlite3");
   assertEquals(config.objectStorage.local.path, "data/objects");
   assertEquals(config.observability.serviceName, "trendpublish");

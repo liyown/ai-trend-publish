@@ -87,6 +87,17 @@ test("content plan resolver keeps channel assets out of the shared ReAct plan", 
         },
       ];
     },
+    async listByCapability(capability: string, priorities: string[] = []) {
+      const defs = new Map(this.definitions().map((d) => [d.id, d]));
+      const priority = new Map(priorities.map((id, index) => [id, index]));
+      return (await this.list())
+        .filter((c) => c.enabled && defs.get(c.connectorId)?.capabilities.includes(capability))
+        .sort(
+          (a, b) =>
+            (priority.get(a.connectorId) ?? 999) - (priority.get(b.connectorId) ?? 999) ||
+            a.id.localeCompare(b.id),
+        );
+    },
   } as unknown as ConnectorManager;
   const resolver = new WorkspaceContentPlanResolver({ workspace, connectors, connectionManager });
 

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { JobStatus, type JobStatus as JobStatusValue } from "@trendpublish/contracts";
 import type { RuntimeEvent } from "./types.ts";
-import { dashboardErrorMessage, isPermanentEventStreamError } from "./dashboard-errors.ts";
+import { formatErrorMessage, isPermanentEventStreamError } from "./errors.ts";
 import { getJob, streamJobEvents } from "./jobs.ts";
 
 export const ACTIVE_JOB_REFRESH_MS = 2000;
@@ -120,7 +120,7 @@ export function useJobMonitor(jobId: string | null, { live = true }: JobMonitorO
           setStream({
             jobId,
             state: "unavailable",
-            error: dashboardErrorMessage(error),
+            error: formatErrorMessage(error),
           });
           return;
         }

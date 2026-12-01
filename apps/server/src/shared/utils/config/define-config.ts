@@ -1,10 +1,12 @@
 export interface ServerConfig {
   apiKey?: string;
   port?: number;
+  /** 预览回执 HMAC 专用密钥；缺省时进程启动生成随机服务端密钥。 */
+  previewReceiptSecret?: string;
 }
 
 export interface DatabaseConfig {
-  /** 本地模块化运行态数据库。Cloudflare 部署使用 ARTICLE_DB binding。 */
+  /** 本地模块化运行态数据库（SQLite）。 */
   sqlitePath?: string;
 }
 
@@ -58,7 +60,7 @@ export interface TrendPublishConfig {
 }
 
 export interface ResolvedTrendPublishConfig {
-  server: { apiKey: string; port: number };
+  server: { apiKey: string; port: number; previewReceiptSecret: string };
   database: { sqlitePath: string };
   objectStorage: {
     mode: "local" | "s3";
@@ -142,7 +144,11 @@ export function resolveTrendPublishConfig(config: TrendPublishConfig): ResolvedT
     }
   }
   return {
-    server: { apiKey: config.server?.apiKey ?? "", port: config.server?.port ?? 8000 },
+    server: {
+      apiKey: config.server?.apiKey ?? "",
+      port: config.server?.port ?? 8000,
+      previewReceiptSecret: config.server?.previewReceiptSecret ?? "",
+    },
     database: { sqlitePath: config.database?.sqlitePath ?? "data/trendpublish.sqlite3" },
     objectStorage: {
       mode: storageMode,

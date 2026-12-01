@@ -1,22 +1,21 @@
-import { apiJson, mutation } from "./http.ts";
+import { api, parseJson } from "./client.ts";
 import type { KnowledgeBase, SaveKnowledgeBasePayload } from "./types.ts";
 import type { PageResult } from "./content-plans.ts";
 
-export const listKnowledgeBases = (page = 1, pageSize = 20) =>
-  apiJson<PageResult<KnowledgeBase>>(`/api/knowledge-bases?page=${page}&pageSize=${pageSize}`);
-
-export const getKnowledgeBase = (id: string) =>
-  apiJson<{ knowledgeBase: KnowledgeBase }>(`/api/knowledge-bases/${encodeURIComponent(id)}`);
+export const listKnowledgeBases = (page = 1, pageSize = 20): Promise<PageResult<KnowledgeBase>> =>
+  parseJson(
+    api.api["knowledge-bases"].$get({
+      query: { page: String(page), pageSize: String(pageSize) },
+    }),
+  );
 
 export const createKnowledgeBase = (body: SaveKnowledgeBasePayload) =>
-  mutation<{ knowledgeBase: KnowledgeBase }>("/api/knowledge-bases", "POST", body);
+  parseJson<{ knowledgeBase: KnowledgeBase }>(api.api["knowledge-bases"].$post({ json: body }));
 
 export const updateKnowledgeBase = (id: string, body: SaveKnowledgeBasePayload) =>
-  mutation<{ knowledgeBase: KnowledgeBase }>(
-    `/api/knowledge-bases/${encodeURIComponent(id)}`,
-    "PATCH",
-    body,
+  parseJson<{ knowledgeBase: KnowledgeBase }>(
+    api.api["knowledge-bases"][":id"].$patch({ param: { id }, json: body }),
   );
 
 export const deleteKnowledgeBase = (id: string) =>
-  mutation<{ success: boolean }>(`/api/knowledge-bases/${encodeURIComponent(id)}`, "DELETE");
+  parseJson<{ success: boolean }>(api.api["knowledge-bases"][":id"].$delete({ param: { id } }));

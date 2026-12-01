@@ -1,31 +1,41 @@
-import { apiJson, mutation } from "./http.ts";
+import { api, parseJson } from "./client.ts";
 import type { ChannelAccount, ConnectorCheckResult, SaveChannelAccountPayload } from "./types.ts";
 import type { PageResult } from "./content-plans.ts";
 
-export const listChannelAccounts = (page = 1, pageSize = 20, channel?: string) => {
-  const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
-  if (channel) query.set("channel", channel);
-  return apiJson<PageResult<ChannelAccount>>(`/api/channel-accounts?${query}`);
-};
+export const listChannelAccounts = (
+  page = 1,
+  pageSize = 20,
+  channel?: string,
+): Promise<PageResult<ChannelAccount>> =>
+  parseJson(
+    api.api["channel-accounts"].$get({
+      query: {
+        page: String(page),
+        pageSize: String(pageSize),
+        ...(channel ? { channel } : {}),
+      },
+    }),
+  );
 
 export const getChannelAccount = (id: string) =>
-  apiJson<{ channelAccount: ChannelAccount }>(`/api/channel-accounts/${encodeURIComponent(id)}`);
+  parseJson<{ channelAccount: ChannelAccount }>(
+    api.api["channel-accounts"][":id"].$get({ param: { id } }),
+  );
 
 export const createChannelAccount = (body: SaveChannelAccountPayload) =>
-  mutation<{ channelAccount: ChannelAccount }>("/api/channel-accounts", "POST", body);
+  parseJson<{ channelAccount: ChannelAccount }>(api.api["channel-accounts"].$post({ json: body }));
 
 export const updateChannelAccount = (id: string, body: SaveChannelAccountPayload) =>
-  mutation<{ channelAccount: ChannelAccount }>(
-    `/api/channel-accounts/${encodeURIComponent(id)}`,
-    "PATCH",
-    body,
+  parseJson<{ channelAccount: ChannelAccount }>(
+    api.api["channel-accounts"][":id"].$patch({ param: { id }, json: body }),
   );
 
 export const deleteChannelAccount = (id: string) =>
-  mutation<{ success: boolean }>(`/api/channel-accounts/${encodeURIComponent(id)}`, "DELETE");
+  parseJson<{ success: boolean }>(api.api["channel-accounts"][":id"].$delete({ param: { id } }));
 
 export const testChannelAccount = (body: SaveChannelAccountPayload, accountId?: string) =>
-  mutation<{ test: ConnectorCheckResult }>("/api/channel-accounts/test", "POST", {
-    ...body,
-    accountId,
-  });
+  parseJson<{ test: ConnectorCheckResult }>(
+    api.api["channel-accounts"].test.$post({
+      json: { ...body, accountId },
+    }),
+  );

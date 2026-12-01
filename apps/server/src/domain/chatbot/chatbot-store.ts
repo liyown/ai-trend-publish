@@ -4,6 +4,7 @@ import {
   ChatEventType,
   ChatTurnStatus,
   type ChatArtifact,
+  type ChatArtifactPreview,
   type ChatContextCheckpoint,
   type ChatEvent,
   type ChatSession,
@@ -81,6 +82,13 @@ export interface ChatStore {
   findArtifactByChecksum(sessionId: string, checksum: string): Promise<ChatArtifact | null>;
   listArtifacts(sessionId: string): Promise<ChatArtifact[]>;
   updateArtifact(artifact: ChatArtifact): Promise<ChatArtifact>;
+  /** 原子追加一次预览回执，避免并发预览的读-改-写互相覆盖；已确认候选不会被降级。 */
+  appendArtifactPreview(
+    sessionId: string,
+    artifactId: string,
+    preview: ChatArtifactPreview,
+    updatedAt: string,
+  ): Promise<ChatArtifact>;
   createTurn(turn: ChatTurnRecord): Promise<ChatTurnRecord>;
   getTurn(id: string): Promise<ChatTurnRecord | null>;
   getTurnByClientId(sessionId: string, clientTurnId: string): Promise<ChatTurnRecord | null>;
@@ -216,6 +224,21 @@ export class MemoryChatStore implements ChatStore {
     return Promise.resolve(structuredClone(artifact));
   }
 
+  appendArtifactPreview(
+    sessionId: string,
+    artifactId: string,
+    preview: ChatArtifactPreview,
+    updatedAt: string,
+  ): Promise<ChatArtifact> {
+    const artifact = this.artifacts.get(artifactId);
+    if (!artifact || artifact.sessionId !== sessionId) {
+      throw new Error(`ChatBot 候选不存在：${artifactId}`);
+    }
+    const next = appendArtifactPreviewState(artifact, preview, updatedAt);
+    this.artifacts.set(artifactId, structuredClone(next));
+    return Promise.resolve(structuredClone(next));
+  }
+
   createTurn(turn: ChatTurnRecord): Promise<ChatTurnRecord> {
     const key = turnKey(turn.sessionId, turn.clientTurnId);
     const existing = this.turns.get(key);
@@ -283,20 +306,22 @@ export class MemoryChatStore implements ChatStore {
   ): Promise<ChatTurnLifecycleResult> {
     assertChatTurnLifecycle("settle", session, turn, input);
     const current = this.sessions.get(session.id);
-    if (!current || session.revision !== current.revision + 1 || current.activeTurnId !== turn.id) {
+    // 结算只以 Turn 归属做 CAS，不依赖全局 revision；基于当前会话仅清除 activeTurnId。
+    if (!current || current.activeTurnId !== turn.id) {
       throw new Error("ChatBot Turn 生命周期写入冲突");
     }
+    const persistedSession = clearActiveTurn(current, session.updatedAt);
     const key = turnKey(turn.sessionId, turn.clientTurnId);
     if (!this.turns.has(key)) throw new Error(`ChatBot Turn 不存在：${turn.id}`);
     const events = this.events.get(session.id) ?? [];
     const event = lifecycleEvent(input, (events.at(-1)?.sequence ?? 0) + 1);
     const savedTurn = { ...structuredClone(turn), lastSequence: event.sequence };
-    this.sessions.set(session.id, structuredClone(session));
+    this.sessions.set(session.id, structuredClone(persistedSession));
     this.turns.set(key, savedTurn);
     events.push(event);
     this.events.set(session.id, events);
     return Promise.resolve({
-      session: structuredClone(session),
+      session: structuredClone(persistedSession),
       turn: structuredClone(savedTurn),
       event: structuredClone(event),
     });
@@ -334,6 +359,12 @@ function turnKey(sessionId: string, clientTurnId: string): string {
   return `${sessionId}:${clientTurnId}`;
 }
 
+function clearActiveTurn(current: ChatSession, updatedAt: string): ChatSession {
+  const next: ChatSession = { ...current, revision: current.revision + 1, updatedAt };
+  delete next.activeTurnId;
+  return next;
+}
+
 export function proposedArtifact(
   input: Omit<ChatArtifact, "id" | "ordinal" | "status" | "createdAt" | "updatedAt">,
   ordinal: number,
@@ -347,4 +378,28 @@ export function proposedArtifact(
     createdAt: now,
     updatedAt: now,
   };
+}
+
+/** 预览历史上限：只保留最近若干次，避免长会话候选预览无限膨胀。 */
+export const CHAT_ARTIFACT_PREVIEW_HISTORY_LIMIT = 50;
+
+/** 纯函数：把一次预览并入候选的不可变历史；状态单调（Confirmed 不回退），按 receipt 去重。 */
+export function appendArtifactPreviewState(
+  artifact: ChatArtifact,
+  preview: ChatArtifactPreview,
+  updatedAt: string,
+): ChatArtifact {
+  const previews = artifact.previews ?? [];
+  const history =
+    artifact.preview && !previews.some((item) => item.receipt === artifact.preview?.receipt)
+      ? [...previews, artifact.preview]
+      : previews;
+  const nextPreviews = (
+    history.some((item) => item.receipt === preview.receipt) ? history : [...history, preview]
+  ).slice(-CHAT_ARTIFACT_PREVIEW_HISTORY_LIMIT);
+  const status =
+    artifact.status === ChatArtifactStatus.Confirmed
+      ? ChatArtifactStatus.Confirmed
+      : ChatArtifactStatus.Previewed;
+  return { ...artifact, status, preview, previews: nextPreviews, updatedAt };
 }

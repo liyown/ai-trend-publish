@@ -23,6 +23,8 @@ export interface PublicationRunnerOptions {
     destination: PublicationDestination,
     account: ChannelAccount,
   ) => Promise<ImageClient | undefined>;
+  /** 回执台账：同一内容包+目的地已成功发布时复用回执，避免跨请求重复发布。 */
+  lookupReceipt?: (packageId: string, destinationId: string) => Promise<PublishReceipt | undefined>;
 }
 
 export class PublicationRunner {
@@ -118,6 +120,19 @@ export class PublicationRunner {
     image: ImageClient | undefined,
     task: TaskContext,
   ): Promise<DestinationPublicationResult> {
+    // 台账中已有成功回执（含人工核销补录）时直接复用，杜绝跨请求重复发布同一目的地。
+    const existingReceipt = await this.options.lookupReceipt?.(
+      request.contentPackage.id,
+      destination.id,
+    );
+    if (existingReceipt && existingReceipt.status === PublicationTargetStatus.Succeeded) {
+      return {
+        destinationId: destination.id,
+        accountId: account.id,
+        status: PublicationTargetStatus.Succeeded,
+        receipt: existingReceipt,
+      };
+    }
     let prepared: PreparedPublication;
     try {
       const input = await task.run(
@@ -127,7 +142,7 @@ export class PublicationRunner {
           input: {
             packageChecksum: request.contentPackage.checksum,
             destination,
-            account: publicAccountSnapshot(account),
+            account: semanticAccountSnapshot(account),
             adapter: { id: adapter.id, version: adapter.version },
           },
         },
@@ -151,12 +166,12 @@ export class PublicationRunner {
       return failedDestination(destination, account.id, errorMessage(error));
     }
 
+    // 幂等键只覆盖语义内容；账号的装饰性 revision/名称变化不应使崩溃恢复撞指纹冲突。
     const idempotencyKey = await fingerprint({
       preparedChecksum: prepared.checksum,
       packageChecksum: request.contentPackage.checksum,
       destinationId: destination.id,
       accountId: account.id,
-      accountRevision: account.revision,
       adapterId: adapter.id,
       adapterVersion: adapter.version,
     });
@@ -204,21 +219,23 @@ async function freezePreparedPublication({
   adapter: ChannelAdapter;
   createdAt: string;
 }): Promise<PreparedPublication> {
-  const payload = {
+  const semanticPayload = {
     ...structuredClone(input),
     packageId: contentPackage.id,
     packageChecksum: contentPackage.checksum,
     destinationId: destination.id,
     accountId: account.id,
-    accountRevision: account.revision,
     adapterId: adapter.id,
     adapterVersion: adapter.version,
   };
-  const checksum = await fingerprint(payload);
+  // checksum 只覆盖语义内容；accountRevision 仅作审计字段保留，不参与指纹，
+  // 以免账号改名/轮换凭证等装饰性修订使既有检查点失效。
+  const checksum = await fingerprint(semanticPayload);
   return {
     id: `prepared_${checksum.slice(0, 24)}`,
     checksum,
-    ...payload,
+    ...semanticPayload,
+    accountRevision: account.revision,
     createdAt,
   };
 }
@@ -231,18 +248,17 @@ function normalizedRequest(request: PublicationRequest): unknown {
       .map((destination) => structuredClone(destination))
       .sort((left, right) => left.id.localeCompare(right.id)),
     accounts: [...request.accounts]
-      .map(publicAccountSnapshot)
+      .map(semanticAccountSnapshot)
       .sort((left, right) => left.id.localeCompare(right.id)),
   };
 }
 
-function publicAccountSnapshot(account: ChannelAccount) {
+/** 只含影响发布产物的语义字段；排除装饰性的 name 与 revision，避免其变化破坏检查点复用。 */
+function semanticAccountSnapshot(account: ChannelAccount) {
   return {
     id: account.id,
     channel: account.channel,
-    name: account.name,
     connectionId: account.connectionId,
-    revision: account.revision,
     config: structuredClone(account.config),
     publisher: structuredClone(account.publisher),
   };

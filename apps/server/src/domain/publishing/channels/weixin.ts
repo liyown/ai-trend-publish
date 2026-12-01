@@ -31,7 +31,7 @@ import type {
 import { articleAssetUri, escapeHtmlAttribute } from "../rendering/article-html-renderer.ts";
 import { resolvePublicationLayout } from "../layout-policy.ts";
 import { WeixinArticlePreparationAgent } from "./weixin-preparation-agent.ts";
-import type { WeixinLayoutRender } from "./weixin-layout.ts";
+import type { WeixinLayoutRender } from "./weixin-layout/index.ts";
 import { WEIXIN_ARTICLE_PROFILE, type WeixinArticleVariantPayload } from "./weixin-profile.ts";
 
 export interface LoadedAsset {
@@ -230,9 +230,14 @@ export class WeixinChannelAdapter implements ChannelAdapter {
     return {
       status: PublicationTargetStatus.Succeeded,
       externalId: draft.mediaId,
-      url: draft.url,
+      ...(draft.url ? { url: draft.url } : {}),
       publishedAt: context.now().toISOString(),
-      metadata: draft.articleId ? { articleId: draft.articleId } : undefined,
+      // draft/add 只创建草稿，并未群发；如实标注阶段，避免 UI 误报「已发布」与伪造短链。
+      message: "已创建微信公众号草稿，请在公众号后台完成发布",
+      metadata: {
+        stage: "draft",
+        ...(draft.articleId ? { articleId: draft.articleId } : {}),
+      },
     };
   }
 

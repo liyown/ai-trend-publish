@@ -22,6 +22,7 @@
     "#shared/node": "./src/shared/node.ts",
     "#shared/observability": "./src/shared/observability.ts",
     "#shared/utilities": "./src/shared/utilities.ts",
+    "#shared/validation": "./src/shared/validation.ts",
     "#shared/background-tasks": "./src/shared/background-tasks.ts",
     "#shared/test": "./src/shared/test.ts"
   },
@@ -45,8 +46,9 @@
     "@hono/zod-validator": "^0.8.0",
     "@trendpublish/contracts": "workspace:*",
     "better-sqlite3": "^13.2.0",
+    "croner": "^11.0.1",
     "drizzle-orm": "^0.45.4",
-    "hono": "^4.12.25",
+    "hono": "catalog:",
     "marked": "^4.2.3",
     "parse5": "^8.0.1",
     "undici": "^7.24.8",
@@ -55,6 +57,7 @@
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
+    "@types/marked": "^4.3.2",
     "@types/node": "^24.13.2",
     "drizzle-kit": "^0.31.11"
   }

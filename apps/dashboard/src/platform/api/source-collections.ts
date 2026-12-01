@@ -1,26 +1,26 @@
-import { apiJson, mutation } from "./http.ts";
-import type { SourceCollection, SaveSourceCollectionPayload } from "./types.ts";
+import { api, parseJson } from "./client.ts";
+import type { SaveSourceCollectionPayload, SourceCollection } from "./types.ts";
 import type { PageResult } from "./content-plans.ts";
 
-export const listSourceCollections = (page = 1, pageSize = 20) =>
-  apiJson<PageResult<SourceCollection>>(
-    `/api/source-collections?page=${page}&pageSize=${pageSize}`,
-  );
-
-export const getSourceCollection = (id: string) =>
-  apiJson<{ sourceCollection: SourceCollection }>(
-    `/api/source-collections/${encodeURIComponent(id)}`,
+export const listSourceCollections = (
+  page = 1,
+  pageSize = 20,
+): Promise<PageResult<SourceCollection>> =>
+  parseJson(
+    api.api["source-collections"].$get({
+      query: { page: String(page), pageSize: String(pageSize) },
+    }),
   );
 
 export const createSourceCollection = (body: SaveSourceCollectionPayload) =>
-  mutation<{ sourceCollection: SourceCollection }>("/api/source-collections", "POST", body);
+  parseJson<{ sourceCollection: SourceCollection }>(
+    api.api["source-collections"].$post({ json: body }),
+  );
 
 export const updateSourceCollection = (id: string, body: SaveSourceCollectionPayload) =>
-  mutation<{ sourceCollection: SourceCollection }>(
-    `/api/source-collections/${encodeURIComponent(id)}`,
-    "PATCH",
-    body,
+  parseJson<{ sourceCollection: SourceCollection }>(
+    api.api["source-collections"][":id"].$patch({ param: { id }, json: body }),
   );
 
 export const deleteSourceCollection = (id: string) =>
-  mutation<{ success: boolean }>(`/api/source-collections/${encodeURIComponent(id)}`, "DELETE");
+  parseJson<{ success: boolean }>(api.api["source-collections"][":id"].$delete({ param: { id } }));

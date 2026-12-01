@@ -1,25 +1,26 @@
-import { apiJson, mutation } from "./http.ts";
-import type { Automation, SaveAutomationPayload, JobRecord, RunRecord } from "./types.ts";
+import { api, parseJson } from "./client.ts";
+import type { Automation, JobRecord, RunRecord, SaveAutomationPayload } from "./types.ts";
 import type { PageResult } from "./content-plans.ts";
 
-export const listAutomations = (page = 1, pageSize = 20) =>
-  apiJson<PageResult<Automation>>(`/api/automations?page=${page}&pageSize=${pageSize}`);
-
-export const getAutomation = (id: string) =>
-  apiJson<{ automation: Automation }>(`/api/automations/${encodeURIComponent(id)}`);
+export const listAutomations = (page = 1, pageSize = 20): Promise<PageResult<Automation>> =>
+  parseJson(
+    api.api.automations.$get({
+      query: { page: String(page), pageSize: String(pageSize) },
+    }),
+  );
 
 export const createAutomation = (body: SaveAutomationPayload) =>
-  mutation<{ automation: Automation }>("/api/automations", "POST", body);
+  parseJson<{ automation: Automation }>(api.api.automations.$post({ json: body }));
 
 export const updateAutomation = (id: string, body: SaveAutomationPayload) =>
-  mutation<{ automation: Automation }>(`/api/automations/${encodeURIComponent(id)}`, "PATCH", body);
+  parseJson<{ automation: Automation }>(
+    api.api.automations[":id"].$patch({ param: { id }, json: body }),
+  );
 
 export const deleteAutomation = (id: string) =>
-  mutation<{ success: boolean }>(`/api/automations/${encodeURIComponent(id)}`, "DELETE");
+  parseJson<{ success: boolean }>(api.api.automations[":id"].$delete({ param: { id } }));
 
 export const startAutomationRun = (id: string, body: { requestedTopic?: string } = {}) =>
-  mutation<{ job: JobRecord; run: RunRecord }>(
-    `/api/automations/${encodeURIComponent(id)}/run`,
-    "POST",
-    body,
+  parseJson<{ job: JobRecord; run: RunRecord }>(
+    api.api.automations[":id"].run.$post({ param: { id }, json: body }),
   );

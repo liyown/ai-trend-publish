@@ -1,8 +1,13 @@
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import {
+  objectIdParam,
   PublicationLayoutMode,
   RunKind,
+  saveContentPlanSchema,
+  saveIdentitySchema,
+  saveKnowledgeBaseSchema,
+  saveSourceCollectionSchema,
   WorkspaceKind,
   type RunRecord,
 } from "@trendpublish/contracts";
@@ -17,19 +22,12 @@ import {
 import { factory, type AppVariables } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
 import {
-  objectIdParam,
-  saveContentPlanSchema,
-  saveIdentitySchema,
-  saveKnowledgeBaseSchema,
-  saveSourceCollectionSchema,
-} from "../schemas/studio.ts";
-import {
+  paginate,
+  parsePage,
   removeWorkspaceDocument,
   updateWorkspaceDocument,
   withoutRevision,
-} from "./workspace-route-helpers.ts";
-
-import { paginate, parsePage } from "./workspace-route-helpers.ts";
+} from "./helpers.ts";
 
 const listIdentities = factory.createHandlers(async (c) => {
   const { page, pageSize } = parsePage(c.req.queries());

@@ -1,28 +1,38 @@
+# VCS / CI / tooling
 .git
 .github
-.deno
+.idea
+.tanstack
+.claude
+.pnpm-store
+
+# Dependencies and build output (rebuilt inside the image)
 node_modules
+**/node_modules
 dist
 build
-public
-docs/.vitepress/dist
-docs/.vitepress/cache
-docs/.vitepress/.temp
 
+# Local runtime state and secrets — never bake into an image
+.env
+.env.*
+data
+output
+config
+
+# Docs and tests are not part of the runtime image
+docs
+tests
+CHANGELOG.md
+PRODUCT.md
+
+# Legacy config paths
 trendpublish.config.ts
-config/trendpublish.config.ts
+trendpublish.config.*.ts
 
-src/temp
+# Scratch / OS noise
 temp
 tmp
-data/temp
-
 *.log
 *.tmp
 *.bak
-*.exe
-*-mac-x64
-*-mac-arm64
-*-linux-x64
-*-linux-arm64
 .DS_Store

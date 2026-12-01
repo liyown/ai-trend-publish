@@ -1,40 +1,52 @@
 # Repository guide
 
-TrendPublish is a TypeScript modular monolith for high-quality content generation and independent multi-channel publication.
+TrendPublish is a TypeScript modular monolith for high-quality content generation and independent multi-channel publication. It is a pnpm workspace; the server runs TypeScript sources directly through `tsx`.
+
+## Layout
+
+- `packages/contracts` holds the shared Zod schemas and TypeScript contracts (`article`, `chatbot`, `connectors`, `execution`, `publishing`, `workspace`, `schemas`). Both apps depend on it; it has no runtime dependencies beyond Zod.
+- `apps/server` is the modular monolith and HTTP composition root:
+  - `src/runtime` is business-agnostic. It owns runs, sessions, activities, jobs, tasks, checkpoints and unknown side-effect states.
+  - `src/connectors` owns external API protocol mapping, connection definitions and one-call capability clients (`builtins/`). Clients do not implement retries, scheduling or business orchestration.
+  - `src/agent` owns the generic native tool-calling ReAct loop and the interactive chat agent.
+  - `src/domain/article` owns `ContentPackage v5`, the shared content ReAct session, annotated Markdown source, the document compiler and asset production. It does not publish.
+  - `src/domain/publishing` owns the channel registry, publication-type profiles, channel adapters and the deterministic publication runner. It consumes frozen content packages and publishes each destination independently.
+  - `src/domain/chatbot`, `src/domain/automation` and `src/domain/workspace` own the reusable chatbot, automation and workspace business objects.
+  - `src/application/runtime.ts` is the single `ApplicationRuntime` boundary that HTTP routes depend on.
+  - `src/db` is the Drizzle ORM + better-sqlite3 store (schema, repositories, migrations under `apps/server/drizzle`).
+  - `src/http` is the Hono delivery layer; `src/storage` is local/S3 object storage; `src/shared` is env-based config, logging and observability; `src/relay` is the fixed-IP WeChat relay; `src/ops` holds doctor and relay operations helpers.
+- `apps/dashboard` is a TanStack Router + React app. It talks only to the HTTP API through a typed Hono client (`hc<AppType>`), importing `@trendpublish/server/http` as types only.
 
 ## Architectural rules
 
-- `packages/runtime` is business-agnostic. It owns jobs, tasks, checkpoints, replay and unknown side-effect states.
-- `packages/connectors` owns external API protocol mapping, connection definitions and one-call clients. Clients do not implement retries, scheduling or business orchestration.
-- `packages/article` owns `ContentPackage v5`, the shared content ReAct session, annotated Markdown source, the document compiler and asset production. It does not publish.
-- `packages/publishing` owns the internal channel registry and channel adapters. It consumes frozen content packages and publishes each destination independently.
-- `packages/core` is the application layer and workspace model. It coordinates article and publishing use cases without importing server delivery code.
-- `apps/server` is the composition root and HTTP delivery layer. Local uses SQLite; Cloudflare uses D1.
-- `apps/dashboard` talks only to the HTTP API.
-- The removed `packages/workflow`, `packages/integrations`, `packages/agents` and root `src` trees must not return.
+- The removed `packages/workflow`, `packages/integrations`, `packages/agents`, `packages/article`, `packages/connectors`, `packages/core`, `packages/ops`, `packages/publishing`, `packages/runtime`, `packages/storage` and root `src` trees must not return.
+- Server modules use package `#imports` aliases (`#runtime`, `#connectors`, `#article`, `#publishing`, `#chatbot`, `#automation`, `#workspace`, `#db`, `#shared/*`); packages expose only named entry points, never `./*` wildcards.
+- The Cloudflare / Wrangler / D1 / R2 stack and the Vite+ (`vp`) toolchain have been removed. Do not reintroduce them.
 
 The authoritative boundary tests are in `tests/architecture-boundaries.test.ts`.
 
 ## Commands
 
 ```bash
-vp run dev
-vp run doctor
-vp test
-vp run verify
-vp run @trendpublish/dashboard#build
-vp run cf:migrate
-vp run cf:deploy
-vp run relay
+pnpm install
+pnpm run dev          # local API + Dashboard dev servers
+pnpm run doctor       # check config and database
+pnpm run verify       # lint + format + typecheck + tests + Dashboard build
+pnpm test             # full test suite
+pnpm run build        # Dashboard production build
+pnpm run db:generate  # drizzle-kit generate migrations
+pnpm run relay        # fixed-IP WeChat relay
 ```
 
-Use Vite+ tasks from `vite.config.ts`. Before handing off a change, run `vp run verify` or the proportional type/test/build subset.
+Before handing off a change, run `pnpm run verify` or the proportional type/test/build subset.
+
+## Configuration
+
+Runtime config comes from environment variables (see `.env.example`), loaded by `initializeAppConfig` in `apps/server/src/shared/utils/config`. There is no `trendpublish.config.ts` file. Deployment config contains only server, database, object-storage and observability settings. Connections, credentials and content configuration are Web-managed in SQLite and have no legacy import path.
 
 ## Extension paths
 
-- New external API: add a Connector definition and typed capability client under `packages/connectors/src/builtins` or a separate package, then register it at the composition root.
+- New external API: add a Connector definition and typed capability client under `apps/server/src/connectors/builtins`, then register it in the connector registry.
 - New article behavior: add model-driven research, writing and repair to the shared ReAct agent; add deterministic source invariants to its terminal validation; use an `AssetProvider` only for resource production. Do not add a second evaluator/reviser loop outside the agent.
-- New channel: add a channel adapter in `packages/publishing` and register it in local and Cloudflare runtimes.
-- New business object or use case: add it to the workspace/application layer, expose it through `apps/server/src/http`, then add a Dashboard page.
-
-Deployment config contains only server, database and observability settings. Connections, credentials and content configuration are Web-managed and have no legacy import path.
+- New channel: add a channel adapter and publication-type profile in `apps/server/src/domain/publishing` and register it in the channel registry.
+- New business object or use case: add it to the workspace/application layer, expose it through `apps/server/src/http/routes`, then add a Dashboard page and a typed client module under `apps/dashboard/src/platform/api`.

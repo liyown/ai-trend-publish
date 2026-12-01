@@ -5,23 +5,25 @@ import type {
   ChatEvent,
   ChatQuestionAnswer,
   ChatSession,
-  ChatTurnStreamEvent,
   ChatTurnStreamEnvelope,
+  ChatTurnStreamEvent,
   ChatbotProfileCatalog,
   JsonObject,
 } from "./types.ts";
 import { CHATBOT_PROTOCOL_VERSION } from "./types.ts";
 import type { PageResult } from "./content-plans.ts";
-import { apiJson, mutation } from "./http.ts";
 import { sessionAuthStore } from "../storage/session-auth-store.ts";
-import { DashboardApiError, DashboardEventStreamError } from "./dashboard-errors.ts";
+import { api, parseJson } from "./client.ts";
+import { ApiError, EventStreamError } from "./errors.ts";
 import { consumeSse, isEventStreamContentType } from "./sse.ts";
 
-export const getChatbotProfile = (profileId: string) =>
-  apiJson<ChatbotProfileCatalog>(`/api/chatbot-profiles/${encodeURIComponent(profileId)}`);
+export const getChatbotProfile = (profileId: string): Promise<ChatbotProfileCatalog> =>
+  parseJson(api.api["chatbot-profiles"][":profileId"].$get({ param: { profileId } }));
 
 export const createChatSession = (profileId: string, context: JsonObject) =>
-  mutation<{ session: ChatSession }>("/api/chat-sessions", "POST", { profileId, context });
+  parseJson<{ session: ChatSession }>(
+    api.api["chat-sessions"].$post({ json: { profileId, context } }),
+  );
 
 export const listChatSessions = (input: {
   profileId?: string;
@@ -30,42 +32,57 @@ export const listChatSessions = (input: {
   status?: string;
   page?: number;
   pageSize?: number;
-}) => {
-  const query = new URLSearchParams({
-    page: String(input.page ?? 1),
-    pageSize: String(input.pageSize ?? 20),
-  });
-  for (const key of ["profileId", "subjectKind", "subjectId", "status"] as const) {
-    if (input[key]) query.set(key, input[key]!);
-  }
-  return apiJson<PageResult<ChatSession>>(`/api/chat-sessions?${query}`);
-};
+}): Promise<PageResult<ChatSession>> =>
+  parseJson(
+    api.api["chat-sessions"].$get({
+      query: {
+        page: String(input.page ?? 1),
+        pageSize: String(input.pageSize ?? 20),
+        ...(input.profileId ? { profileId: input.profileId } : {}),
+        ...(input.subjectKind ? { subjectKind: input.subjectKind } : {}),
+        ...(input.subjectId ? { subjectId: input.subjectId } : {}),
+        ...(input.status ? { status: input.status } : {}),
+      },
+    }),
+  );
 
 export const getChatSession = (sessionId: string) =>
-  apiJson<{ session: ChatSession; artifacts: ChatArtifact[] }>(
-    `/api/chat-sessions/${encodeURIComponent(sessionId)}`,
+  parseJson<{ session: ChatSession; artifacts: ChatArtifact[] }>(
+    api.api["chat-sessions"][":sessionId"].$get({ param: { sessionId } }),
   );
 
 export const listChatTimeline = (
   sessionId: string,
   input: { beforeSequence?: number; afterSequence?: number; limit?: number } = {},
-) => {
-  const query = new URLSearchParams({ limit: String(input.limit ?? 100) });
-  if (input.beforeSequence !== undefined) query.set("beforeSequence", String(input.beforeSequence));
-  if (input.afterSequence !== undefined) query.set("afterSequence", String(input.afterSequence));
-  return apiJson<{ events: ChatEvent[]; hasMore: boolean; nextBeforeSequence?: number }>(
-    `/api/chat-sessions/${encodeURIComponent(sessionId)}/timeline?${query}`,
-    { headers: chatbotProtocolHeaders() },
+) =>
+  parseJson<{ events: ChatEvent[]; hasMore: boolean; nextBeforeSequence?: number }>(
+    api.api["chat-sessions"][":sessionId"].timeline.$get(
+      {
+        param: { sessionId },
+        query: {
+          limit: String(input.limit ?? 100),
+          ...(input.beforeSequence !== undefined
+            ? { beforeSequence: String(input.beforeSequence) }
+            : {}),
+          ...(input.afterSequence !== undefined
+            ? { afterSequence: String(input.afterSequence) }
+            : {}),
+        },
+      },
+      { headers: chatbotProtocolHeaders() },
+    ),
   );
-};
 
 export const deleteChatSession = (sessionId: string) =>
-  mutation<{ success: boolean }>(`/api/chat-sessions/${encodeURIComponent(sessionId)}`, "DELETE");
+  parseJson<{ success: boolean }>(
+    api.api["chat-sessions"][":sessionId"].$delete({ param: { sessionId } }),
+  );
 
 export const selectChatArtifact = (sessionId: string, artifactId: string) =>
-  mutation<{ session: ChatSession }>(
-    `/api/chat-sessions/${encodeURIComponent(sessionId)}/artifacts/${encodeURIComponent(artifactId)}/select`,
-    "POST",
+  parseJson<{ session: ChatSession }>(
+    api.api["chat-sessions"][":sessionId"].artifacts[":artifactId"].select.$post({
+      param: { sessionId, artifactId },
+    }),
   );
 
 export async function previewChatArtifact(
@@ -86,7 +103,7 @@ export async function previewChatArtifact(
     body: JSON.stringify({ contentPackageId }),
   });
   if (!response.ok) {
-    throw new DashboardApiError({
+    throw new ApiError({
       message: (await response.text()) || `${response.status}`,
       status: response.status,
       statusText: response.statusText,
@@ -94,16 +111,16 @@ export async function previewChatArtifact(
     });
   }
   if (!isEventStreamContentType(response.headers.get("content-type")) || !response.body) {
-    throw new DashboardEventStreamError("模板预览接口没有返回实时进度流", true);
+    throw new EventStreamError("模板预览接口没有返回实时进度流", true);
   }
   let artifact: ChatArtifact | undefined;
   await consumeSse(response.body, (data) => {
     const event = JSON.parse(data) as ChatArtifactPreviewStreamEvent;
     if (event.type === "progress") options.onProgress?.(event.progress);
     else if (event.type === "completed") artifact = event.artifact;
-    else throw new DashboardEventStreamError(event.message, true);
+    else throw new EventStreamError(event.message, true);
   });
-  if (!artifact) throw new DashboardEventStreamError("模板预览连接结束但没有返回结果", true);
+  if (!artifact) throw new EventStreamError("模板预览连接结束但没有返回结果", true);
   return { artifact };
 }
 
@@ -118,10 +135,11 @@ export const confirmChatArtifact = (
     revision?: number;
   },
 ) =>
-  mutation<{ artifact: ChatArtifact; result: JsonObject }>(
-    `/api/chat-sessions/${encodeURIComponent(sessionId)}/artifacts/${encodeURIComponent(artifactId)}/confirm`,
-    "POST",
-    input,
+  parseJson<{ artifact: ChatArtifact; result: JsonObject }>(
+    api.api["chat-sessions"][":sessionId"].artifacts[":artifactId"].confirm.$post({
+      param: { sessionId, artifactId },
+      json: input,
+    }),
   );
 
 export async function streamChatEvents(
@@ -145,10 +163,10 @@ export async function streamChatEvents(
   if (options.lastEventId) headers.set("Last-Event-ID", options.lastEventId);
   const response = await fetch(path, { signal: options.signal, headers });
   if (!response.ok) {
-    throw new DashboardEventStreamError(`ChatBot 活动流连接失败：${response.status}`, true);
+    throw new EventStreamError(`ChatBot 活动流连接失败：${response.status}`, true);
   }
   if (!isEventStreamContentType(response.headers.get("content-type")) || !response.body) {
-    throw new DashboardEventStreamError("ChatBot 活动流返回了无效响应", false);
+    throw new EventStreamError("ChatBot 活动流返回了无效响应", false);
   }
   await consumeSse(response.body, (data) => {
     const envelope = parseEnvelope(data);
@@ -183,7 +201,7 @@ export async function streamChatTurn(
   });
   if (!response.ok) {
     const message = (await response.text()) || `${response.status}`;
-    throw new DashboardApiError({
+    throw new ApiError({
       message,
       status: response.status,
       statusText: response.statusText,
@@ -191,29 +209,31 @@ export async function streamChatTurn(
     });
   }
   if (!isEventStreamContentType(response.headers.get("content-type"))) {
-    throw new DashboardEventStreamError("ChatBot 实时接口返回了无效的 Content-Type", false);
+    throw new EventStreamError("ChatBot 实时接口返回了无效的 Content-Type", false);
   }
-  if (!response.body) throw new DashboardEventStreamError("浏览器没有提供 ChatBot 响应流", false);
+  if (!response.body) throw new EventStreamError("浏览器没有提供 ChatBot 响应流", false);
   await consumeSse(response.body, async (data) => {
     const { event } = parseEnvelope(data);
     if (event.type === "stream.error") {
       await options.onEvent(event);
-      throw new DashboardEventStreamError(event.error.message, event.error.retryable);
+      throw new EventStreamError(event.error.message, event.error.retryable);
     }
     await options.onEvent(event);
   });
 }
 
 export const stopChatTurn = (sessionId: string, turnId: string) =>
-  apiJson<{ stopped: boolean }>(
-    `/api/chat-sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}/stop`,
-    { method: "POST", headers: chatbotProtocolHeaders() },
+  parseJson<{ stopped: boolean }>(
+    api.api["chat-sessions"][":sessionId"].turns[":turnId"].stop.$post(
+      { param: { sessionId, turnId } },
+      { headers: chatbotProtocolHeaders() },
+    ),
   );
 
 function parseEnvelope(data: string): ChatTurnStreamEnvelope {
   const envelope = JSON.parse(data) as ChatTurnStreamEnvelope;
   if (envelope.protocolVersion !== CHATBOT_PROTOCOL_VERSION) {
-    throw new DashboardEventStreamError(
+    throw new EventStreamError(
       `ChatBot 实时协议不兼容：需要 v${String(CHATBOT_PROTOCOL_VERSION)}`,
       false,
     );
@@ -221,6 +241,6 @@ function parseEnvelope(data: string): ChatTurnStreamEnvelope {
   return envelope;
 }
 
-function chatbotProtocolHeaders(): HeadersInit {
+function chatbotProtocolHeaders(): Record<string, string> {
   return { "X-Chatbot-Protocol": String(CHATBOT_PROTOCOL_VERSION) };
 }

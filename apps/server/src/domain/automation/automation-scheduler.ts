@@ -1,0 +1,118 @@
+import { Cron } from "croner";
+import { RunKind, RunTriggerKind, WorkspaceKind } from "@trendpublish/contracts";
+import type { BackgroundTasks, JobStore, RunManager } from "#runtime";
+import type { WorkspaceRepository } from "#workspace";
+import type { AutomationApplication } from "./automation-application.ts";
+import { createPublicationSessions } from "./publication-sessions.ts";
+
+export interface AutomationSchedulerOptions {
+  workspace: WorkspaceRepository;
+  jobs: JobStore;
+  runs: RunManager;
+  automations: AutomationApplication;
+  background: BackgroundTasks;
+  now?: () => Date;
+  /** 扫描间隔；默认 30 秒。 */
+  intervalMs?: number;
+  /** 允许补触发的最近窗口；超过该窗口的错过触发不再回填，避免重启后批量补发。 */
+  catchUpWindowMs?: number;
+}
+
+/**
+ * 单进程定时触发器：周期性扫描启用的 schedule 自动化，按 cron+时区计算最近一次应触发时刻，
+ * 以确定性 Job ID（automationId+触发时刻）保证跨 tick/重启的触发幂等，不会重复发布。
+ */
+export class AutomationScheduler {
+  private readonly now: () => Date;
+  private readonly intervalMs: number;
+  private readonly catchUpWindowMs: number;
+  private timer?: ReturnType<typeof setInterval>;
+
+  constructor(private readonly options: AutomationSchedulerOptions) {
+    this.now = options.now ?? (() => new Date());
+    this.intervalMs = options.intervalMs ?? 30_000;
+    this.catchUpWindowMs = options.catchUpWindowMs ?? 120_000;
+  }
+
+  start(): void {
+    if (this.timer) return;
+    this.timer = setInterval(() => {
+      void this.tick().catch(() => undefined);
+    }, this.intervalMs);
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+  }
+
+  async tick(): Promise<void> {
+    const now = this.now();
+    const automations = await this.options.workspace.list(WorkspaceKind.Automation);
+    for (const automation of automations) {
+      if (!automation.enabled || automation.trigger.type !== "schedule") continue;
+      const fireAt = previousFireTime(automation.trigger.cron, automation.trigger.timezone, now);
+      if (!fireAt) continue;
+      if (now.getTime() - fireAt.getTime() > this.catchUpWindowMs) continue;
+      const jobId = scheduledJobId(automation.id, fireAt);
+      if (await this.options.jobs.get(jobId)) continue;
+      await this.fire(automation.id, automation.contentPlanId, jobId);
+    }
+  }
+
+  private async fire(automationId: string, contentPlanId: string, jobId: string): Promise<void> {
+    const plan = await this.options.workspace.get(WorkspaceKind.ContentPlan, contentPlanId);
+    if (!plan || !plan.enabled) return;
+    const run = await this.options.runs.createRun({
+      kind: RunKind.Content,
+      trigger: { kind: RunTriggerKind.Automation, automationId },
+      planId: plan.id,
+      planRevision: plan.revision,
+      planName: plan.name,
+    });
+    await this.options.runs.createMainSession(run.id);
+    await createPublicationSessions(
+      this.options.runs,
+      this.options.workspace,
+      run.id,
+      plan.publishing.destinations,
+    );
+    try {
+      await this.options.automations.createRunJob(
+        { automationId, destinations: plan.publishing.destinations },
+        { runId: run.id, jobId },
+      );
+    } catch {
+      // 确定性 ID 已存在（并发 tick 或重启前已提交）：跳过，保证幂等。
+      return;
+    }
+    this.options.background.start(`automation:${jobId}`, () =>
+      this.options.automations.resume(jobId),
+    );
+  }
+}
+
+export function scheduledJobId(automationId: string, fireAt: Date): string {
+  return `scheduled:${automationId}:${fireAt.toISOString()}`;
+}
+
+/** 计算不晚于 now 的最近一次 cron 触发时刻；cron 或时区无效时返回 null。 */
+export function previousFireTime(cron: string, timezone: string, now: Date): Date | null {
+  try {
+    const schedule = new Cron(cron, { timezone, paused: true });
+    return schedule.previousRuns(1, now)[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** 保存自动化时校验 schedule 触发器的 cron 与时区可解析。 */
+export function assertValidScheduleTrigger(cron: string, timezone: string): void {
+  try {
+    new Cron(cron, { timezone, paused: true });
+  } catch (error) {
+    throw new Error(
+      `定时触发器无效：${error instanceof Error ? error.message : "cron 或时区无法解析"}`,
+    );
+  }
+}

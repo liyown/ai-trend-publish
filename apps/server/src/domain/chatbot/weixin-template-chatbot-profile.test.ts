@@ -118,6 +118,10 @@ test("historical style extraction reports every URL result without retrying fail
     connectionManager: {
       definitions: () => [{ id: "firecrawl", capabilities: ["source-fetch"] }],
       list: async () => [{ id: "fetch-1", connectorId: "firecrawl", enabled: true }],
+      listByCapability: async (capability: string) =>
+        capability === "source-fetch"
+          ? [{ id: "fetch-1", connectorId: "firecrawl", enabled: true }]
+          : [],
     } as unknown as ConnectorManager,
     connectors: {
       get: async () => ({
@@ -214,6 +218,7 @@ function createProfile(workspace: WorkspaceRepository) {
     connectionManager: {
       definitions: () => [],
       list: async () => [],
+      listByCapability: async () => [],
     } as unknown as ConnectorManager,
     connectors: { get: async () => null } as unknown as ConnectorClientResolver,
   });

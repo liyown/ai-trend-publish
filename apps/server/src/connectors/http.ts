@@ -98,10 +98,17 @@ interface HttpStreamSemanticOutcome {
 }
 
 export class FetchHttpTransport implements HttpTransport {
-  constructor(private readonly fetcher: typeof fetch = fetch) {}
+  constructor(
+    private readonly fetcher: typeof fetch = fetch,
+    /** 缓冲请求默认超时，防止外部服务挂起无限阻塞任务；流式响应不受此限制。 */
+    private readonly timeoutMs = 120_000,
+  ) {}
 
   async send(request: HttpRequest, context: TransportContext): Promise<HttpResponse> {
-    const response = await this.fetch(request, context);
+    const response = await this.fetch(request, {
+      signal: this.withTimeout(context.signal),
+      traceId: context.traceId,
+    });
 
     const result = new HttpResponse(
       response.status,
@@ -172,6 +179,12 @@ export class FetchHttpTransport implements HttpTransport {
         cause,
       });
     }
+  }
+
+  private withTimeout(signal?: AbortSignal): AbortSignal | undefined {
+    if (this.timeoutMs <= 0) return signal;
+    const timeout = AbortSignal.timeout(this.timeoutMs);
+    return signal ? AbortSignal.any([signal, timeout]) : timeout;
   }
 }
 
@@ -490,6 +503,32 @@ export function httpStatusError(request: HttpRequest, result: HttpResponse): Con
 }
 
 const protectedHeaders = new Set(["authorization", "host", "content-length"]);
+/** 凭证常以查询参数携带（如微信 access_token）；禁止覆盖以免替换/泄露凭证。 */
+const protectedQueryParams = new Set([
+  "access_token",
+  "authorization",
+  "token",
+  "secret",
+  "appid",
+  "appsecret",
+  "client_secret",
+  "key",
+  "api_key",
+  "apikey",
+  "password",
+]);
+/** 请求体顶层敏感字段同样禁止覆盖。 */
+const protectedBodyKeys = new Set([
+  "authorization",
+  "token",
+  "secret",
+  "password",
+  "api_key",
+  "apikey",
+  "access_token",
+  "client_secret",
+  "appsecret",
+]);
 
 export function buildConnectorRequest(
   request: HttpRequest,
@@ -498,6 +537,12 @@ export function buildConnectorRequest(
 ): HttpRequest {
   const url = new URL(request.url);
   for (const [key, value] of Object.entries(overrides?.query ?? {})) {
+    if (protectedQueryParams.has(key.toLowerCase())) {
+      throw new ConnectorError({
+        kind: "configuration",
+        message: `请求覆盖不允许修改保留查询参数：${key}`,
+      });
+    }
     url.searchParams.set(key, value);
   }
 
@@ -515,6 +560,14 @@ export function buildConnectorRequest(
 
   let body = request.body;
   if (overrides?.body) {
+    for (const key of Object.keys(overrides.body)) {
+      if (protectedBodyKeys.has(key.toLowerCase())) {
+        throw new ConnectorError({
+          kind: "configuration",
+          message: `请求覆盖不允许修改保留请求体字段：${key}`,
+        });
+      }
+    }
     const contentType = findHeader(headers, "content-type");
     if (contentType?.includes("application/json") && typeof body === "string") {
       try {

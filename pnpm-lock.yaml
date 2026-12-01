@@ -6,6 +6,9 @@ settings:
 
 catalogs:
   default:
+    hono:
+      specifier: ^4.12.25
+      version: 4.12.25
     typescript:
       specifier: ^7.0.2
       version: 7.0.2
@@ -78,6 +81,9 @@ importers:
       gsap:
         specifier: ^3.13.0
         version: 3.15.0
+      hono:
+        specifier: 'catalog:'
+        version: 4.12.25
       lucide-react:
         specifier: ^0.561.0
         version: 0.561.0(react@19.2.6)
@@ -103,6 +109,9 @@ importers:
       '@tailwindcss/vite':
         specifier: 4.3.0
         version: 4.3.0(vite@8.4.0(@types/node@24.13.2)(esbuild@0.28.0)(jiti@2.7.0)(tsx@4.22.4))
+      '@trendpublish/server':
+        specifier: workspace:*
+        version: link:../server
       '@types/node':
         specifier: ^24.10.1
         version: 24.13.2
@@ -148,11 +157,14 @@ importers:
       better-sqlite3:
         specifier: ^13.2.0
         version: 13.2.0
+      croner:
+        specifier: ^11.0.1
+        version: 11.0.1
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@types/better-sqlite3@9.6.0)(better-sqlite3@13.2.0)
       hono:
-        specifier: ^4.12.25
+        specifier: 'catalog:'
         version: 4.12.25
       marked:
         specifier: ^4.2.3
@@ -173,6 +185,9 @@ importers:
       '@types/better-sqlite3':
         specifier: ^9.6.0
         version: 9.6.0
+      '@types/marked':
+        specifier: ^4.3.2
+        version: 4.3.2
       '@types/node':
         specifier: ^24.13.2
         version: 24.13.2
@@ -180,7 +195,11 @@ importers:
         specifier: ^0.31.11
         version: 0.31.11
 
-  packages/contracts: {}
+  packages/contracts:
+    dependencies:
+      zod:
+        specifier: 'catalog:'
+        version: 3.25.76
 
 packages:
 
@@ -2460,6 +2479,9 @@ packages:
   '@types/estree@1.0.9':
     resolution: {integrity: sha512-GhdPgy1el4/ImP05X05Uw4cw2/M93BCUmnEvWZNStlCzEKME4Fkk+YpoA5OiHNQmoS7Cafb8Xa3Pya8m1Qrzeg==}
 
+  '@types/marked@4.3.2':
+    resolution: {integrity: sha512-a79Yc3TOk6dGdituy8hmTTJXjOkZ7zsFYV10L337ttq/rec8lRMDBpV7fL3uLx6TgbFCa5DU/h8FmIBQPSbU0w==}
+
   '@types/node@24.13.2':
     resolution: {integrity: sha512-fRa09kZTgu8o71KFcDjUFuc7F+dEbZYZmkI0mg5YBTRs0yMKjYHsq/c0urDKeDb+D5qVgXOdFcuu+DZPKOITwA==}
 
@@ -2966,6 +2988,10 @@ packages:
     peerDependenciesMeta:
       typescript:
         optional: true
+
+  croner@11.0.1:
+    resolution: {integrity: sha512-/fmHcoczPy5cMcmJ6ex7J7LAwb545V1dNmRrdDGP3hwStg/06IYP56YgBySCSdWGDz2PJYQyDukaR8b8R5o2HA==}
+    engines: {node: '>=18.0'}
 
   cross-spawn@7.0.6:
     resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
@@ -6679,6 +6705,8 @@ snapshots:
 
   '@types/estree@1.0.9': {}
 
+  '@types/marked@4.3.2': {}
+
   '@types/node@24.13.2':
     dependencies:
       undici-types: 7.18.2
@@ -7087,6 +7115,8 @@ snapshots:
       parse-json: 5.2.0
     optionalDependencies:
       typescript: 7.0.2
+
+  croner@11.0.1: {}
 
   cross-spawn@7.0.6:
     dependencies:

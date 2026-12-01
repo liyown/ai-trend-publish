@@ -1,10 +1,15 @@
 import type { ConfiguredResearchSeed, ResearchTool } from "../extensions.ts";
 import type { ArticleExecutionPlan } from "../pipeline.ts";
 import { WorkspaceKind } from "@trendpublish/contracts";
-import { ChatCapability, type ConnectorManager, type ConnectorClientResolver } from "#connectors";
+import {
+  ChatCapability,
+  type ConnectorManager,
+  type ConnectorClientResolver,
+  type PublicConnection,
+} from "#connectors";
 import type { ContentPlanResolver } from "./article-application.ts";
 import type { ContentPlan, WorkspaceRepository } from "./workspace.ts";
-import { ConnectionResearchAdapter, type ResearchCapability } from "./research-adapter.ts";
+import { ConnectionResearchAdapter } from "./research-adapter.ts";
 import { resolveContentPlanTemplate } from "../presets.ts";
 import { ContentReactAgent } from "../react-content-agent.ts";
 
@@ -58,11 +63,6 @@ export class WorkspaceContentPlanResolver implements ContentPlanResolver {
       .filter((collection) => collection?.enabled)
       .flatMap((collection) => collection!.sources)
       .filter((source) => source.enabled);
-    const connections = await this.options.connectionManager.list();
-    const definitions = new Map(
-      this.options.connectionManager.definitions().map((definition) => [definition.id, definition]),
-    );
-    const byId = new Map(connections.map((connection) => [connection.id, connection]));
     const selected = plan.agent
       ? {
           search: plan.agent.toolConnectionIds,
@@ -70,28 +70,20 @@ export class WorkspaceContentPlanResolver implements ContentPlanResolver {
           explicit: true,
         }
       : { ...(plan.researchConnections ?? { search: [], fetch: [] }), explicit: false };
-    const resolveConnections = (capability: ResearchCapability, ids: string[]) => {
-      const compatible = connections.filter(
-        (connection) =>
-          connection.enabled &&
-          definitions.get(connection.connectorId)?.capabilities.includes(capability),
-      );
+    const resolveConnections = (compatible: PublicConnection[], ids: string[]) => {
       if (!ids.length) return selected.explicit ? [] : compatible.slice(0, 1);
       return ids
-        .filter((id) => compatible.some((connection) => connection.id === id))
-        .map((id) => {
-          const connection = byId.get(id);
-          if (
-            !connection?.enabled ||
-            !definitions.get(connection.connectorId)?.capabilities.includes(capability)
-          ) {
-            throw new Error(`研究连接不存在、已停用或不支持 ${capability}：${id}`);
-          }
-          return connection;
-        });
+        .map((id) => compatible.find((connection) => connection.id === id))
+        .filter((connection): connection is PublicConnection => Boolean(connection));
     };
-    const searchConnections = resolveConnections("source-search", selected.search);
-    const fetchConnections = resolveConnections("source-fetch", selected.fetch);
+    const searchConnections = resolveConnections(
+      await this.options.connectionManager.listByCapability("source-search"),
+      selected.search,
+    );
+    const fetchConnections = resolveConnections(
+      await this.options.connectionManager.listByCapability("source-fetch"),
+      selected.fetch,
+    );
     const tools = [
       ...searchConnections.map((connection) =>
         ConnectionResearchAdapter.create({

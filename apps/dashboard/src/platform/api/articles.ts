@@ -1,4 +1,4 @@
-import { apiJson, mutation } from "./http.ts";
+import { api, parseJson } from "./client.ts";
 import type {
   ContentPackageRunContext,
   JobRecord,
@@ -9,22 +9,25 @@ import type {
 import type { PageResult } from "./content-plans.ts";
 
 export const startArticleGeneration = (body: { planId: string; requestedTopic?: string }) =>
-  mutation<{ job: JobRecord; run: RunRecord }>("/api/articles", "POST", body);
+  parseJson<{ job: JobRecord; run: RunRecord }>(api.api.articles.$post({ json: body }));
 
 export const startPublication = (body: {
   packageId: string;
   destinations: PublicationDestinationSelection[];
-}) => mutation<{ job: JobRecord; run: RunRecord }>("/api/publications", "POST", body);
+}) => parseJson<{ job: JobRecord; run: RunRecord }>(api.api.publications.$post({ json: body }));
 
 export const contentPackageRunContextKey = (packageId: string | undefined) =>
   ["content-packages", packageId, "run-context"] as const;
 
-export const listContentPackages = (page = 1, pageSize = 20) =>
-  apiJson<PageResult<StoredContentPackage>>(
-    `/api/content-packages?page=${page}&pageSize=${pageSize}`,
+export const listContentPackages = (
+  page = 1,
+  pageSize = 20,
+): Promise<PageResult<StoredContentPackage>> =>
+  parseJson(
+    api.api["content-packages"].$get({
+      query: { page: String(page), pageSize: String(pageSize) },
+    }),
   );
 
-export const getContentPackageRunContext = (packageId: string) =>
-  apiJson<ContentPackageRunContext>(
-    `/api/content-packages/${encodeURIComponent(packageId)}/run-context`,
-  );
+export const getContentPackageRunContext = (packageId: string): Promise<ContentPackageRunContext> =>
+  parseJson(api.api["content-packages"][":id"]["run-context"].$get({ param: { id: packageId } }));

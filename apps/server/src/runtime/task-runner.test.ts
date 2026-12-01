@@ -64,6 +64,46 @@ test("unsafe unknown outcome is never replayed as a retry", async () => {
   expect(calls).toBe(1);
 });
 
+test("manual resolution clears an unknown outcome to failed or succeeded", async () => {
+  const now = "2026-07-14T00:00:00.000Z";
+  const store = new MemoryTaskStore();
+  const task = new TaskRunner(store).forJob("job-1");
+  await expect(
+    task.run({ ...spec({ package: "p1" }), effect: "unsafe" }, async () => {
+      throw new UnknownTaskOutcomeError("create draft timed out");
+    }),
+  ).rejects.toBeInstanceOf(TaskNeedsAttentionError);
+
+  // 核销为「未发生」→ Failed，解锁重试。
+  await store.resolve("job-1", "example", { outcome: "failed", error: "确认未创建" }, now);
+  expect(
+    await task.run({ ...spec({ package: "p1" }), effect: "unsafe" }, async () => "created"),
+  ).toBe("created");
+
+  // 核销为「已发生」→ Succeeded，回放补录结果而非重复执行。
+  const store2 = new MemoryTaskStore();
+  const task2 = new TaskRunner(store2).forJob("job-2");
+  await expect(
+    task2.run({ ...spec({ package: "p2" }), effect: "unsafe" }, async () => {
+      throw new UnknownTaskOutcomeError("response lost");
+    }),
+  ).rejects.toBeInstanceOf(TaskNeedsAttentionError);
+  await store2.resolve(
+    "job-2",
+    "example",
+    { outcome: "succeeded", output: { mediaId: "m1" } },
+    now,
+  );
+  expect(
+    await task2.run({ ...spec({ package: "p2" }), effect: "unsafe" }, async () => "duplicate"),
+  ).toEqual({ mediaId: "m1" });
+
+  // 非 Unknown 状态不可核销。
+  expect(() => store2.resolve("job-2", "example", { outcome: "failed", error: "x" }, now)).toThrow(
+    /不处于未知状态/,
+  );
+});
+
 test("transient tasks stream lifecycle without persisting input or output", async () => {
   const store = new MemoryTaskStore();
   const activities: unknown[] = [];

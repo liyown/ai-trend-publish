@@ -10,7 +10,11 @@
     "./execution": "./src/execution.ts",
     "./json": "./src/json.ts",
     "./publishing": "./src/publishing.ts",
+    "./schemas": "./src/schemas.ts",
     "./workspace": "./src/workspace.ts"
   },
-  "scripts": {}
+  "scripts": {},
+  "dependencies": {
+    "zod": "catalog:"
+  }
 }

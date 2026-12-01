@@ -1,17 +1,20 @@
 import { expect, test } from "vitest";
 import type { ChatClient } from "#connectors";
 import {
+  CHATBOT_PROTOCOL_VERSION,
   ChatArtifactPreviewStage,
   ChatEventType,
   ChatSessionStatus,
   ChatTurnErrorCode,
   ChatTurnStatus,
+  type ChatEvent,
   type ChatTurnStreamEvent,
   type JsonObject,
 } from "@trendpublish/contracts";
 import { RuntimeEventHub } from "#runtime";
 import { ChatbotApplication, ChatbotProfileRegistry, type ChatbotProfile } from "./chatbot.ts";
-import { MemoryChatStore } from "./chatbot-store.ts";
+import { MemoryChatStore, proposedArtifact } from "./chatbot-store.ts";
+import { defaultContextReduction, nextSession } from "./turn-protocol.ts";
 
 test("standard ChatBot persists complete messages and resumes without storing raw deltas", async () => {
   const store = new MemoryChatStore();
@@ -357,6 +360,141 @@ test("a session rejects a concurrent Turn without creating an orphan Turn", asyn
   release();
   await first;
   expect((await store.getTurnByClientId(session.id, "turn-first"))?.status).toBe("completed");
+});
+
+test("settleTurn cas on turn ownership and preserves a concurrent session write", async () => {
+  const store = new MemoryChatStore();
+  const app = new ChatbotApplication(
+    store,
+    new ChatbotProfileRegistry([testProfile()]),
+    new RuntimeEventHub(),
+  );
+  const session = await app.createSession("test/chat", { method: "test" });
+  const timestamp = "2026-08-04T12:00:00.000Z";
+  const turn = {
+    protocolVersion: CHATBOT_PROTOCOL_VERSION,
+    id: "chat-turn-h2",
+    sessionId: session.id,
+    clientTurnId: "client-h2",
+    status: ChatTurnStatus.Running,
+    heartbeatAt: timestamp,
+    startedAt: timestamp,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+  const started = await store.startTurn(
+    nextSession(session, { activeTurnId: turn.id }, timestamp),
+    turn,
+    {
+      sessionId: session.id,
+      turnId: turn.id,
+      type: ChatEventType.TurnStarted,
+      turn: { status: ChatTurnStatus.Running },
+      occurredAt: timestamp,
+    },
+  );
+  // 并发的候选选择抬高了全局 revision。
+  await store.updateSession({
+    ...started.session,
+    currentArtifactId: "artifact-concurrent",
+    revision: started.session.revision + 1,
+    updatedAt: timestamp,
+  });
+  // 结算携带的是并发写入前的旧快照；仍应基于 Turn 归属成功结算并保留并发字段。
+  const settled = await store.settleTurn(
+    nextSession(started.session, { activeTurnId: undefined }, timestamp),
+    { ...turn, status: ChatTurnStatus.Completed, finishedAt: timestamp, updatedAt: timestamp },
+    {
+      sessionId: session.id,
+      turnId: turn.id,
+      type: ChatEventType.TurnCompleted,
+      turn: { status: ChatTurnStatus.Completed },
+      occurredAt: timestamp,
+    },
+  );
+  expect(settled.session.activeTurnId).toBeUndefined();
+  expect(settled.session.currentArtifactId).toBe("artifact-concurrent");
+});
+
+test("atomic preview append keeps every concurrent receipt and never downgrades confirmed", async () => {
+  const store = new MemoryChatStore();
+  const artifact = await store.createArtifact(
+    proposedArtifact(
+      {
+        sessionId: "s1",
+        kind: "http-template",
+        schemaVersion: "http-template.v1",
+        checksum: "c1",
+        payload: {},
+      },
+      1,
+    ),
+  );
+  const expiresAt = "2026-08-04T12:30:00.000Z";
+  await Promise.all([
+    store.appendArtifactPreview(
+      "s1",
+      artifact.id,
+      { contentPackageId: "pkg1", receipt: "r1", expiresAt, result: {} },
+      "2026-08-04T12:00:00.000Z",
+    ),
+    store.appendArtifactPreview(
+      "s1",
+      artifact.id,
+      { contentPackageId: "pkg2", receipt: "r2", expiresAt, result: {} },
+      "2026-08-04T12:00:01.000Z",
+    ),
+  ]);
+  const final = await store.getArtifact(artifact.id);
+  const receipts = (final?.previews ?? []).map((item) => item.receipt);
+  expect(receipts).toContain("r1");
+  expect(receipts).toContain("r2");
+  expect(final?.status).toBe("previewed");
+});
+
+test("preview history is capped to avoid unbounded growth", async () => {
+  const store = new MemoryChatStore();
+  const artifact = await store.createArtifact(
+    proposedArtifact(
+      {
+        sessionId: "s1",
+        kind: "http-template",
+        schemaVersion: "http-template.v1",
+        checksum: "c1",
+        payload: {},
+      },
+      1,
+    ),
+  );
+  const expiresAt = "2026-08-04T12:30:00.000Z";
+  for (let index = 0; index < 60; index += 1) {
+    await store.appendArtifactPreview(
+      "s1",
+      artifact.id,
+      { contentPackageId: `pkg${index}`, receipt: `r${index}`, expiresAt, result: {} },
+      "2026-08-04T12:00:00.000Z",
+    );
+  }
+  const final = await store.getArtifact(artifact.id);
+  expect((final?.previews ?? []).length).toBe(50);
+  expect((final?.previews ?? []).at(-1)?.receipt).toBe("r59");
+});
+
+test("context reduction accumulates the prior checkpoint instead of overwriting it", () => {
+  const prior = {
+    summary: "早期对话摘要",
+    facts: { answers: [{ questionId: "q0" }] } as JsonObject,
+  };
+  const events = [
+    {
+      type: ChatEventType.Answer,
+      sequence: 100,
+      answers: [{ questionId: "q1", selectedOptionIds: ["a"] }],
+    } as unknown as ChatEvent,
+  ];
+  const reduced = defaultContextReduction(events, [], prior);
+  expect(reduced.summary).toContain("早期对话摘要");
+  expect((reduced.facts.answers as unknown[]).length).toBe(2);
 });
 
 test("ChatStore atomically starts and settles one Turn with contiguous lifecycle sequences", async () => {

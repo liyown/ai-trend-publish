@@ -56,7 +56,7 @@ function parseInstallOptions(args: string[]): InstallOptions {
 }
 
 function pickCommonSystemdArgs(args: string[]): string[] {
-  const names = new Set(["workdir", "config", "pnpm", "port", "user", "group"]);
+  const names = new Set(["workdir", "pnpm", "port", "user", "group"]);
   const result: string[] = [];
 
   for (let index = 0; index < args.length; index++) {

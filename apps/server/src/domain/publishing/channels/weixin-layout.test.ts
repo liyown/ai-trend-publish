@@ -12,7 +12,7 @@ import {
   createWeixinLayoutCoveragePackage,
   parseExternalAgentDsl,
   validateWeixinLayoutDsl,
-} from "./weixin-layout.ts";
+} from "./weixin-layout/index.ts";
 
 test("DSL tool schema exposes the same nested contract enforced at runtime", () => {
   const properties = schemaObject(WEIXIN_LAYOUT_DSL_SCHEMA.properties);
@@ -174,7 +174,14 @@ test("DSL backgrounds bind fixed assets and dynamic slots", async () => {
 test("prompt-only checkpoint keeps model HTML unchanged and is deterministic", async () => {
   const contentPackage = createWeixinLayoutCoveragePackage();
   const contentHtml =
-    '<section style="background:#fff"><p>动态 HTML</p><img src="asset://coverage-asset-1"></section>';
+    '<section style="background:#fff">' +
+    "<h2>一份覆盖长标题、引用、列表、代码、宽表格与多图场景的微信公众号排版样稿</h2>" +
+    "<p>这是一段较长导语，用来观察中文正文的行高、段间距与重点层级。</p>" +
+    "<blockquote>好的排版不改变内容，只让结构更容易理解。</blockquote>" +
+    "<pre>const layout = await render();</pre>" +
+    "<table><thead><tr><th>项目</th><th>说明</th><th>状态</th><th>备注</th></tr></thead>" +
+    "<tbody><tr><td>布局</td><td>宽表格移动端降级</td><td>完成</td><td>内容较长用于触发阈值</td></tr></tbody></table>" +
+    '<img src="asset://coverage-asset-1"></section>';
   const input = {
     contentPackage,
     destinationId: "dynamic-html",
@@ -188,6 +195,19 @@ test("prompt-only checkpoint keeps model HTML unchanged and is deterministic", a
   expect(first.html).toBe(contentHtml);
   expect(second.renderId).toBe(first.renderId);
   await expect(checkpointWeixinHtml({ ...input, contentHtml: "" })).rejects.toThrow(/不能为空/);
+});
+
+test("prompt-only checkpoint rejects HTML that drops the source body", async () => {
+  const contentPackage = createWeixinLayoutCoveragePackage();
+  await expect(
+    checkpointWeixinHtml({
+      contentPackage,
+      destinationId: "dynamic-html",
+      strategy: { mode: "adaptive" as const },
+      templateChecksum: "dynamic-template",
+      contentHtml: "<section><p>完全无关的替换内容</p></section>",
+    }),
+  ).rejects.toThrow(/正文覆盖不足/);
 });
 
 test("ordinary external links become references while Weixin links remain", async () => {

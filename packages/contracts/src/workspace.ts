@@ -82,12 +82,7 @@ export type ContentPlanTemplateId = ValueOf<typeof ContentPlanTemplateId>;
 
 export const DefaultContentPlanTemplateId = ContentPlanTemplateId.DailyBrief;
 
-/** @deprecated Persisted only for reading older plans; template pipelines ignore this field. */
-export interface ArticlePluginSelection {
-  pluginId: string;
-  enabled: boolean;
-  config?: WorkspaceJson;
-}
+export type ContentPlanEnhancementToolId = "remove-ai-tone" | "optimize-style";
 
 export interface ContentPlan extends WorkspaceEntity {
   name: string;
@@ -97,15 +92,13 @@ export interface ContentPlan extends WorkspaceEntity {
   identityId: string;
   knowledgeBaseIds: string[];
   sourceCollectionIds: string[];
-  /** @deprecated Internal orchestration is owned by templateId. */
-  plugins?: ArticlePluginSelection[];
   connections: Record<string, string>;
   researchConnections?: { search: string[]; fetch: string[] };
   agent?: {
     modelConnectionId: string;
     strategyId: ContentPlanTemplateId;
     toolConnectionIds: string[];
-    enhancementToolIds: string[];
+    enhancementToolIds: ContentPlanEnhancementToolId[];
     budget?: { maxTurns?: number };
   };
   publishing: { destinations: PublicationDestinationSelection[] };

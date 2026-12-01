@@ -25,24 +25,7 @@ import {
   evidenceLocatorIssues,
   selectPublishableEvidence,
 } from "./evidence.ts";
-
-type MarkedToken = {
-  type: string;
-  raw?: string;
-  text?: string;
-  depth?: number;
-  ordered?: boolean;
-  start?: number | "";
-  checked?: boolean;
-  lang?: string;
-  href?: string;
-  title?: string | null;
-  tokens?: MarkedToken[];
-  items?: MarkedToken[];
-  header?: Array<{ tokens?: MarkedToken[]; text?: string }>;
-  rows?: Array<Array<{ tokens?: MarkedToken[]; text?: string }>>;
-  align?: Array<"left" | "center" | "right" | null>;
-};
+import { blockNodes, containsRawHtml, normalizeMarkdownTypography } from "./compiler-markdown.ts";
 
 export interface ArticleInspection {
   view: ArticleView;
@@ -81,9 +64,7 @@ export class ArticleCompiler {
     };
 
     try {
-      const tokens = marked.lexer(
-        normalizeMarkdownTypography(input.article.source.bodyMarkdown),
-      ) as MarkedToken[];
+      const tokens = marked.lexer(normalizeMarkdownTypography(input.article.source.bodyMarkdown));
       if (containsRawHtml(tokens)) {
         diagnostics.push({
           sourceHash,
@@ -343,228 +324,6 @@ function duplicateDiagnostics(
   }
 }
 
-function blockNodes(
-  tokens: MarkedToken[],
-  path: string,
-): ArticleBlockNode<ArticleAssetRequestNode>[] {
-  const result: ArticleBlockNode<ArticleAssetRequestNode>[] = [];
-  for (const [index, token] of tokens.entries()) {
-    const id = `${path}:${index}`;
-    switch (token.type) {
-      case "space":
-      case "def":
-        break;
-      case "heading":
-        result.push({
-          id,
-          type: "heading",
-          depth: token.depth ?? 1,
-          children: inlineNodes(token.tokens ?? textToken(token.text), `${id}:inline`),
-        });
-        break;
-      case "paragraph":
-      case "text":
-        result.push({
-          id,
-          type: "paragraph",
-          children: inlineNodes(token.tokens ?? textToken(token.text), `${id}:inline`),
-        });
-        break;
-      case "blockquote":
-        result.push({
-          id,
-          type: "blockquote",
-          children: blockNodes(token.tokens ?? [], `${id}:quote`),
-        });
-        break;
-      case "list":
-        result.push({
-          id,
-          type: "list",
-          ordered: Boolean(token.ordered),
-          ...(typeof token.start === "number" ? { start: token.start } : {}),
-          items: (token.items ?? []).map((item, itemIndex) => ({
-            id: `${id}:item:${itemIndex}`,
-            ...(typeof item.checked === "boolean" ? { checked: item.checked } : {}),
-            children: blockNodes(item.tokens ?? [], `${id}:item:${itemIndex}`),
-          })),
-        });
-        break;
-      case "code":
-        result.push({
-          id,
-          type: "code",
-          ...(token.lang?.trim() ? { language: token.lang.trim() } : {}),
-          text: token.text ?? "",
-        });
-        break;
-      case "table":
-        result.push({
-          id,
-          type: "table",
-          header: (token.header ?? []).map((cell, cellIndex) =>
-            inlineNodes(cell.tokens ?? textToken(cell.text), `${id}:header:${cellIndex}`),
-          ),
-          rows: (token.rows ?? []).map((row, rowIndex) =>
-            row.map((cell, cellIndex) =>
-              inlineNodes(
-                cell.tokens ?? textToken(cell.text),
-                `${id}:row:${rowIndex}:${cellIndex}`,
-              ),
-            ),
-          ),
-          align: token.align ?? [],
-        });
-        break;
-      case "hr":
-        result.push({ id, type: "thematic-break" });
-        break;
-      case "html":
-        result.push({ id, type: "html", html: token.text ?? token.raw ?? "" });
-        break;
-      default:
-        result.push({
-          id,
-          type: "paragraph",
-          children: [{ id: `${id}:inline:0`, type: "text", text: token.text ?? token.raw ?? "" }],
-        });
-    }
-  }
-  return result;
-}
-
-function inlineNodes(
-  tokens: MarkedToken[],
-  path: string,
-): ArticleInlineNode<ArticleAssetRequestNode>[] {
-  return tokens.flatMap((token, index): ArticleInlineNode<ArticleAssetRequestNode>[] => {
-    const id = `${path}:${index}`;
-    switch (token.type) {
-      case "text":
-      case "escape":
-        return [{ id, type: "text", text: decodeHtmlText(token.text ?? token.raw ?? "") }];
-      case "strong":
-        return [
-          {
-            id,
-            type: "strong",
-            children: inlineNodes(token.tokens ?? textToken(token.text), `${id}:strong`),
-          },
-        ];
-      case "em":
-        return [
-          {
-            id,
-            type: "emphasis",
-            children: inlineNodes(token.tokens ?? textToken(token.text), `${id}:emphasis`),
-          },
-        ];
-      case "del":
-        return [
-          {
-            id,
-            type: "strikethrough",
-            children: inlineNodes(token.tokens ?? textToken(token.text), `${id}:delete`),
-          },
-        ];
-      case "codespan":
-        return [{ id, type: "inline-code", text: token.text ?? "" }];
-      case "br":
-        return [{ id, type: "line-break" }];
-      case "link": {
-        const href = token.href ?? "";
-        const labelNodes = inlineNodes(token.tokens ?? textToken(token.text), `${id}:link`);
-        if (href.startsWith("evidence://")) {
-          return [
-            {
-              id,
-              type: "citation",
-              evidenceId: referenceId(href, "evidence://"),
-              label: inlineText(labelNodes) || "来源",
-            },
-          ];
-        }
-        if (href.startsWith("asset-request://")) {
-          return [
-            {
-              id,
-              type: "asset-request",
-              requestId: referenceId(href, "asset-request://"),
-              alt: inlineText(labelNodes),
-              ...(token.title ? { title: token.title } : {}),
-            },
-          ];
-        }
-        return [
-          {
-            id,
-            type: "link",
-            href,
-            ...(token.title ? { title: token.title } : {}),
-            children: labelNodes,
-          },
-        ];
-      }
-      case "image": {
-        const href = token.href ?? "";
-        if (href.startsWith("asset-request://")) {
-          return [
-            {
-              id,
-              type: "asset-request",
-              requestId: referenceId(href, "asset-request://"),
-              alt: decodeHtmlText(token.text ?? ""),
-              ...(token.title ? { title: decodeHtmlText(token.title) } : {}),
-            },
-          ];
-        }
-        return [
-          {
-            id,
-            type: "remote-image",
-            sourceUrl: href,
-            alt: decodeHtmlText(token.text ?? ""),
-            ...(token.title ? { title: decodeHtmlText(token.title) } : {}),
-          },
-        ];
-      }
-      default:
-        return [{ id, type: "text", text: token.text ?? token.raw ?? "" }];
-    }
-  });
-}
-
-/**
- * Marked 4 misparses adjacent strong spans wrapped in ASCII quotes, especially in CJK prose.
- * Curly quotes preserve the author-visible content while producing stable inline tokens.
- */
-function normalizeMarkdownTypography(value: string): string {
-  return value
-    .replace(/\*\*(?:&quot;|")([^\n]*?)(?:&quot;|")\*\*/g, "**“$1”**")
-    .replace(/\*\*'([^\n]*?)'\*\*/g, "**‘$1’**");
-}
-
-function decodeHtmlText(value: string): string {
-  return value.replace(/&(?:#x[\da-f]+|#\d+|amp|apos|quot|lt|gt|nbsp);/gi, (entity) => {
-    const named: Record<string, string> = {
-      "&amp;": "&",
-      "&apos;": "'",
-      "&quot;": '"',
-      "&lt;": "<",
-      "&gt;": ">",
-      "&nbsp;": " ",
-    };
-    const normalized = entity.toLowerCase();
-    if (normalized in named) return named[normalized]!;
-    const hexadecimal = normalized.match(/^&#x([\da-f]+);$/i)?.[1];
-    const decimal = normalized.match(/^&#(\d+);$/)?.[1];
-    const codePoint = Number.parseInt(hexadecimal ?? decimal ?? "", hexadecimal ? 16 : 10);
-    return Number.isSafeInteger(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
-      ? String.fromCodePoint(codePoint)
-      : entity;
-  });
-}
-
 function resolveRoot(
   root: ArticleRootNode<ArticleAssetRequestNode>,
   requests: Map<string, AssetRequest>,
@@ -752,23 +511,6 @@ function collectUnsupportedNodes(
   return result;
 }
 
-function containsRawHtml(tokens: MarkedToken[]): boolean {
-  for (const token of tokens) {
-    if (token.type === "html") return true;
-    if (token.tokens && containsRawHtml(token.tokens)) return true;
-    if (token.items && containsRawHtml(token.items)) return true;
-    for (const cell of token.header ?? []) {
-      if (cell.tokens && containsRawHtml(cell.tokens)) return true;
-    }
-    for (const row of token.rows ?? []) {
-      for (const cell of row) {
-        if (cell.tokens && containsRawHtml(cell.tokens)) return true;
-      }
-    }
-  }
-  return false;
-}
-
 function collectReferences(root: ArticleRootNode<ArticleAssetRequestNode>): {
   evidence: Array<{ nodeId: string; value: string }>;
   assets: Array<{ nodeId: string; value: string }>;
@@ -800,36 +542,6 @@ function collectReferences(root: ArticleRootNode<ArticleAssetRequestNode>): {
   };
   root.children.forEach(visitBlock);
   return result;
-}
-
-function textToken(value?: string): MarkedToken[] {
-  return value ? [{ type: "text", text: value }] : [];
-}
-
-function inlineText(nodes: ArticleInlineNode<ArticleAssetRequestNode>[]): string {
-  return nodes
-    .map((node) => {
-      if (node.type === "text" || node.type === "inline-code") return node.text;
-      if (
-        node.type === "emphasis" ||
-        node.type === "strong" ||
-        node.type === "strikethrough" ||
-        node.type === "link"
-      ) {
-        return inlineText(node.children);
-      }
-      return "";
-    })
-    .join("");
-}
-
-function referenceId(href: string, scheme: string): string {
-  const encoded = href.slice(scheme.length).split(/[?#]/, 1)[0] ?? "";
-  try {
-    return decodeURIComponent(encoded).trim();
-  } catch {
-    return encoded.trim();
-  }
 }
 
 export function normalizeDiagnostics(values: ContentDiagnostic[]): ContentDiagnostic[] {

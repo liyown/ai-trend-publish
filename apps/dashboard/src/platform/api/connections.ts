@@ -1,24 +1,29 @@
-import { apiJson, mutation } from "./http.ts";
+import { api, parseJson } from "./client.ts";
 import type { Connection, ConnectorDefinition, SaveConnectionPayload } from "./types.ts";
 import type { PageResult } from "./content-plans.ts";
 
-export const listConnections = (page = 1, pageSize = 20) =>
-  apiJson<PageResult<Connection> & { definitions: ConnectorDefinition[] }>(
-    `/api/connections?page=${page}&pageSize=${pageSize}`,
+export const listConnections = (
+  page = 1,
+  pageSize = 20,
+): Promise<PageResult<Connection> & { definitions: ConnectorDefinition[] }> =>
+  parseJson(
+    api.api.connections.$get({
+      query: { page: String(page), pageSize: String(pageSize) },
+    }),
   );
 
 export const createConnection = (body: SaveConnectionPayload) =>
-  mutation<{ connection: Connection }>("/api/connections", "POST", body);
+  parseJson<{ connection: Connection }>(api.api.connections.$post({ json: body }));
 
 export const updateConnection = (id: string, body: SaveConnectionPayload) =>
-  mutation<{ connection: Connection }>(`/api/connections/${encodeURIComponent(id)}`, "PATCH", body);
+  parseJson<{ connection: Connection }>(
+    api.api.connections[":id"].$patch({ param: { id }, json: body }),
+  );
 
 export const deleteConnection = (id: string) =>
-  mutation<{ success: boolean }>(`/api/connections/${encodeURIComponent(id)}`, "DELETE");
+  parseJson<{ success: boolean }>(api.api.connections[":id"].$delete({ param: { id } }));
 
 export const testConnection = (body: SaveConnectionPayload) =>
-  mutation<{ test: { success: boolean; message: string; latencyMs: number; checkedAt: string } }>(
-    "/api/connections/test",
-    "POST",
-    body,
+  parseJson<{ test: { success: boolean; message: string; latencyMs: number; checkedAt: string } }>(
+    api.api.connections.test.$post({ json: body }),
   );

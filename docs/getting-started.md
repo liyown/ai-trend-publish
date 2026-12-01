@@ -2,13 +2,13 @@
 
 ## 安装
 
-需要 Node.js 24+、pnpm 10 和 Vite+ CLI `vp`。
+需要 Node.js 24+ 和 pnpm 10。
 
 ```bash
-vp install
-cp trendpublish.config.example.ts trendpublish.config.ts
-vp run doctor
-vp run dev
+pnpm install
+cp .env.example .env   # 填入 TRENDPUBLISH_API_KEY 等运行配置
+pnpm run doctor
+pnpm run dev
 ```
 
 服务地址为 `http://localhost:8000`，Dashboard 为 `http://localhost:8000/dashboard/`。
@@ -25,29 +25,6 @@ vp run dev
 共享 ReAct Agent 自主决定工具调用顺序，并通过 `submit_master_content` 提交结构化结果。参数或内容校验失败会作为 observation 返回 Agent 修复，不进入人工审核。
 
 文章来源中的事实引用使用 `[来源](evidence://证据ID)`。有效证据的文本摘录、时间段或页码必须通过校验；无法解析的引用会自动变成普通文本，不阻止生成成品。
-
-如果你想直接聚合自己维护的 RSS / Atom / JSON Feed，也可以把订阅地址直接放进
-`features.article.sources`：
-
-```ts
-features: {
-  article: {
-    renderer: {
-      promptProfile: "technology",
-    },
-    sources: [
-      "https://your-feed.example.com/rss.xml",
-      "https://another-feed.example.com/atom.xml",
-    ],
-  },
-},
-fetchGroups: {
-  default: ["auto"],
-},
-```
-
-先运行 `deno task article --dry-run`，确认当天产物里已经出现自定义 RSS 的文章，
-再继续接入正式发布链路。
 
 ## 发布到微信公众号
 

@@ -19,7 +19,7 @@ flowchart LR
 
 ## Agent 与工具
 
-`packages/agent` 提供通用 ReAct 循环。模型通过标准 `tools`、`tool_calls` 和 tool observation 交互。模型调用本身可以安全重试，不写入 Task 检查点；工具调用按副作用语义成为可恢复 Task。运行记录只保存轮次生命周期、公开工具动作、脱敏参数和 observation，不保存模型原始文本、Tool Call 参数增量或隐藏推理。
+`apps/server/src/agent` 提供通用 ReAct 循环。模型通过标准 `tools`、`tool_calls` 和 tool observation 交互。模型调用本身可以安全重试，不写入 Task 检查点；工具调用按副作用语义成为可恢复 Task。运行记录只保存轮次生命周期、公开工具动作、脱敏参数和 observation，不保存模型原始文本、Tool Call 参数增量或隐藏推理。
 
 连接不是直接暴露给模型的任意 API。Connector 声明类型化能力，应用层把内容方案明确授权的连接转换成窄工具，例如来源搜索、网页抓取、图片生成、语音合成或视频生成。工具拥有独立 JSON Schema、版本和副作用语义。
 

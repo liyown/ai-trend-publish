@@ -10,6 +10,7 @@ import { describeConnectorError, type ChatClient, type ImageClient } from "#conn
 import { ContentAssetMediaType, type JsonObject, type JsonValue } from "@trendpublish/contracts";
 import { type TaskContext } from "#runtime";
 import { objectStorageUri, type ObjectStorage } from "#storage";
+import { optionalText, requiredText } from "#shared/validation";
 import type { ChannelAccount, PublicationDestination } from "../domain.ts";
 import type { ResolvedPublicationLayout } from "../layout-policy.ts";
 import { WEIXIN_ARTICLE_PROFILE, type WeixinArticleVariantPayload } from "./weixin-profile.ts";
@@ -23,7 +24,7 @@ import {
   type WeixinLayoutNode,
   type WeixinLayoutPlan,
   type WeixinLayoutRender,
-} from "./weixin-layout.ts";
+} from "./weixin-layout/index.ts";
 
 export interface WeixinArticlePreparationAgentOptions {
   model: ChatClient;
@@ -101,8 +102,8 @@ export class WeixinArticlePreparationAgent {
       execute: async (value, toolContext) => {
         const asset = await createWeixinGeneratedAsset({
           image: this.options.image,
-          prompt: toolText(value.prompt, "图片提示词"),
-          alt: toolText(value.alt, "图片替代文本"),
+          prompt: requiredText(value.prompt, "图片提示词"),
+          alt: requiredText(value.alt, "图片替代文本"),
           aspectRatio:
             optionalText(value.aspectRatio) ?? (name === "create_cover_asset" ? "16:9" : "1:1"),
           signal: toolContext.signal,
@@ -152,7 +153,7 @@ export class WeixinArticlePreparationAgent {
               name: "checkpoint_weixin_html",
               version: WEIXIN_LAYOUT_COMPILER_VERSION,
               description:
-                "冻结模型直接生成的完整微信 contentHtml 并返回 renderId。不经过 DSL，也不检查正文顺序、完整性或样式 Schema；HTML 必须非空且不超过 2MB。",
+                "冻结模型直接生成的完整微信 contentHtml 并返回 renderId。不经过 DSL，也不检查正文顺序或样式 Schema，但会校验源文章正文段落覆盖；HTML 必须非空、不超过 2MB 且保留正文内容。",
               inputSchema: {
                 type: "object",
                 additionalProperties: false,
@@ -171,7 +172,7 @@ export class WeixinArticlePreparationAgent {
                   destinationId: destination.id,
                   strategy: layout.selection,
                   templateChecksum: layout.templateChecksum,
-                  contentHtml: toolText(value.contentHtml, "微信 HTML"),
+                  contentHtml: requiredText(value.contentHtml, "微信 HTML"),
                   availableAssets: availableAssets(),
                 })) as unknown as JsonValue,
               observe: (value) => {
@@ -310,7 +311,7 @@ function buildSystemPrompt(layout: ResolvedPublicationLayout): string {
     layout.outputMode === "prompt_only"
       ? [
           "当前是动态 HTML 模式。先读取 HTML 规范，再根据完整文章与固定 Prompt 直接生成完整 contentHtml，并调用 checkpoint_weixin_html。",
-          "该模式允许你自由重排和组织 HTML；系统不会用 DSL 或正文完整性规则替你兜底。",
+          "该模式允许你自由重排和组织 HTML 样式；系统不会用 DSL 替你兜底，但会校验正文段落覆盖，必须保留源文章正文内容。",
         ]
       : [
           "当前是固定 DSL 模式。先读取模板，再生成递归布局树和素材绑定并调用 render_weixin_template。",
@@ -360,7 +361,7 @@ function weixinHtmlSpec(): JsonValue {
       ],
       styleMode: "inline",
       assetUri: "asset://<encoded assetId>",
-      note: "系统只检查非空、参数可读取、体积和素材引用，不改写或补全 HTML。",
+      note: "系统检查非空、参数可读取、体积、素材引用和正文段落覆盖，不改写或补全 HTML。",
     },
     submit: {
       fields: ["renderId", "title", "digest", "coverAssetId"],
@@ -451,7 +452,7 @@ function parseLayoutPlan(value: JsonObject): WeixinLayoutPlan {
   if (!isJsonObject(value.assetBindings)) throw new Error("微信布局计划必须包含 assetBindings");
   const bindings: Record<string, string> = {};
   for (const [key, item] of Object.entries(value.assetBindings)) {
-    bindings[toolText(key, "素材槽位 ID")] = toolText(item, `素材槽位 ${key}`);
+    bindings[requiredText(key, "素材槽位 ID")] = requiredText(item, `素材槽位 ${key}`);
   }
   return { root: parseLayoutNode(value.root), assetBindings: bindings };
 }
@@ -468,8 +469,8 @@ function parseLayoutNode(value: JsonObject): WeixinLayoutNode {
       if (frame.value.type === "content") {
         parsed.set(frame.value, {
           type: "content",
-          nodeId: toolText(frame.value.nodeId, "正文节点 ID"),
-          componentId: toolText(frame.value.componentId, "正文组件 ID"),
+          nodeId: requiredText(frame.value.nodeId, "正文节点 ID"),
+          componentId: requiredText(frame.value.componentId, "正文组件 ID"),
         });
         active.delete(frame.value);
         continue;
@@ -487,7 +488,7 @@ function parseLayoutNode(value: JsonObject): WeixinLayoutNode {
     }
     parsed.set(frame.value, {
       type: "group",
-      componentId: toolText(frame.value.componentId, "容器组件 ID"),
+      componentId: requiredText(frame.value.componentId, "容器组件 ID"),
       children: (frame.value.children as JsonValue[]).map((child) =>
         parsed.get(child as JsonObject)!,
       ),
@@ -523,15 +524,6 @@ function renderObservation(value: JsonValue): JsonValue {
     componentUsage: render.componentUsage,
     contentAssetIds: render.contentAssetIds,
   } as unknown as JsonValue;
-}
-
-function toolText(value: unknown, label: string): string {
-  if (typeof value !== "string" || !value.trim()) throw new Error(`${label}不能为空`);
-  return value.trim();
-}
-
-function optionalText(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
 function isContentAsset(value: unknown): value is ContentAsset {

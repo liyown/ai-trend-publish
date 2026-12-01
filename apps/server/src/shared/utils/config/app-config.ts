@@ -42,6 +42,7 @@ function readEnvConfig(): TrendPublishConfig {
     server: {
       apiKey: process.env.TRENDPUBLISH_API_KEY,
       port: Number(process.env.TRENDPUBLISH_PORT) || undefined,
+      previewReceiptSecret: process.env.TRENDPUBLISH_PREVIEW_RECEIPT_SECRET,
     },
     database: {
       sqlitePath: process.env.TRENDPUBLISH_SQLITE_PATH || undefined,

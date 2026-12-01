@@ -1,10 +1,19 @@
 import { Hono } from "hono";
-import { z } from "zod";
+import { streamSSE } from "hono/streaming";
 import { zValidator } from "@hono/zod-validator";
 import {
   CHATBOT_PROTOCOL_VERSION,
+  chatArtifactParamSchema,
+  chatProfileParamSchema,
+  chatSessionParamSchema,
   ChatSessionStatus,
+  chatTimelineQuerySchema,
   ChatTurnErrorCode,
+  chatTurnInputSchema,
+  chatTurnParamSchema,
+  confirmChatArtifactSchema,
+  createChatSessionSchema,
+  previewChatArtifactSchema,
   type ChatArtifactPreviewStreamEvent,
   type ChatEvent,
   type ChatTurnStreamEnvelope,
@@ -13,42 +22,16 @@ import {
 } from "@trendpublish/contracts";
 import { factory, type AppVariables } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
+import { keepSseAlive } from "./sse.ts";
 
-const id = z.string().trim().min(1).max(300);
-const profileParam = z.object({ profileId: id });
-const sessionParam = z.object({ sessionId: id });
-const artifactParam = z.object({ sessionId: id, artifactId: id });
-const turnParam = z.object({ sessionId: id, turnId: id });
-const createSessionSchema = z.object({ profileId: id, context: z.record(z.unknown()).default({}) });
-const turnSchema = z
-  .object({
-    clientTurnId: id,
-    message: z.string().max(20_000).optional(),
-    answers: z
-      .array(
-        z.object({
-          questionId: id,
-          selectedOptionIds: z.array(id).max(12).optional(),
-          text: z.string().max(10_000).optional(),
-          urls: z.array(z.string().url().max(4_000)).max(10).optional(),
-          confirmed: z.boolean().optional(),
-          skipped: z.boolean().optional(),
-        }),
-      )
-      .max(3)
-      .optional(),
-  })
-  .refine((value) => Boolean(value.message?.trim() || value.answers?.length), {
-    message: "请输入消息或回答问题",
-  });
-const previewSchema = z.object({ contentPackageId: id });
-const confirmSchema = z.object({
-  receipt: z.string().min(1).max(20_000),
-  name: z.string().trim().min(1).max(120),
-  description: z.string().trim().max(500).optional(),
-  templateId: id.optional(),
-  revision: z.number().int().positive().optional(),
-});
+const profileParam = chatProfileParamSchema;
+const sessionParam = chatSessionParamSchema;
+const artifactParam = chatArtifactParamSchema;
+const turnParam = chatTurnParamSchema;
+const createSessionSchema = createChatSessionSchema;
+const turnSchema = chatTurnInputSchema;
+const previewSchema = previewChatArtifactSchema;
+const confirmSchema = confirmChatArtifactSchema;
 
 const getProfile = factory.createHandlers(
   zValidator("param", profileParam, jsonValidator),
@@ -112,6 +95,7 @@ const getSession = factory.createHandlers(
 
 const listTimeline = factory.createHandlers(
   zValidator("param", sessionParam, jsonValidator),
+  zValidator("query", chatTimelineQuerySchema, jsonValidator),
   async (c) => {
     requireChatbotProtocol(c.req.header("X-Chatbot-Protocol"));
     const runtime = await c.var.deps.getRuntime();
@@ -119,9 +103,10 @@ const listTimeline = factory.createHandlers(
     if (!(await runtime.chatbots.store.getSession(sessionId))) {
       throw new HttpError("ChatBot 会话不存在", 404);
     }
-    const beforeSequence = optionalNonNegativeInteger(c.req.query("beforeSequence"));
-    const afterSequence = optionalNonNegativeInteger(c.req.query("afterSequence"));
-    const limit = Math.min(200, positiveInteger(c.req.query("limit"), 80));
+    const query = c.req.valid("query");
+    const beforeSequence = optionalNonNegativeInteger(query.beforeSequence);
+    const afterSequence = optionalNonNegativeInteger(query.afterSequence);
+    const limit = Math.min(200, positiveInteger(query.limit, 80));
     const events = await runtime.chatbots.store.listEvents(sessionId, {
       beforeSequence,
       afterSequence,
@@ -148,53 +133,48 @@ const streamEvents = factory.createHandlers(
       optionalNonNegativeInteger(c.req.query("afterSequence")) ?? 0,
       optionalNonNegativeInteger(c.req.header("Last-Event-ID")) ?? 0,
     );
-    const encoder = new TextEncoder();
-    let unsubscribe = () => {};
-    let heartbeat: ReturnType<typeof setInterval> | undefined;
-    const body = new ReadableStream<Uint8Array>({
-      async start(controller) {
-        let replaying = true;
-        const pending: ChatEvent[] = [];
-        const delivered = new Set<number>();
-        const write = (value: string) => controller.enqueue(encoder.encode(value));
-        const deliver = (event: ChatEvent) => {
-          if (event.sequence <= afterSequence || delivered.has(event.sequence)) return;
-          delivered.add(event.sequence);
-          const envelope: ChatTurnStreamEnvelope = {
-            protocolVersion: CHATBOT_PROTOCOL_VERSION,
-            streamSequence: event.sequence,
-            event: { type: "persistent.event", event },
-          };
-          write(formatSse(event.sequence, "event", envelope));
+    return streamSSE(c, async (stream) => {
+      let replaying = true;
+      const pending: ChatEvent[] = [];
+      const delivered = new Set<number>();
+      const deliver = async (event: ChatEvent) => {
+        if (stream.aborted || event.sequence <= afterSequence || delivered.has(event.sequence))
+          return;
+        delivered.add(event.sequence);
+        const envelope: ChatTurnStreamEnvelope = {
+          protocolVersion: CHATBOT_PROTOCOL_VERSION,
+          streamSequence: event.sequence,
+          event: { type: "persistent.event", event },
         };
-        unsubscribe = runtime.events.subscribe(
-          (event) => {
-            if (event.type !== "chat.event" || !isChatEvent(event.data)) return;
-            if (replaying) pending.push(event.data);
-            else deliver(event.data);
-          },
-          { sessionId },
-        );
-        let cursor = afterSequence;
-        while (true) {
-          const stored = await runtime.chatbots.store.listEvents(sessionId, {
-            afterSequence: cursor,
-            limit: 200,
-          });
-          stored.forEach(deliver);
-          if (stored.length < 200) break;
-          cursor = stored.at(-1)!.sequence;
-        }
-        replaying = false;
-        pending.forEach(deliver);
-        heartbeat = setInterval(() => write(": heartbeat\n\n"), 15_000);
-      },
-      cancel() {
-        unsubscribe();
-        if (heartbeat) clearInterval(heartbeat);
-      },
+        await stream.writeSSE({
+          id: String(event.sequence),
+          event: "event",
+          data: JSON.stringify(envelope),
+        });
+      };
+      const unsubscribe = runtime.events.subscribe(
+        (event) => {
+          if (event.type !== "chat.event" || !isChatEvent(event.data)) return;
+          if (replaying) pending.push(event.data);
+          else void deliver(event.data);
+        },
+        { sessionId },
+      );
+      stream.onAbort(() => unsubscribe());
+      let cursor = afterSequence;
+      while (true) {
+        const stored = await runtime.chatbots.store.listEvents(sessionId, {
+          afterSequence: cursor,
+          limit: 200,
+        });
+        for (const event of stored) await deliver(event);
+        if (stored.length < 200) break;
+        cursor = stored.at(-1)!.sequence;
+      }
+      replaying = false;
+      for (const event of pending) await deliver(event);
+      await keepSseAlive(stream);
     });
-    return eventStream(body);
   },
 );
 
@@ -220,49 +200,44 @@ const executeTurn = factory.createHandlers(
         skipped?: boolean;
       }>;
     };
-    const encoder = new TextEncoder();
     const abort = new AbortController();
-    let sequence = 0;
-    let cancelled = false;
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        const emit = (event: ChatTurnStreamEvent) => {
-          if (cancelled) return;
-          sequence += 1;
-          const envelope: ChatTurnStreamEnvelope = {
-            protocolVersion: CHATBOT_PROTOCOL_VERSION,
-            streamSequence: sequence,
-            event,
-          };
-          controller.enqueue(encoder.encode(formatSse(sequence, "chat", envelope)));
-        };
-        void runtime.chatbots
-          .executeTurn(sessionId, input, { signal: abort.signal, emit })
-          .catch((error) => {
-            if (!cancelled) {
-              emit({
-                type: "stream.error",
-                turnId: input.clientTurnId,
-                error: {
-                  code:
-                    (error as { code?: ChatTurnErrorCode }).code ??
-                    ChatTurnErrorCode.ExecutionFailed,
-                  message: asHttpError(error, 500).message,
-                  retryable: (error as { retryable?: boolean }).retryable ?? true,
-                },
-              });
-            }
-          })
-          .finally(() => {
-            if (!cancelled) controller.close();
-          });
-      },
-      cancel() {
+    return streamSSE(c, async (stream) => {
+      let sequence = 0;
+      let cancelled = false;
+      let writes = Promise.resolve();
+      stream.onAbort(() => {
         cancelled = true;
         abort.abort(new Error("用户停止生成"));
-      },
+      });
+      const emit = (event: ChatTurnStreamEvent) => {
+        if (cancelled) return;
+        sequence += 1;
+        const envelope: ChatTurnStreamEnvelope = {
+          protocolVersion: CHATBOT_PROTOCOL_VERSION,
+          streamSequence: sequence,
+          event,
+        };
+        const message = { id: String(sequence), event: "chat", data: JSON.stringify(envelope) };
+        writes = writes.then(() => stream.writeSSE(message));
+      };
+      try {
+        await runtime.chatbots.executeTurn(sessionId, input, { signal: abort.signal, emit });
+      } catch (error) {
+        if (!cancelled) {
+          emit({
+            type: "stream.error",
+            turnId: input.clientTurnId,
+            error: {
+              code:
+                (error as { code?: ChatTurnErrorCode }).code ?? ChatTurnErrorCode.ExecutionFailed,
+              message: asHttpError(error, 500).message,
+              retryable: (error as { retryable?: boolean }).retryable ?? true,
+            },
+          });
+        }
+      }
+      await writes;
     });
-    return eventStream(body);
   },
 );
 
@@ -299,36 +274,44 @@ const previewArtifact = factory.createHandlers(
     const { sessionId, artifactId } = c.req.valid("param");
     if (c.req.header("Accept")?.includes("text/event-stream")) {
       const runtime = await c.var.deps.getRuntime();
-      const receiptSecret = await c.var.deps.getApiKey();
+      const receiptSecret = await c.var.deps.getReceiptSecret();
       const contentPackageId = c.req.valid("json").contentPackageId;
-      const encoder = new TextEncoder();
       const abort = new AbortController();
-      let sequence = 0;
-      let cancelled = false;
-      const body = new ReadableStream<Uint8Array>({
-        start(controller) {
-          const emit = (event: ChatArtifactPreviewStreamEvent) => {
-            if (cancelled) return;
-            sequence += 1;
-            controller.enqueue(encoder.encode(formatSse(sequence, "preview", event)));
-          };
-          void runtime.chatbots
-            .previewArtifact(sessionId, artifactId, contentPackageId, receiptSecret, {
-              signal: abort.signal,
-              onProgress: (progress) => emit({ type: "progress", progress }),
-            })
-            .then((artifact) => emit({ type: "completed", artifact }))
-            .catch((error) => emit({ type: "error", message: asHttpError(error, 400).message }))
-            .finally(() => {
-              if (!cancelled) controller.close();
-            });
-        },
-        cancel() {
+      return streamSSE(c, async (stream) => {
+        let sequence = 0;
+        let cancelled = false;
+        let writes = Promise.resolve();
+        stream.onAbort(() => {
           cancelled = true;
           abort.abort(new Error("预览连接已断开"));
-        },
+        });
+        const emit = (event: ChatArtifactPreviewStreamEvent) => {
+          if (cancelled) return;
+          sequence += 1;
+          const message = {
+            id: String(sequence),
+            event: "preview",
+            data: JSON.stringify(event),
+          };
+          writes = writes.then(() => stream.writeSSE(message));
+        };
+        try {
+          const artifact = await runtime.chatbots.previewArtifact(
+            sessionId,
+            artifactId,
+            contentPackageId,
+            receiptSecret,
+            {
+              signal: abort.signal,
+              onProgress: (progress) => emit({ type: "progress", progress }),
+            },
+          );
+          emit({ type: "completed", artifact });
+        } catch (error) {
+          emit({ type: "error", message: asHttpError(error, 400).message });
+        }
+        await writes;
       });
-      return eventStream(body);
     }
     try {
       const artifact = await (
@@ -337,7 +320,7 @@ const previewArtifact = factory.createHandlers(
         sessionId,
         artifactId,
         c.req.valid("json").contentPackageId,
-        await c.var.deps.getApiKey(),
+        await c.var.deps.getReceiptSecret(),
       );
       return c.json({ artifact });
     } catch (error) {
@@ -365,7 +348,7 @@ const confirmArtifact = factory.createHandlers(
             templateId?: string;
             revision?: number;
           },
-          await c.var.deps.getApiKey(),
+          await c.var.deps.getReceiptSecret(),
         ),
       );
     } catch (error) {
@@ -403,21 +386,6 @@ export const chatbotRoutes = new Hono<{ Variables: AppVariables }>()
   .post("/api/chat-sessions/:sessionId/artifacts/:artifactId/select", ...selectArtifact)
   .post("/api/chat-sessions/:sessionId/artifacts/:artifactId/preview", ...previewArtifact)
   .post("/api/chat-sessions/:sessionId/artifacts/:artifactId/confirm", ...confirmArtifact);
-
-function eventStream(body: ReadableStream<Uint8Array>): Response {
-  return new Response(body, {
-    headers: {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-    },
-  });
-}
-
-function formatSse(id: string | number, event: string, data: unknown): string {
-  return `id: ${id}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-}
 
 function requireChatbotProtocol(value: string | undefined): void {
   if (value === String(CHATBOT_PROTOCOL_VERSION)) return;

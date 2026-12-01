@@ -1,17 +1,17 @@
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
-import { WorkspaceKind } from "@trendpublish/contracts";
+import { objectIdParam, saveAutomationSchema, WorkspaceKind } from "@trendpublish/contracts";
+import { assertValidScheduleTrigger } from "#automation";
 import { type Automation, createWorkspaceEntity } from "#workspace";
 import { type AppVariables, factory } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
-import { objectIdParam, saveAutomationSchema } from "../schemas/studio.ts";
 import {
   paginate,
   parsePage,
   removeWorkspaceDocument,
   updateWorkspaceDocument,
   withoutRevision,
-} from "./workspace-route-helpers.ts";
+} from "./helpers.ts";
 
 const listAutomations = factory.createHandlers(async (c) => {
   const { page, pageSize } = parsePage(c.req.queries());
@@ -75,4 +75,11 @@ async function validateAutomation(
 ) {
   const plan = await runtime.workspace.get(WorkspaceKind.ContentPlan, body.contentPlanId);
   if (!plan) throw new HttpError("自动化任务绑定的内容方案不存在", 400);
+  if (body.trigger?.type === "schedule") {
+    try {
+      assertValidScheduleTrigger(body.trigger.cron, body.trigger.timezone);
+    } catch (error) {
+      throw new HttpError(error instanceof Error ? error.message : "定时触发器无效", 400);
+    }
+  }
 }

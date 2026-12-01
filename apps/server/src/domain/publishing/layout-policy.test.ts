@@ -9,7 +9,7 @@ import { fingerprint } from "#runtime";
 import {
   WEIXIN_LAYOUT_COMPILER_VERSION,
   WEIXIN_LAYOUT_SPEC_EXAMPLE,
-} from "./channels/weixin-layout.ts";
+} from "./channels/weixin-layout/index.ts";
 import { resolvePublicationLayout } from "./layout-policy.ts";
 
 test("layout priority is destination, account, then channel adaptive", async () => {

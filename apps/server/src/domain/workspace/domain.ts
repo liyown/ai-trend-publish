@@ -1,7 +1,6 @@
 import type { WorkspaceEntity } from "@trendpublish/contracts";
 
 export type {
-  ArticlePluginSelection,
   Automation,
   AutomationTrigger,
   ChannelAccount,

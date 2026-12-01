@@ -1,5 +1,5 @@
 import { Logger } from "./logger/logger.ts";
-import { JobStatus, finishJob, type JobStore } from "#runtime";
+import { JobStatus, finishJob, type JobStore, type TaskStore } from "#runtime";
 import type { BackgroundTasks } from "#runtime";
 
 export type { BackgroundTasks };
@@ -32,6 +32,7 @@ export class InProcessBackgroundTasks implements BackgroundTasks {
 
 export interface RecoverBackgroundJobsOptions {
   jobs: JobStore;
+  tasks?: TaskStore;
   background: BackgroundTasks;
   resumers: Readonly<Record<string, (jobId: string) => Promise<unknown>>>;
   now?: () => Date;
@@ -43,6 +44,8 @@ export async function recoverBackgroundJobs(options: RecoverBackgroundJobsOption
   const jobs = await options.jobs.list(undefined, 10_000);
   for (const job of jobs) {
     if (job.status === JobStatus.Running) {
+      // 中断的运行态任务租约可能尚未到期；立即过期，避免手动恢复时误判为「其他执行器占用」。
+      await options.tasks?.expireLeases(job.id, now().toISOString());
       await options.jobs.update(
         finishJob(
           job,

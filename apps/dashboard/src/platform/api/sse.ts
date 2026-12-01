@@ -1,3 +1,6 @@
+import { sessionAuthStore } from "../storage/session-auth-store.ts";
+import { ApiError, EventStreamError } from "./errors.ts";
+
 /** A small incremental SSE parser that accepts LF, CRLF and CR line endings. */
 export class SseParser {
   private line = "";
@@ -79,4 +82,41 @@ export async function consumeSse(
 
 export function isEventStreamContentType(contentType: string | null): boolean {
   return contentType?.split(";", 1)[0]?.trim().toLowerCase() === "text/event-stream";
+}
+
+export interface EventStreamOptions<T> {
+  signal: AbortSignal;
+  lastEventId?: string;
+  onOpen(): void;
+  onEvent(event: T): void;
+}
+
+export async function openEventStream<T>(
+  path: string,
+  options: EventStreamOptions<T>,
+): Promise<void> {
+  const apiKey = sessionAuthStore.read();
+  const headers = new Headers({ Authorization: `Bearer ${apiKey}`, Accept: "text/event-stream" });
+  if (options.lastEventId) headers.set("Last-Event-ID", options.lastEventId);
+
+  const response = await fetch(path, { headers, signal: options.signal });
+  if (!response.ok) {
+    throw new ApiError({
+      message: `${response.status}`,
+      status: response.status,
+      statusText: response.statusText,
+      path: response.url,
+    });
+  }
+  if (!isEventStreamContentType(response.headers.get("content-type"))) {
+    throw new EventStreamError("实时事件接口返回了无效的 Content-Type", false);
+  }
+  if (!response.body) {
+    throw new EventStreamError("浏览器没有提供 SSE 响应流", false);
+  }
+
+  options.onOpen();
+  await consumeSse(response.body, (data) => {
+    options.onEvent(JSON.parse(data) as T);
+  });
 }

@@ -1,15 +1,9 @@
-import {
-  InteractiveChatAgent,
-  type InteractiveChatAgentEvent,
-  type InteractiveChatInterrupt,
-  type InteractiveChatTool,
-} from "#agent";
-import type { ChatClient, ChatMessage } from "#connectors";
+import { InteractiveChatAgent } from "#agent";
+import type { ChatMessage } from "#connectors";
 import {
   CHATBOT_PROTOCOL_VERSION,
   ChatArtifactStatus,
   ChatEventType,
-  ChatQuestionType,
   ChatSessionStatus,
   ChatTurnErrorCode,
   ChatTurnStatus,
@@ -19,99 +13,44 @@ import {
   type ChatQuestion,
   type ChatQuestionAnswer,
   type ChatSession,
-  type ChatSessionSubject,
   type ChatTurnRecord,
   type ChatTurnStreamEvent,
   type ChatbotProfileCatalog,
   type JsonObject,
-  type JsonValue,
   type NewChatEvent,
 } from "@trendpublish/contracts";
 import { fingerprint, type RuntimeEventSource } from "#runtime";
 import { proposedArtifact, type ChatSessionFilter, type ChatStore } from "./chatbot-store.ts";
+import { signReceipt, verifyReceipt } from "./receipt.ts";
+import {
+  askUserInterrupt,
+  chatError,
+  defaultContextReduction,
+  describe,
+  emitModelEvent,
+  eventToMessage,
+  isExpiredTurn,
+  nextSession,
+  previewHistory,
+  recentTurnEvents,
+  reusableTools,
+  toolEvent,
+  turnError,
+  validateAnswers,
+  validateTurnInput,
+} from "./turn-protocol.ts";
+import {
+  ChatbotProfileRegistry,
+  type ChatbotArtifactDraft,
+  type ChatbotProfile,
+} from "./chatbot-profile.ts";
 
-export interface ChatbotArtifactDraft {
-  kind: string;
-  schemaVersion: string;
-  payload: JsonObject;
-  basedOnArtifactId?: string;
-}
-
-export interface ChatbotToolContext {
-  getArtifact(id: string): Promise<ChatArtifact | null>;
-}
-
-export interface ChatbotProfile {
-  id: string;
-  version: string;
-  name: string;
-  description: string;
-  artifactKinds: string[];
-  initializationSchema: JsonObject;
-  budget: { maxTurns: number };
-  validateContext(input: JsonObject): Promise<{
-    title: string;
-    subject: ChatSessionSubject;
-    context: JsonObject;
-  }>;
-  readiness(): Promise<{ ready: boolean; missingCapabilities: string[] }>;
-  resolveModel(): Promise<ChatClient>;
-  systemPrompt(session: ChatSession): string;
-  tools(session: ChatSession, context: ChatbotToolContext): Promise<InteractiveChatTool[]>;
-  reduceContext?(input: {
-    session: ChatSession;
-    events: ChatEvent[];
-    artifacts: ChatArtifact[];
-    throughSequence: number;
-  }): Promise<{ summary: string; facts: JsonObject }>;
-  artifactInterrupt: InteractiveChatInterrupt<ChatbotArtifactDraft>;
-  preview(input: {
-    session: ChatSession;
-    artifact: ChatArtifact;
-    contentPackageId: string;
-    signal?: AbortSignal;
-    onProgress?(progress: ChatArtifactPreviewProgress): void;
-  }): Promise<JsonObject>;
-  confirm(input: {
-    session: ChatSession;
-    artifact: ChatArtifact;
-    name: string;
-    description?: string;
-    templateId?: string;
-    revision?: number;
-  }): Promise<{
-    entityId: string;
-    entityVersionId: string;
-    result: JsonObject;
-    session?: { subject?: ChatSessionSubject; context?: JsonObject };
-  }>;
-}
-
-export class ChatbotProfileRegistry {
-  private profiles = new Map<string, ChatbotProfile>();
-
-  constructor(profiles: ChatbotProfile[] = []) {
-    profiles.forEach((profile) => this.register(profile));
-  }
-
-  register(profile: ChatbotProfile): void {
-    const key = profileKey(profile.id, profile.version);
-    if (this.profiles.has(key)) throw new Error(`ChatBot Profile 重复注册：${key}`);
-    this.profiles.set(key, profile);
-  }
-
-  latest(id: string): ChatbotProfile {
-    const matches = [...this.profiles.values()].filter((item) => item.id === id);
-    if (!matches.length) throw new Error(`ChatBot Profile 不存在：${id}`);
-    return matches.sort((left, right) =>
-      right.version.localeCompare(left.version, undefined, { numeric: true, sensitivity: "base" }),
-    )[0]!;
-  }
-
-  resolve(id: string, version: string): ChatbotProfile | null {
-    return this.profiles.get(profileKey(id, version)) ?? null;
-  }
-}
+export {
+  ChatbotProfileRegistry,
+  type ChatbotArtifactDraft,
+  type ChatbotToolContext,
+  type ChatbotProfile,
+} from "./chatbot-profile.ts";
 
 export class ChatbotApplication {
   private readonly activeTurns = new Map<string, string>();
@@ -422,6 +361,8 @@ export class ChatbotApplication {
           kind: draft.kind,
           schemaVersion: draft.schemaVersion,
           payload: draft.payload,
+          // 修订链参与指纹：相同 payload 但不同父候选必须是不同候选，避免按 checksum 误去重。
+          basedOnArtifactId: draft.basedOnArtifactId ?? null,
         });
         const artifact = await this.store.createArtifact(
           proposedArtifact(
@@ -571,16 +512,14 @@ export class ChatbotApplication {
       result,
       createdAt,
     };
-    const latestArtifact = await this.requireArtifact(sessionId, artifactId);
-    const updated = await this.store.updateArtifact({
-      ...latestArtifact,
-      status: ChatArtifactStatus.Previewed,
+    // 原子追加，避免并发预览的读-改-写丢失回执；已确认候选状态不会被降级。
+    const updated = await this.store.appendArtifactPreview(
+      sessionId,
+      artifactId,
       preview,
-      previews: [...previewHistory(latestArtifact), preview],
-      updatedAt: createdAt,
-    });
-    const persisted = await this.requireArtifact(sessionId, artifactId);
-    if (!previewHistory(persisted).some((item) => item.receipt === receipt)) {
+      createdAt,
+    );
+    if (!previewHistory(updated).some((item) => item.receipt === receipt)) {
       throw new Error("模板预览结果未能持久化，请重新生成");
     }
     await this.appendEvent({
@@ -590,7 +529,7 @@ export class ChatbotApplication {
       data: { previewId: preview.id, contentPackageId, expiresAt },
       occurredAt: createdAt,
     });
-    return persisted.updatedAt >= updated.updatedAt ? persisted : updated;
+    return updated;
   }
 
   async confirmArtifact(
@@ -713,7 +652,12 @@ export class ChatbotApplication {
     if (events.length < 120) return;
     const through = events.at(-40)?.sequence;
     if (!through) return;
-    const source = events.filter((item) => item.sequence <= through);
+    const prior = await this.store.getCheckpoint(session.id);
+    if (prior && through <= prior.throughSequence) return;
+    // 只归约上次检查点之后的新事件；更早内容由 prior 摘要累积承载，避免覆盖丢失。
+    const source = events.filter(
+      (item) => item.sequence <= through && (!prior || item.sequence > prior.throughSequence),
+    );
     const artifacts = await this.store.listArtifacts(session.id);
     const reduced = profile.reduceContext
       ? await profile.reduceContext({
@@ -721,8 +665,9 @@ export class ChatbotApplication {
           events: source,
           artifacts,
           throughSequence: through,
+          prior,
         })
-      : defaultContextReduction(source, artifacts);
+      : defaultContextReduction(source, artifacts, prior);
     await this.store.saveCheckpoint({
       sessionId: session.id,
       throughSequence: through,
@@ -850,496 +795,4 @@ export class ChatbotApplication {
     if (changes.activeTurnId === undefined && "activeTurnId" in changes) delete next.activeTurnId;
     return await this.store.updateSession(next);
   }
-}
-
-function previewHistory(artifact: ChatArtifact): NonNullable<ChatArtifact["previews"]> {
-  const previews = artifact.previews ?? [];
-  if (!artifact.preview || previews.some((item) => item.receipt === artifact.preview?.receipt)) {
-    return previews;
-  }
-  return [...previews, artifact.preview];
-}
-
-function askUserInterrupt(): InteractiveChatInterrupt<ChatQuestion[]> {
-  return {
-    name: "ask_user",
-    label: "向用户提问",
-    category: "interaction",
-    description:
-      "需要用户决策或补充时必须在当前轮实际调用，不能只用文字宣布稍后提问。一次提出 1-3 个紧密相关的问题；调用成功即等待用户回答，结构化选项之外用户仍可自由补充。",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      required: ["questions"],
-      properties: {
-        questions: {
-          type: "array",
-          minItems: 1,
-          maxItems: 3,
-          items: {
-            type: "object",
-            additionalProperties: false,
-            required: ["id", "prompt", "type"],
-            properties: {
-              id: { type: "string", minLength: 1, maxLength: 100 },
-              prompt: { type: "string", minLength: 1, maxLength: 500 },
-              description: { type: "string" },
-              type: { enum: Object.values(ChatQuestionType) },
-              options: {
-                type: "array",
-                maxItems: 12,
-                items: {
-                  type: "object",
-                  additionalProperties: false,
-                  required: ["id", "label"],
-                  properties: {
-                    id: { type: "string", minLength: 1, maxLength: 100 },
-                    label: { type: "string", minLength: 1, maxLength: 200 },
-                    description: { type: "string", maxLength: 500 },
-                    swatches: {
-                      type: "array",
-                      maxItems: 5,
-                      items: { type: "string", minLength: 1, maxLength: 32 },
-                    },
-                  },
-                },
-              },
-              minSelections: { type: "integer", minimum: 0 },
-              maxSelections: { type: "integer", minimum: 1 },
-            },
-          },
-        },
-      },
-    },
-    parse: parseQuestions,
-  };
-}
-
-function isExpiredTurn(turn: ChatTurnRecord, now: Date): boolean {
-  const updatedAt = Date.parse(turn.heartbeatAt);
-  return !Number.isFinite(updatedAt) || now.getTime() - updatedAt >= 45_000;
-}
-
-function parseQuestions(value: unknown): ChatQuestion[] {
-  const raw = (value as { questions?: unknown })?.questions;
-  if (!Array.isArray(raw) || raw.length < 1 || raw.length > 3)
-    throw new Error("ask_user 必须包含 1-3 个问题");
-  const ids = new Set<string>();
-  return raw.map((item) => {
-    if (!item || typeof item !== "object") throw new Error("ask_user 问题格式无效");
-    const input = item as Record<string, unknown>;
-    const id = text(input.id, "问题 ID");
-    if (ids.has(id)) throw new Error("ask_user 问题 ID 不能重复");
-    ids.add(id);
-    const type = text(input.type, "问题类型") as ChatQuestion["type"];
-    if (!Object.values(ChatQuestionType).includes(type))
-      throw new Error(`不支持的问题类型：${type}`);
-    if (Array.isArray(input.options) && input.options.length > 12) {
-      throw new Error("ask_user 每个问题最多包含 12 个选项");
-    }
-    const options = Array.isArray(input.options)
-      ? input.options.map((option) => parseQuestionOption(option))
-      : undefined;
-    if (options && new Set(options.map((option) => option.id)).size !== options.length) {
-      throw new Error("ask_user 选项 ID 不能重复");
-    }
-    if (
-      (type === ChatQuestionType.SingleSelect || type === ChatQuestionType.MultiSelect) &&
-      !options?.length
-    ) {
-      throw new Error("选择题必须提供选项");
-    }
-    if (
-      Number.isInteger(input.minSelections) &&
-      Number.isInteger(input.maxSelections) &&
-      Number(input.minSelections) > Number(input.maxSelections)
-    ) {
-      throw new Error("ask_user 最少选择数不能大于最多选择数");
-    }
-    return {
-      id,
-      prompt: text(input.prompt, "问题"),
-      type,
-      ...(typeof input.description === "string" ? { description: input.description } : {}),
-      ...(options ? { options } : {}),
-      ...(Number.isInteger(input.minSelections)
-        ? { minSelections: Number(input.minSelections) }
-        : {}),
-      ...(Number.isInteger(input.maxSelections)
-        ? { maxSelections: Number(input.maxSelections) }
-        : {}),
-    };
-  });
-}
-
-function parseQuestionOption(value: unknown) {
-  if (!value || typeof value !== "object") throw new Error("ask_user 选项格式无效");
-  const input = value as Record<string, unknown>;
-  return {
-    id: text(input.id, "选项 ID"),
-    label: text(input.label, "选项名称"),
-    ...(typeof input.description === "string" ? { description: input.description } : {}),
-    ...(Array.isArray(input.swatches)
-      ? {
-          swatches: input.swatches
-            .filter((item): item is string => typeof item === "string")
-            .slice(0, 5),
-        }
-      : {}),
-  };
-}
-
-async function validateAnswers(
-  store: ChatStore,
-  sessionId: string,
-  answers: ChatQuestionAnswer[],
-): Promise<void> {
-  const events = await store.listEvents(sessionId, { limit: 100 });
-  const latestQuestion = [...events].reverse().find((item) => item.type === ChatEventType.Question);
-  if (!latestQuestion?.question) throw new Error("当前没有等待回答的问题");
-  const alreadyAnswered = events.some(
-    (item) =>
-      item.sequence > latestQuestion.sequence &&
-      (item.type === ChatEventType.Answer || item.type === ChatEventType.UserMessage),
-  );
-  if (alreadyAnswered) throw new Error("当前问题已经回答");
-  const questions = new Map(latestQuestion.question.questions.map((item) => [item.id, item]));
-  const answeredIds = new Set<string>();
-  for (const answer of answers) {
-    if (answeredIds.has(answer.questionId))
-      throw new Error(`问题 ${answer.questionId} 不能重复回答`);
-    answeredIds.add(answer.questionId);
-    const question = questions.get(answer.questionId);
-    if (!question) throw new Error(`问题不存在：${answer.questionId}`);
-    if (answer.skipped) continue;
-    const selected = [...new Set(answer.selectedOptionIds ?? [])];
-    const allowed = new Set(question.options?.map((item) => item.id) ?? []);
-    if (selected.some((id) => !allowed.has(id)))
-      throw new Error(`问题 ${question.id} 包含无效选项`);
-    if (selected.length !== (answer.selectedOptionIds?.length ?? 0)) {
-      throw new Error(`问题 ${question.id} 不能重复选择同一选项`);
-    }
-    if (question.type === ChatQuestionType.SingleSelect && selected.length > 1) {
-      throw new Error(`问题 ${question.id} 只能选择一项`);
-    }
-    if (question.type === ChatQuestionType.Text && !answer.text?.trim()) {
-      throw new Error(`问题 ${question.id} 需要填写文本`);
-    }
-    if (question.type === ChatQuestionType.UrlList) {
-      if (!answer.urls?.length) throw new Error(`问题 ${question.id} 需要填写 URL`);
-      if (answer.urls.length > 10) throw new Error(`问题 ${question.id} 最多填写 10 个 URL`);
-      for (const value of answer.urls) {
-        try {
-          new URL(value);
-        } catch {
-          throw new Error(`问题 ${question.id} 包含无效 URL`);
-        }
-      }
-    }
-    if (question.type === ChatQuestionType.Confirm && answer.confirmed === undefined) {
-      throw new Error(`问题 ${question.id} 需要确认或拒绝`);
-    }
-    if (question.minSelections !== undefined && selected.length < question.minSelections) {
-      throw new Error(`问题 ${question.id} 至少选择 ${question.minSelections} 项`);
-    }
-    if (question.maxSelections !== undefined && selected.length > question.maxSelections) {
-      throw new Error(`问题 ${question.id} 最多选择 ${question.maxSelections} 项`);
-    }
-  }
-}
-
-function validateTurnInput(input: { message?: string; answers?: ChatQuestionAnswer[] }): void {
-  if (!input.message?.trim() && !input.answers?.length) throw new Error("请输入消息或回答问题");
-  if ((input.message?.length ?? 0) > 20_000) throw new Error("单条消息不能超过 20000 字符");
-}
-
-async function toolEvent(
-  sessionId: string,
-  event: Extract<InteractiveChatAgentEvent, { type: `tool.${string}` }>,
-): Promise<NewChatEvent> {
-  const inputFingerprint = await fingerprint({
-    name: event.call.name,
-    input: event.input ?? { rawArguments: event.call.arguments },
-  });
-  const base = {
-    sessionId,
-    occurredAt: new Date().toISOString(),
-    tool: {
-      callId: event.call.id,
-      name: event.call.name,
-      label: event.label,
-      category: event.category,
-      inputFingerprint,
-      ...(event.inputSummary === undefined ? {} : { inputSummary: event.inputSummary }),
-    },
-  };
-  if (event.type === "tool.started") {
-    return { ...base, type: ChatEventType.ToolStarted } as NewChatEvent;
-  }
-  if (event.type === "tool.completed") {
-    return {
-      ...base,
-      type: ChatEventType.ToolCompleted,
-      tool: { ...base.tool, observation: event.observation },
-    } as NewChatEvent;
-  }
-  return {
-    ...base,
-    type: ChatEventType.ToolFailed,
-    tool: { ...base.tool, error: event.error },
-  } as NewChatEvent;
-}
-
-async function emitModelEvent(
-  turnId: string,
-  event: Extract<InteractiveChatAgentEvent, { type: "model" }>,
-  emit: (event: ChatTurnStreamEvent) => void | Promise<void>,
-): Promise<void> {
-  const value = event.event;
-  const modelCallId = `${turnId}:model:${event.turn}`;
-  if (value.type === "response.started") {
-    await emit({
-      type: "model.started",
-      turnId,
-      modelCallId,
-      round: event.turn,
-      model: value.model,
-    });
-  } else if (value.type === "response.delta") {
-    await emit({
-      type: "model.delta",
-      turnId,
-      modelCallId,
-      round: event.turn,
-      delta: value.delta,
-      accumulatedCharacters: value.accumulatedCharacters,
-    });
-  } else if (value.type === "response.tool_delta") {
-    await emit({
-      type: "tool_call.delta",
-      turnId,
-      modelCallId,
-      round: event.turn,
-      callIndex: value.index,
-      callId: value.id,
-      name: value.name,
-      delta: value.argumentsDelta,
-      accumulatedArguments: value.accumulatedArguments,
-    });
-  } else if (value.type === "response.completed") {
-    await emit({
-      type: "model.completed",
-      turnId,
-      modelCallId,
-      round: event.turn,
-      model: value.model,
-      finishReason: value.finishReason,
-      usage: value.usage,
-      accumulatedCharacters: value.accumulatedCharacters,
-    });
-  }
-}
-
-function eventToMessage(event: ChatEvent): ChatMessage | null {
-  if (event.type === ChatEventType.UserMessage && event.content)
-    return { role: "user", content: event.content };
-  if (event.type === ChatEventType.AssistantMessage && event.content) {
-    return { role: "assistant", content: event.content };
-  }
-  if (event.type === ChatEventType.Question && event.question) {
-    return {
-      role: "assistant",
-      content: `我向用户提出了问题：${JSON.stringify(event.question.questions)}`,
-    };
-  }
-  if (event.type === ChatEventType.Answer && event.answers) {
-    return { role: "user", content: `用户对结构化问题的回答：${JSON.stringify(event.answers)}` };
-  }
-  if (event.type === ChatEventType.ToolCompleted && event.tool) {
-    return {
-      role: "user",
-      content: `此前工具 ${event.tool.name} 的安全观察：${JSON.stringify(event.tool.observation ?? null)}`,
-    };
-  }
-  if (event.type === ChatEventType.ArtifactProposed && event.artifactId) {
-    return { role: "user", content: `已生成候选 ${event.artifactId}，用户可以继续要求修订。` };
-  }
-  return null;
-}
-
-function defaultContextReduction(
-  events: ChatEvent[],
-  artifacts: ChatArtifact[],
-): { summary: string; facts: JsonObject } {
-  return {
-    summary: events
-      .filter((item) => item.content)
-      .slice(-30)
-      .map((item) => `${item.type}: ${item.content}`)
-      .join("\n")
-      .slice(-16_000),
-    facts: {
-      answers: events
-        .filter((item) => item.type === ChatEventType.Answer)
-        .flatMap((item) => item.answers ?? []) as unknown as JsonValue,
-      artifacts: artifacts.map((item) => ({
-        id: item.id,
-        ordinal: item.ordinal,
-        checksum: item.checksum,
-        basedOnArtifactId: item.basedOnArtifactId ?? null,
-      })),
-    },
-  };
-}
-
-function recentTurnEvents(events: ChatEvent[], maximumTurns: number): ChatEvent[] {
-  const turnIds: string[] = [];
-  for (const event of [...events].reverse()) {
-    if (event.turnId && !turnIds.includes(event.turnId)) turnIds.push(event.turnId);
-    if (turnIds.length === maximumTurns) break;
-  }
-  if (!turnIds.length) return events.slice(-40);
-  const selected = new Set(turnIds);
-  const firstSequence = Math.min(
-    ...events
-      .filter((event) => event.turnId && selected.has(event.turnId))
-      .map((event) => event.sequence),
-  );
-  return events.filter((event) => event.sequence >= firstSequence);
-}
-
-async function signReceipt(payload: ReceiptPayload, secret: string): Promise<string> {
-  const encoded = base64Url(new TextEncoder().encode(JSON.stringify(payload)));
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const signature = new Uint8Array(
-    await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`chat-preview.v1.${encoded}`)),
-  );
-  return `${encoded}.${base64Url(signature)}`;
-}
-
-async function verifyReceipt(receipt: string, secret: string): Promise<ReceiptPayload> {
-  const [encoded, signature] = receipt.split(".");
-  if (!encoded || !signature) throw new Error("预览回执格式无效");
-  const expected = await signReceipt(
-    JSON.parse(new TextDecoder().decode(fromBase64Url(encoded))) as ReceiptPayload,
-    secret,
-  );
-  if (expected !== receipt) throw new Error("预览回执签名无效");
-  return JSON.parse(new TextDecoder().decode(fromBase64Url(encoded))) as ReceiptPayload;
-}
-
-interface ReceiptPayload {
-  sessionId: string;
-  artifactId: string;
-  checksum: string;
-  profileId: string;
-  profileVersion: string;
-  artifactSchemaVersion: string;
-  compilerVersion?: string;
-  contentPackageId: string;
-  expiresAt: string;
-}
-
-async function reusableTools(
-  tools: InteractiveChatTool[],
-  events: ChatEvent[],
-  turnId: string,
-): Promise<InteractiveChatTool[]> {
-  const completed = new Map<string, JsonValue>();
-  for (const event of events) {
-    if (
-      event.turnId !== turnId ||
-      event.type !== ChatEventType.ToolCompleted ||
-      !event.tool?.name ||
-      !event.tool.inputFingerprint ||
-      event.tool.observation === undefined
-    ) {
-      continue;
-    }
-    completed.set(event.tool.inputFingerprint, structuredClone(event.tool.observation));
-  }
-  return tools.map((tool) => ({
-    ...tool,
-    async execute(input, context) {
-      const previous = completed.get(await fingerprint({ name: tool.name, input }));
-      return previous === undefined
-        ? await tool.execute(input, context)
-        : structuredClone(previous);
-    },
-  }));
-}
-
-function base64Url(value: Uint8Array): string {
-  let binary = "";
-  value.forEach((byte) => (binary += String.fromCharCode(byte)));
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-}
-
-function fromBase64Url(value: string): Uint8Array {
-  const padded = value
-    .replaceAll("-", "+")
-    .replaceAll("_", "/")
-    .padEnd(Math.ceil(value.length / 4) * 4, "=");
-  return Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
-}
-
-function profileKey(id: string, version: string): string {
-  return `${id}@${version}`;
-}
-
-function text(value: unknown, label: string): string {
-  if (typeof value !== "string" || !value.trim()) throw new Error(`${label}不能为空`);
-  return value.trim();
-}
-
-function describe(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === "string") return error;
-  try {
-    return JSON.stringify(error) || "未知错误";
-  } catch {
-    return "未知错误";
-  }
-}
-
-function chatError(code: ChatTurnErrorCode, message: string, retryable: boolean): Error {
-  return Object.assign(new Error(message), { code, retryable });
-}
-
-function turnError(
-  error: unknown,
-  fallbackCode: ChatTurnErrorCode,
-  fallbackMessage: string,
-): { code: ChatTurnErrorCode; message: string; retryable: boolean } {
-  const candidate = error as { code?: unknown; message?: unknown; retryable?: unknown } | undefined;
-  const code = Object.values(ChatTurnErrorCode).includes(candidate?.code as ChatTurnErrorCode)
-    ? (candidate!.code as ChatTurnErrorCode)
-    : fallbackCode;
-  return {
-    code,
-    message: typeof candidate?.message === "string" ? candidate.message : fallbackMessage,
-    retryable: typeof candidate?.retryable === "boolean" ? candidate.retryable : true,
-  };
-}
-
-function nextSession(
-  session: ChatSession,
-  changes: Pick<Partial<ChatSession>, "activeTurnId">,
-  timestamp: string,
-): ChatSession {
-  const next: ChatSession = {
-    ...session,
-    ...changes,
-    protocolVersion: CHATBOT_PROTOCOL_VERSION,
-    revision: session.revision + 1,
-    updatedAt: timestamp,
-  };
-  if (changes.activeTurnId === undefined && "activeTurnId" in changes) delete next.activeTurnId;
-  return next;
 }

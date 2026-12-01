@@ -83,15 +83,21 @@ test("studio pages share one restrained visual hierarchy", async () => {
   }
   assertEquals(identities.includes('label="标题风格"'), false);
   assertEquals(identities.includes('label="质量标准"'), false);
-  for (const page of [studioPages[0], studioPages[3]]) {
+  for (const page of [studioPages[0]]) {
     assertEquals(page.includes("<NativeSelect"), true);
     assertEquals(page.includes("<select"), false);
   }
-  assertEquals(studioPages[3].includes("initializedEditorKey"), true);
-  assertEquals(studioPages[3].includes("initializedEditorKey.current === editorKey"), true);
-  assertEquals(studioPages[3].includes("testChannelAccount"), true);
-  assertEquals(studioPages[3].includes("测试连接"), true);
-  assertEquals(studioPages[3].includes('aria-live="polite"'), true);
+  const accountDialog = await readFile(
+    "apps/dashboard/src/routes/_app/-publishing-account-dialog.tsx",
+    "utf8",
+  );
+  assertEquals(accountDialog.includes("<NativeSelect"), true);
+  assertEquals(accountDialog.includes("<select"), false);
+  assertEquals(accountDialog.includes("initializedEditorKey"), true);
+  assertEquals(accountDialog.includes("initializedEditorKey.current === editorKey"), true);
+  assertEquals(accountDialog.includes("testChannelAccount"), true);
+  assertEquals(accountDialog.includes("测试连接"), true);
+  assertEquals(accountDialog.includes('aria-live="polite"'), true);
   const editorConfig = await readFile(
     "apps/dashboard/src/routes/_app/content-plans/editor/-config-view.tsx",
     "utf8",
@@ -159,6 +165,10 @@ test("library and sources consume the current content HTTP contract", async () =
     "apps/dashboard/src/routes/_app/jobs/-run-detail-view.tsx",
     "utf8",
   );
+  const runActivity = await readFile(
+    "apps/dashboard/src/routes/_app/jobs/-run-activity-view.tsx",
+    "utf8",
+  );
   const sources = await readFile("apps/dashboard/src/routes/_app/sources.tsx", "utf8");
 
   assertEquals(types.includes('from "@trendpublish/article"'), false);
@@ -170,10 +180,10 @@ test("library and sources consume the current content HTTP contract", async () =
   assertEquals(runDetail.includes("<ContentPackagePreview"), true);
   assertEquals(runDetail.includes("实时输出不留存"), false);
   assertEquals(runDetail.includes("部分原始文本不可恢复"), false);
-  assertEquals(runDetail.includes("isNearScrollEnd"), true);
-  assertEquals(runDetail.includes("useLiveActivityDuration"), true);
+  assertEquals(runActivity.includes("isNearScrollEnd"), true);
+  assertEquals(runActivity.includes("useLiveActivityDuration"), true);
   assertEquals(runDetail.includes("grid-rows-[auto_minmax(0,1fr)]"), true);
-  assertEquals(runDetail.includes("ref.current.scrollTop = 0"), true);
+  assertEquals(runActivity.includes("ref.current.scrollTop = 0"), true);
   assertEquals(packagePreview.includes('label="生成运行"'), true);
   assertEquals(library.includes("document.blocks"), false);
   assertEquals(sources.includes('<option value="url">网址</option>'), true);

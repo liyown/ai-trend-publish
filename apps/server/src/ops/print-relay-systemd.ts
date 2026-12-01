@@ -2,7 +2,6 @@ import { resolve } from "node:path";
 
 export interface RelaySystemdOptions {
   workdir: string;
-  config: string;
   pnpm: string;
   port: string;
   user: string;
@@ -30,7 +29,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=${options.workdir}
 Environment=PORT=${options.port}
-ExecStart=${options.pnpm} run relay --config ${options.config}
+ExecStart=${options.pnpm} run relay
 Restart=always
 RestartSec=5
 KillSignal=SIGINT
@@ -64,15 +63,11 @@ export function parseRelaySystemdArgs(
   }
 
   const workdir = resolve(values.get("workdir") ?? defaults.workdir ?? cwd);
-  const config = resolve(
-    values.get("config") ?? defaults.config ?? `${workdir}/config/trendpublish.config.ts`,
-  );
   const pnpm = values.get("pnpm") ?? defaults.pnpm ?? "pnpm";
   const user = values.get("user") ?? defaults.user ?? "trendpublish";
 
   return {
     workdir,
-    config,
     pnpm,
     port: values.get("port") ?? defaults.port ?? "8080",
     user,

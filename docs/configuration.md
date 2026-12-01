@@ -2,23 +2,18 @@
 
 ## 部署配置
 
-`trendpublish.config.ts` 只包含基础设施，不包含模型、密钥、素材或发布账号：
+运行配置来自环境变量（参见仓库根目录 `.env.example`），由 `apps/server/src/shared/utils/config` 的 `initializeAppConfig` 加载，只包含基础设施，不包含模型、密钥、素材或发布账号：
 
-```ts
-import { defineConfig } from "@trendpublish/core/utils/config/define-config.ts";
-
-export default defineConfig({
-  server: { apiKey: "change-me", port: 8000 },
-  database: { sqlitePath: "data/trendpublish.sqlite3" },
-  observability: {
-    enabled: true,
-    serviceName: "trendpublish",
-    environment: "local",
-  },
-});
+```env
+TRENDPUBLISH_API_KEY=change-me
+TRENDPUBLISH_PORT=8000
+TRENDPUBLISH_SQLITE_PATH=data/trendpublish.sqlite3
+TRENDPUBLISH_ENV=local
+OTEL_ENABLED=true
+OTEL_SERVICE_NAME=trendpublish
 ```
 
-Docker 可以通过配置工厂读取 `/run/secrets` 或环境值。Cloudflare 的 API 鉴权使用 `SERVER_API_KEY` secret，业务数据使用 `ARTICLE_DB` D1 binding。
+Docker 通过 `config/.env` 注入这些变量。没有 `trendpublish.config.ts` 配置文件，也没有 legacy 导入路径。
 
 ## 对象存储
 
@@ -44,11 +39,11 @@ S3_FORCE_PATH_STYLE=false
 S3_PREFIX=objects
 ```
 
-`S3_ENDPOINT`、凭证和 `S3_PREFIX` 可以省略，以使用 AWS SDK 默认 endpoint、实例身份凭证和桶根目录。Access Key 与 Secret Key 必须同时提供。Cloudflare 部署不读取这些变量，直接使用 `ARTICLE_OBJECTS` R2 binding。
+`S3_ENDPOINT`、凭证和 `S3_PREFIX` 可以省略，以使用 AWS SDK 默认 endpoint、实例身份凭证和桶根目录。Access Key 与 Secret Key 必须同时提供。
 
 ## Web 管理对象
 
-以下对象只在 Dashboard 中维护，并存入本地 SQLite 或 Cloudflare D1：
+以下对象只在 Dashboard 中维护，并存入本地 SQLite：
 
 - 连接与凭证
 - 内容身份

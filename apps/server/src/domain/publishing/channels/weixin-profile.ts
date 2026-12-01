@@ -1,6 +1,10 @@
 import { ChannelId, type ChannelDefinition, type JsonObject } from "@trendpublish/contracts";
+import { requiredText } from "#shared/validation";
 import type { PublicationTypeProfile } from "../profile.ts";
-import { WEIXIN_LAYOUT_COMPILER_VERSION, WEIXIN_LAYOUT_TEMPLATE_KIND } from "./weixin-layout.ts";
+import {
+  WEIXIN_LAYOUT_COMPILER_VERSION,
+  WEIXIN_LAYOUT_TEMPLATE_KIND,
+} from "./weixin-layout/index.ts";
 
 export interface WeixinArticleVariantPayload extends JsonObject {
   title: string;
@@ -68,8 +72,3 @@ export const WEIXIN_ARTICLE_PROFILE: PublicationTypeProfile<WeixinArticleVariant
     return { title, digest, renderId, coverAssetId };
   },
 };
-
-function requiredText(value: unknown, label: string): string {
-  if (typeof value !== "string" || !value.trim()) throw new Error(`${label}不能为空`);
-  return value.trim();
-}

@@ -1,6 +1,6 @@
 import type { ChannelPublicationTemplate } from "./types.ts";
 import type { PageResult } from "./content-plans.ts";
-import { apiJson, mutation } from "./http.ts";
+import { api, parseJson, uploadFormData } from "./client.ts";
 
 export interface UploadedChannelTemplateAsset {
   id: string;
@@ -15,9 +15,16 @@ export const listChannelTemplates = (
   publicationType: string,
   page = 1,
   pageSize = 20,
-) =>
-  apiJson<PageResult<ChannelPublicationTemplate>>(
-    `/api/channel-templates?channel=${encodeURIComponent(channel)}&publicationType=${encodeURIComponent(publicationType)}&page=${page}&pageSize=${pageSize}`,
+): Promise<PageResult<ChannelPublicationTemplate>> =>
+  parseJson(
+    api.api["channel-templates"].$get({
+      query: {
+        channel,
+        publicationType,
+        page,
+        pageSize,
+      },
+    }),
   );
 
 export const activateChannelTemplateVersion = (
@@ -25,10 +32,11 @@ export const activateChannelTemplateVersion = (
   versionId: string,
   revision: number,
 ) =>
-  mutation<{ channelTemplate: ChannelPublicationTemplate }>(
-    `/api/channel-templates/${encodeURIComponent(templateId)}/versions/${encodeURIComponent(versionId)}/activate`,
-    "POST",
-    { revision },
+  parseJson<{ channelTemplate: ChannelPublicationTemplate }>(
+    api.api["channel-templates"][":id"].versions[":versionId"].activate.$post({
+      param: { id: templateId, versionId },
+      json: { revision },
+    }),
   );
 
 export const uploadChannelTemplateAsset = (
@@ -40,8 +48,8 @@ export const uploadChannelTemplateAsset = (
   form.set("channel", input.channel);
   form.set("publicationType", input.publicationType);
   form.set("alt", input.alt);
-  return apiJson<{ asset: UploadedChannelTemplateAsset }>("/api/channel-template-assets", {
-    method: "POST",
-    body: form,
-  });
+  return uploadFormData<{ asset: UploadedChannelTemplateAsset }>(
+    "/api/channel-template-assets",
+    form,
+  );
 };

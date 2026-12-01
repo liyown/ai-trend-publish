@@ -1,8 +1,14 @@
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import {
+  activateChannelTemplateSchema,
   ChannelId,
+  channelTemplateQuerySchema,
+  channelTemplateVersionParam,
+  objectIdParam,
   PublicationLayoutMode,
+  saveChannelAccountSchema,
+  testChannelAccountSchema,
   WorkspaceKind,
   type ChannelAccount,
   type JsonObject,
@@ -15,19 +21,11 @@ import { objectStorageUri } from "#storage";
 import { factory, type AppVariables } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
 import {
-  objectIdParam,
-  activateChannelTemplateSchema,
-  channelTemplateQuerySchema,
-  channelTemplateVersionParam,
-  saveChannelAccountSchema,
-  testChannelAccountSchema,
-} from "../schemas/studio.ts";
-import {
   paginate,
   parsePage,
   removeWorkspaceDocument,
   updateWorkspaceDocument,
-} from "./workspace-route-helpers.ts";
+} from "./helpers.ts";
 
 const listAccounts = factory.createHandlers(async (c) => {
   const runtime = await c.var.deps.getRuntime();

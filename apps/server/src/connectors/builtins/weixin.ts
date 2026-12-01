@@ -242,6 +242,7 @@ interface TokenResponse extends JsonObject {
 
 class DirectWeixinClient implements WeixinClient {
   private token?: { value: string; expiresAt: number };
+  private tokenInflight?: Promise<string>;
   private readonly proxyTransport?: HttpTransport;
 
   constructor(private readonly context: ConnectorCreateContext<DirectSettings, DirectCredentials>) {
@@ -256,84 +257,124 @@ class DirectWeixinClient implements WeixinClient {
   }
 
   async uploadCover(asset: WeixinAssetInput, callContext: CallContext = {}): Promise<string> {
-    const token = await this.accessToken(callContext);
     const form = assetForm(asset);
-    const response = await this.request(
-      uploadCoverOperation,
-      {
-        url: tokenUrl(this.context.settings.baseUrl, "/cgi-bin/material/add_material", token, {
-          type: "image",
-        }),
-        method: "POST",
-        body: form,
-      },
-      callContext,
-    );
-    const data = assertWeixinResponse<{ media_id?: string }>(response.json());
-    if (!data.media_id) throw invalidResponse("微信未返回封面素材 ID");
-    return data.media_id;
+    return await this.withTokenRefresh(callContext, async (token) => {
+      const response = await this.request(
+        uploadCoverOperation,
+        {
+          url: tokenUrl(this.context.settings.baseUrl, "/cgi-bin/material/add_material", token, {
+            type: "image",
+          }),
+          method: "POST",
+          body: form,
+        },
+        callContext,
+      );
+      const data = assertWeixinResponse<{ media_id?: string }>(response.json(), {
+        sideEffect: true,
+      });
+      if (!data.media_id)
+        throw missingSideEffectId("微信未返回封面素材 ID，无法确认素材是否已上传");
+      return data.media_id;
+    });
   }
 
   async uploadContentImage(
     asset: WeixinAssetInput,
     callContext: CallContext = {},
   ): Promise<string> {
-    const token = await this.accessToken(callContext);
-    const response = await this.request(
-      uploadContentOperation,
-      {
-        url: tokenUrl(this.context.settings.baseUrl, "/cgi-bin/media/uploadimg", token),
-        method: "POST",
-        body: assetForm(asset),
-      },
-      callContext,
-    );
-    const data = assertWeixinResponse<{ url?: string }>(response.json());
-    if (!data.url) throw invalidResponse("微信未返回正文图片 URL");
-    return data.url;
+    const form = assetForm(asset);
+    return await this.withTokenRefresh(callContext, async (token) => {
+      const response = await this.request(
+        uploadContentOperation,
+        {
+          url: tokenUrl(this.context.settings.baseUrl, "/cgi-bin/media/uploadimg", token),
+          method: "POST",
+          body: form,
+        },
+        callContext,
+      );
+      const data = assertWeixinResponse<{ url?: string }>(response.json(), { sideEffect: true });
+      if (!data.url) throw missingSideEffectId("微信未返回正文图片 URL，无法确认图片是否已上传");
+      return data.url;
+    });
   }
 
   async createDraft(
     input: WeixinDraftInput,
     callContext: CallContext = {},
   ): Promise<WeixinDraftResult> {
-    const token = await this.accessToken(callContext);
-    const response = await this.request(
-      createDraftOperation,
-      {
-        url: tokenUrl(this.context.settings.baseUrl, "/cgi-bin/draft/add", token),
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          articles: [
-            {
-              title: input.title,
-              author: input.author ?? this.context.settings.author,
-              digest: input.digest,
-              content: input.contentHtml,
-              thumb_media_id: input.coverMediaId,
-              need_open_comment:
-                (input.needOpenComment ?? this.context.settings.needOpenComment) ? 1 : 0,
-              only_fans_can_comment:
-                (input.onlyFansCanComment ?? this.context.settings.onlyFansCanComment) ? 1 : 0,
-            },
-          ],
-        }),
-      },
-      callContext,
-    );
-    const data = assertWeixinResponse<{ media_id?: string; article_id?: string }>(response.json());
-    if (!data.media_id) throw invalidResponse("微信未返回草稿 ID");
-    return {
-      mediaId: data.media_id,
-      articleId: data.article_id,
-      url: `https://mp.weixin.qq.com/s/${data.media_id}`,
-      raw: data as JsonObject,
-    };
+    const body = JSON.stringify({
+      articles: [
+        {
+          title: input.title,
+          author: input.author ?? this.context.settings.author,
+          digest: input.digest,
+          content: input.contentHtml,
+          thumb_media_id: input.coverMediaId,
+          need_open_comment:
+            (input.needOpenComment ?? this.context.settings.needOpenComment) ? 1 : 0,
+          only_fans_can_comment:
+            (input.onlyFansCanComment ?? this.context.settings.onlyFansCanComment) ? 1 : 0,
+        },
+      ],
+    });
+    return await this.withTokenRefresh(callContext, async (token) => {
+      const response = await this.request(
+        createDraftOperation,
+        {
+          url: tokenUrl(this.context.settings.baseUrl, "/cgi-bin/draft/add", token),
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+        },
+        callContext,
+      );
+      const data = assertWeixinResponse<{ media_id?: string; article_id?: string }>(
+        response.json(),
+        {
+          sideEffect: true,
+        },
+      );
+      if (!data.media_id) throw missingSideEffectId("微信未返回草稿 ID，无法确认草稿是否已创建");
+      // 草稿 media_id 不是已发布文章的短链；不伪造 https://mp.weixin.qq.com/s/ URL。
+      return {
+        mediaId: data.media_id,
+        articleId: data.article_id,
+        raw: data as JsonObject,
+      };
+    });
   }
 
-  private async accessToken(callContext: CallContext): Promise<string> {
-    if (this.token && this.token.expiresAt > Date.now() + 60_000) return this.token.value;
+  /** 令牌过期/无效时清空缓存并重取一次；其它错误（含 -1 歧义）原样抛出，不自动重试副作用。 */
+  private async withTokenRefresh<T>(
+    callContext: CallContext,
+    run: (token: string) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await run(await this.accessToken(callContext));
+    } catch (error) {
+      if (!isRefreshableTokenError(error)) throw error;
+      this.token = undefined;
+      return await run(await this.accessToken(callContext, true));
+    }
+  }
+
+  private async accessToken(callContext: CallContext, forceRefresh = false): Promise<string> {
+    if (!forceRefresh && this.token && this.token.expiresAt > Date.now() + 60_000) {
+      return this.token.value;
+    }
+    if (!forceRefresh && this.tokenInflight) return this.tokenInflight;
+    const pending = this.fetchToken(callContext);
+    this.tokenInflight = pending;
+    try {
+      return await pending;
+    } finally {
+      if (this.tokenInflight === pending) this.tokenInflight = undefined;
+    }
+  }
+
+  private async fetchToken(callContext: CallContext): Promise<string> {
     const url = new URL("/cgi-bin/token", this.context.settings.baseUrl);
     url.searchParams.set("grant_type", "client_credential");
     url.searchParams.set("appid", this.context.credentials.appId);
@@ -465,22 +506,50 @@ class RelayWeixinClient implements WeixinClient {
   }
 }
 
-function assertWeixinResponse<T>(value: T & { errcode?: number; errmsg?: string }): T {
+function assertWeixinResponse<T>(
+  value: T & { errcode?: number; errmsg?: string },
+  options: { sideEffect?: boolean } = {},
+): T {
   if (value.errcode && value.errcode !== 0) {
+    // -1（系统繁忙）发生在带副作用的操作上时，无法确认副作用是否已经发生，必须按 Unknown 处理，
+    // 交由人工核销，避免自动重试产生重复草稿/素材。
+    const ambiguousBusy = value.errcode === -1 && options.sideEffect === true;
     throw new ConnectorError({
       kind: classifyWeixinError(value.errcode),
       message: `微信 API 错误 ${value.errcode}: ${value.errmsg ?? "unknown error"}`,
       providerCode: String(value.errcode),
+      retryable: value.errcode === -1,
+      outcome: ambiguousBusy ? ConnectorOutcome.Unknown : ConnectorOutcome.Known,
     });
   }
   return value;
 }
 
 function classifyWeixinError(code: number): ConnectorError["kind"] {
-  if ([40001, 40013, 40125, 40164, 48001].includes(code)) return "authentication";
+  // 42001（access_token 过期）/40014（access_token 无效）属于可刷新凭证错误，
+  // 与 40001 等一起归为 authentication，触发缓存失效并重取令牌。
+  if ([40001, 40013, 40014, 40125, 40164, 42001, 48001].includes(code)) return "authentication";
   if ([45009, 45011].includes(code)) return "rate_limit";
   if ([45008, 45028].includes(code)) return "quota";
   return "provider";
+}
+
+/** 令牌过期/无效（可安全重取后重试一次）；区别于 40001 这类凭证本身错误。 */
+function isRefreshableTokenError(error: unknown): boolean {
+  return (
+    error instanceof ConnectorError &&
+    error.kind === "authentication" &&
+    (error.providerCode === "42001" || error.providerCode === "40014")
+  );
+}
+
+/** errcode 为 0 但缺少关键 ID：副作用几乎必然已发生，按 Unknown 处理而非确定失败。 */
+function missingSideEffectId(message: string): ConnectorError {
+  return new ConnectorError({
+    kind: "invalid_response",
+    message,
+    outcome: ConnectorOutcome.Unknown,
+  });
 }
 
 function tokenUrl(

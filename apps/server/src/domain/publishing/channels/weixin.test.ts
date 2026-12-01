@@ -5,7 +5,7 @@ import { MemoryTaskStore, TaskNeedsAttentionError, TaskRunner } from "#runtime";
 import type { ChannelAccount, PreparedPublication, PublicationDestination } from "../domain.ts";
 import { FetchPublicationAssetLoader, WeixinChannelAdapter } from "./weixin.ts";
 import { WeixinArticlePreparationAgent } from "./weixin-preparation-agent.ts";
-import { WEIXIN_LAYOUT_SPEC_EXAMPLE } from "./weixin-layout.ts";
+import { WEIXIN_LAYOUT_SPEC_EXAMPLE } from "./weixin-layout/index.ts";
 import { MemoryObjectStorage, parseObjectStorageUri } from "#storage";
 
 test("weixin preparation agent exposes only mode-specific tools", () => {

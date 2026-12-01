@@ -47,9 +47,22 @@ export interface TaskStore {
   ): Promise<TaskRecord<T>>;
   fail(jobId: string, taskId: string, error: string, now: string): Promise<TaskRecord>;
   markUnknown(jobId: string, taskId: string, error: string, now: string): Promise<TaskRecord>;
+  /** 人工核销一个 Unknown 外部副作用：确认未发生（→Failed）或已发生（→Succeeded）。 */
+  resolve<T = unknown>(
+    jobId: string,
+    taskId: string,
+    resolution: TaskResolution<T>,
+    now: string,
+  ): Promise<TaskRecord<T>>;
   get<T = unknown>(jobId: string, taskId: string): Promise<TaskRecord<T> | null>;
   list(jobId: string): Promise<TaskRecord[]>;
+  /** 将某 Job 仍在运行态的任务租约立即置为过期，供中断恢复时重新认领（Unsafe 转 Unknown）。 */
+  expireLeases(jobId: string, now: string): Promise<void>;
 }
+
+export type TaskResolution<T = unknown> =
+  | { outcome: "failed"; error: string }
+  | { outcome: "succeeded"; output: T };
 
 export interface TaskSpec<T> {
   id: string;

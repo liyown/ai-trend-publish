@@ -1,5 +1,6 @@
 import { deepStrictEqual, equal, rejects, throws } from "../test-assert.ts";
 import { test } from "vitest";
+import { ConnectorError, ConnectorOutcome } from "../errors.ts";
 import {
   HttpResponse,
   HttpStreamResponse,
@@ -573,6 +574,92 @@ test("Weixin direct connector remains direct when no HTTP proxy is configured", 
 
   await clients.weixin!.check();
   equal(transport.requests.length, 1);
+});
+
+test("Weixin direct connector treats a busy (-1) draft response as an unknown side effect", async () => {
+  const transport = new QueueRecordingTransport([
+    { access_token: "token", expires_in: 7200 },
+    { errcode: -1, errmsg: "system busy" },
+  ]);
+  const clients = createStandaloneConnectorClients(weixinOfficialAccountConnector, {
+    id: "weixin-busy",
+    settings: {},
+    credentials: { appId: "wx-app", appSecret: "wx-secret" },
+    transport,
+  });
+
+  await rejects(
+    () =>
+      clients.weixin!.createDraft({
+        title: "标题",
+        digest: "摘要",
+        contentHtml: "<p>正文</p>",
+        coverMediaId: "cover-media",
+      }),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      equal((error as ConnectorError).outcome, ConnectorOutcome.Unknown);
+      return true;
+    },
+  );
+  // 歧义副作用不得自动重试：只发起一次 token + 一次 draft。
+  equal(transport.requests.length, 2);
+});
+
+test("Weixin direct connector treats a successful draft without media id as unknown", async () => {
+  const transport = new QueueRecordingTransport([
+    { access_token: "token", expires_in: 7200 },
+    { errcode: 0 },
+  ]);
+  const clients = createStandaloneConnectorClients(weixinOfficialAccountConnector, {
+    id: "weixin-missing-id",
+    settings: {},
+    credentials: { appId: "wx-app", appSecret: "wx-secret" },
+    transport,
+  });
+
+  await rejects(
+    () =>
+      clients.weixin!.createDraft({
+        title: "标题",
+        digest: "摘要",
+        contentHtml: "<p>正文</p>",
+        coverMediaId: "cover-media",
+      }),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      equal((error as ConnectorError).outcome, ConnectorOutcome.Unknown);
+      return true;
+    },
+  );
+});
+
+test("Weixin direct connector refreshes an expired token once and does not fabricate a draft URL", async () => {
+  const transport = new QueueRecordingTransport([
+    { access_token: "stale-token", expires_in: 7200 },
+    { errcode: 42001, errmsg: "access_token expired" },
+    { access_token: "fresh-token", expires_in: 7200 },
+    { media_id: "draft-media", article_id: "article-id" },
+  ]);
+  const clients = createStandaloneConnectorClients(weixinOfficialAccountConnector, {
+    id: "weixin-refresh",
+    settings: {},
+    credentials: { appId: "wx-app", appSecret: "wx-secret" },
+    transport,
+  });
+
+  const draft = await clients.weixin!.createDraft({
+    title: "标题",
+    digest: "摘要",
+    contentHtml: "<p>正文</p>",
+    coverMediaId: "cover-media",
+  });
+
+  equal(draft.mediaId, "draft-media");
+  equal(draft.url, undefined);
+  equal(transport.requests.length, 4);
+  equal(new URL(transport.requests[2]!.url).pathname, "/cgi-bin/token");
+  equal(new URL(transport.requests[3]!.url).searchParams.get("access_token"), "fresh-token");
 });
 
 test("Weixin Relay confirms the exact cover bytes before accepting an upload", async () => {

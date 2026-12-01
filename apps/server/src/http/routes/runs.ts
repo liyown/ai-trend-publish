@@ -1,10 +1,12 @@
 import { Hono } from "hono";
+import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { zValidator } from "@hono/zod-validator";
 import {
-  WorkspaceKind,
   JobType,
+  runActivitiesQuerySchema,
   RunStatus,
+  WorkspaceKind,
   type ChannelPublicationPreview,
   type ContentAsset,
   type ModelStreamEvent,
@@ -13,16 +15,26 @@ import {
   type RunSession,
 } from "@trendpublish/contracts";
 import type { JobRecord, RuntimeEvent } from "#runtime";
+import { JobStatus } from "#runtime";
 import type { PublishContentInput } from "#publishing";
 import { encodeContentDataUri } from "#article";
 import { parseObjectStorageUri, type ObjectStorageReader } from "#storage";
 import { type AppVariables, factory } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
-import { paginate, parsePage } from "./workspace-route-helpers.ts";
+import { paginate, parsePage } from "./helpers.ts";
+import { keepSseAlive } from "./sse.ts";
 
 const runParam = z.object({ runId: z.string().min(1) });
 const sessionParam = z.object({ runId: z.string().min(1), sessionId: z.string().min(1) });
 const destinationParam = z.object({ runId: z.string().min(1), destinationId: z.string().min(1) });
+const reconcileBody = z.discriminatedUnion("outcome", [
+  z.object({ outcome: z.literal("not_created") }),
+  z.object({
+    outcome: z.literal("created"),
+    externalId: z.string().min(1),
+    url: z.string().url().optional(),
+  }),
+]);
 
 const listRuns = factory.createHandlers(async (c) => {
   const { page, pageSize } = parsePage(c.req.queries());
@@ -46,14 +58,16 @@ const getRun = factory.createHandlers(zValidator("param", runParam, jsonValidato
 
 const listActivities = factory.createHandlers(
   zValidator("param", runParam, jsonValidator),
+  zValidator("query", runActivitiesQuerySchema, jsonValidator),
   async (c) => {
     const runtime = await c.var.deps.getRuntime();
     const runId = c.req.valid("param").runId;
     if (!(await runtime.runs.store.getRun(runId))) throw new HttpError("运行不存在", 404);
-    const afterSequence = nonNegativeInteger(c.req.query("afterSequence"));
+    const query = c.req.valid("query");
+    const afterSequence = nonNegativeInteger(query.afterSequence);
     const activities = await runtime.runs.store.listActivities(
       runId,
-      c.req.query("sessionId") || undefined,
+      query.sessionId || undefined,
       afterSequence,
     );
     return c.json({ activities, afterSequence });
@@ -86,49 +100,44 @@ const streamRunActivities = factory.createHandlers(
     const headerSequence = nonNegativeInteger(c.req.header("Last-Event-ID"));
     const querySequence = nonNegativeInteger(c.req.query("afterSequence"));
     const afterSequence = Math.max(headerSequence, querySequence);
-    const encoder = new TextEncoder();
-    let unsubscribe = () => {};
-    let heartbeat: ReturnType<typeof setInterval> | undefined;
-    const body = new ReadableStream<Uint8Array>({
-      async start(controller) {
-        let closed = false;
-        let replaying = true;
-        const pending: RunActivity[] = [];
-        const delivered = new Set<number>();
-        const write = (value: string) => {
-          if (!closed) controller.enqueue(encoder.encode(value));
-        };
-        const deliver = (activity: RunActivity) => {
-          if (closed || delivered.has(activity.sequence) || activity.sequence <= afterSequence)
-            return;
-          delivered.add(activity.sequence);
-          write(formatSse(activity.sequence, "activity", activity));
-        };
-        unsubscribe = runtime.events.subscribe(
-          (event) => {
-            if (event.type !== "run.activity" || !isRunActivity(event.data)) return;
-            if (replaying) pending.push(event.data);
-            else deliver(event.data);
-          },
-          { runId },
-        );
-        for (const activity of await runtime.runs.store.listActivities(
-          runId,
-          undefined,
-          afterSequence,
-        )) {
-          deliver(activity);
-        }
-        replaying = false;
-        for (const activity of pending) deliver(activity);
-        heartbeat = setInterval(() => write(": heartbeat\n\n"), 15_000);
-      },
-      cancel() {
-        unsubscribe();
-        if (heartbeat) clearInterval(heartbeat);
-      },
+    return streamSSE(c, async (stream) => {
+      let replaying = true;
+      const pending: RunActivity[] = [];
+      const delivered = new Set<number>();
+      const deliver = async (activity: RunActivity) => {
+        if (
+          stream.aborted ||
+          delivered.has(activity.sequence) ||
+          activity.sequence <= afterSequence
+        )
+          return;
+        delivered.add(activity.sequence);
+        await stream.writeSSE({
+          id: String(activity.sequence),
+          event: "activity",
+          data: JSON.stringify(activity),
+        });
+      };
+      const unsubscribe = runtime.events.subscribe(
+        (event) => {
+          if (event.type !== "run.activity" || !isRunActivity(event.data)) return;
+          if (replaying) pending.push(event.data);
+          else void deliver(event.data);
+        },
+        { runId },
+      );
+      stream.onAbort(() => unsubscribe());
+      for (const activity of await runtime.runs.store.listActivities(
+        runId,
+        undefined,
+        afterSequence,
+      )) {
+        await deliver(activity);
+      }
+      replaying = false;
+      for (const activity of pending) await deliver(activity);
+      await keepSseAlive(stream);
     });
-    return eventStreamResponse(body);
   },
 );
 
@@ -141,47 +150,37 @@ const streamModelOutput = factory.createHandlers(
     if (!detail) throw new HttpError("运行不存在", 404);
     const jobs = (await runtime.jobs.list(undefined, 50_000)).filter((job) => job.runId === runId);
     const jobsById = new Map(jobs.map((job) => [job.id, job]));
-    const encoder = new TextEncoder();
-    let unsubscribe = () => {};
-    let heartbeat: ReturnType<typeof setInterval> | undefined;
-    let sequence = 0;
-    let closed = false;
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        const write = (value: string) => {
-          if (!closed) controller.enqueue(encoder.encode(value));
-        };
-        unsubscribe = runtime.events.subscribe((event) => {
-          if (!event.jobId || !isModelRuntimeEvent(event)) return;
-          void (async () => {
-            const cached = jobsById.get(event.jobId!);
-            const job = cached ?? (await runtime.jobs.get(event.jobId!));
-            if (!job || job.runId !== runId || closed) return;
-            jobsById.set(job.id, job);
-            const sessionId = sessionIdForEvent(runId, job, event);
-            const modelEvent: ModelStreamEvent = {
-              id: `model-${++sequence}`,
-              runId,
-              sessionId,
-              jobId: job.id,
-              ...(event.taskId ? { taskId: event.taskId } : {}),
-              type: modelEventType(event.type),
-              occurredAt: event.occurredAt,
-              data: jsonValue(event.data),
-            };
-            write(formatSse(modelEvent.id, "model", modelEvent));
-          })();
-        });
-        write(": stream-open replayable=false\n\n");
-        heartbeat = setInterval(() => write(": heartbeat\n\n"), 15_000);
-      },
-      cancel() {
-        closed = true;
-        unsubscribe();
-        if (heartbeat) clearInterval(heartbeat);
-      },
+    return streamSSE(c, async (stream) => {
+      let sequence = 0;
+      const unsubscribe = runtime.events.subscribe((event) => {
+        if (!event.jobId || !isModelRuntimeEvent(event)) return;
+        void (async () => {
+          const cached = jobsById.get(event.jobId!);
+          const job = cached ?? (await runtime.jobs.get(event.jobId!));
+          if (!job || job.runId !== runId || stream.aborted) return;
+          jobsById.set(job.id, job);
+          const sessionId = sessionIdForEvent(runId, job, event);
+          const modelEvent: ModelStreamEvent = {
+            id: `model-${++sequence}`,
+            runId,
+            sessionId,
+            jobId: job.id,
+            ...(event.taskId ? { taskId: event.taskId } : {}),
+            type: modelEventType(event.type),
+            occurredAt: event.occurredAt,
+            data: jsonValue(event.data),
+          };
+          await stream.writeSSE({
+            id: modelEvent.id,
+            event: "model",
+            data: JSON.stringify(modelEvent),
+          });
+        })();
+      });
+      stream.onAbort(() => unsubscribe());
+      await stream.write(": stream-open replayable=false\n\n");
+      await keepSseAlive(stream);
     });
-    return eventStreamResponse(body);
   },
 );
 
@@ -251,6 +250,47 @@ const retryDestination = factory.createHandlers(
   },
 );
 
+const reconcileDestination = factory.createHandlers(
+  zValidator("param", destinationParam, jsonValidator),
+  zValidator("json", reconcileBody, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const { runId, destinationId } = c.req.valid("param");
+    const resolution = c.req.valid("json");
+    const detail = await runtime.runs.getDetail(runId);
+    if (!detail) throw new HttpError("运行不存在", 404);
+    const session = detail.sessions.find(
+      (item) => item.destination?.destinationId === destinationId,
+    );
+    if (!session) throw new HttpError("发布目的地运行不存在", 404);
+    if (session.status !== RunStatus.NeedsAttention) {
+      throw new HttpError("只有需要人工确认的目的地才能核销", 409);
+    }
+    const sourceJobs = await Promise.all(session.jobIds.map((id) => runtime.jobs.get(id)));
+    const source = sourceJobs.find((job) => job?.type === JobType.PublishContent);
+    if (!source || !detail.run.packageId || !session.destination) {
+      throw new HttpError("无法恢复该发布目的地的输入", 409);
+    }
+    const result = await runtime.publishing.reconcileDestination({
+      jobId: source.id,
+      packageId: detail.run.packageId,
+      destinationId,
+      accountId: session.destination.accountId,
+      resolution,
+    });
+    const succeeded = result.status === JobStatus.Succeeded;
+    const timestamp = new Date().toISOString();
+    await runtime.runs.store.updateSession({
+      ...session,
+      status: succeeded ? RunStatus.Succeeded : RunStatus.Failed,
+      error: succeeded ? undefined : "人工核销：确认外部副作用未发生",
+      finishedAt: timestamp,
+      updatedAt: timestamp,
+    });
+    return c.json({ status: result.status, run: (await runtime.runs.getDetail(runId))!.run }, 200);
+  },
+);
+
 export const runRoutes = new Hono<{ Variables: AppVariables }>()
   .get("/api/runs", ...listRuns)
   .get("/api/runs/:runId", ...getRun)
@@ -259,7 +299,8 @@ export const runRoutes = new Hono<{ Variables: AppVariables }>()
   .get("/api/runs/:runId/events", ...streamRunActivities)
   .get("/api/runs/:runId/model-stream", ...streamModelOutput)
   .post("/api/runs/:runId/resume", ...resumeRun)
-  .post("/api/runs/:runId/destinations/:destinationId/retry", ...retryDestination);
+  .post("/api/runs/:runId/destinations/:destinationId/retry", ...retryDestination)
+  .post("/api/runs/:runId/destinations/:destinationId/reconcile", ...reconcileDestination);
 
 async function resumeJobNow(
   runtime: Awaited<ReturnType<AppVariables["deps"]["getRuntime"]>>,
@@ -295,21 +336,6 @@ function sessionIdForEvent(runId: string, job: JobRecord, event: RuntimeEvent): 
   return destinationId
     ? `${runId}:destination:${destinationId}`
     : (job.sessionId ?? `${runId}:main`);
-}
-
-function eventStreamResponse(body: ReadableStream<Uint8Array>): Response {
-  return new Response(body, {
-    headers: {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-    },
-  });
-}
-
-function formatSse(id: string | number, event: string, data: unknown): string {
-  return `id: ${id}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
 function nonNegativeInteger(value: string | undefined): number {

@@ -65,6 +65,74 @@ test("same publication job rejects a changed package or target request", async (
   ).rejects.toBeInstanceOf(TaskFingerprintConflictError);
 });
 
+test("cosmetic account revision/name changes do not invalidate publication checkpoints", async () => {
+  const calls = new Map<string, number>();
+  const store = new MemoryTaskStore();
+  const service = new PublicationRunner(testRegistry(fakeAdapter(calls, {})), { now: fixedNow });
+  const request = await publicationRequest();
+  await service.publish(request, new TaskRunner(store).forJob("publish-cosmetic"));
+
+  const cosmetic = {
+    ...request,
+    accounts: request.accounts.map((account) => ({
+      ...account,
+      revision: account.revision + 1,
+      name: `${account.name}-renamed`,
+    })),
+  };
+  const second = await service.publish(cosmetic, new TaskRunner(store).forJob("publish-cosmetic"));
+
+  expect(second.status).toBe("succeeded");
+  expect(calls.get("target-a:create")).toBe(1);
+  expect(calls.get("target-b:create")).toBe(1);
+  expect(calls.get("target-c:create")).toBe(1);
+});
+
+test("semantic account config changes invalidate publication checkpoints", async () => {
+  const store = new MemoryTaskStore();
+  const service = new PublicationRunner(testRegistry(fakeAdapter(new Map(), {})), {
+    now: fixedNow,
+  });
+  const request = await publicationRequest();
+  await service.publish(request, new TaskRunner(store).forJob("publish-semantic"));
+
+  const changed = {
+    ...request,
+    accounts: request.accounts.map((account) => ({ ...account, config: { author: "new" } })),
+  };
+  await expect(
+    service.publish(changed, new TaskRunner(store).forJob("publish-semantic")),
+  ).rejects.toBeInstanceOf(TaskFingerprintConflictError);
+});
+
+test("receipt ledger replays a succeeded destination without republishing", async () => {
+  const calls = new Map<string, number>();
+  const store = new MemoryTaskStore();
+  const priorReceipt = {
+    status: "succeeded" as const,
+    externalId: "prior-draft",
+    publishedAt: "2026-07-14T00:00:00.000Z",
+  };
+  const service = new PublicationRunner(testRegistry(fakeAdapter(calls, {})), {
+    now: fixedNow,
+    lookupReceipt: async (_packageId, destinationId) =>
+      destinationId === "target-a" ? priorReceipt : undefined,
+  });
+
+  const result = await service.publish(
+    await publicationRequest(),
+    new TaskRunner(store).forJob("publish-ledger"),
+  );
+
+  expect(result.status).toBe("succeeded");
+  expect(calls.get("target-a:create")).toBeUndefined();
+  expect(calls.get("target-a:upload-cover")).toBeUndefined();
+  expect(calls.get("target-b:create")).toBe(1);
+  expect(
+    result.destinations.find((item) => item.destinationId === "target-a")?.receipt?.externalId,
+  ).toBe("prior-draft");
+});
+
 test("publication rejects a content package whose payload no longer matches its checksum", async () => {
   const request = await publicationRequest();
   request.contentPackage.source.title = "tampered";

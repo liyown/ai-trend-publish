@@ -2,11 +2,11 @@
 
 ## 服务无法启动
 
-运行 `vp run doctor`。确认 `trendpublish.config.ts` 存在、`server.apiKey` 非空，SQLite 目录可写。
+运行 `pnpm run doctor`。确认 `.env` 存在、`TRENDPUBLISH_API_KEY` 非空，SQLite 目录可写。
 
 ## Dashboard 返回 401
 
-退出后重新输入与 `server.apiKey` 一致的访问密钥。服务不会在日志中打印该密钥。
+退出后重新输入与 `TRENDPUBLISH_API_KEY` 一致的访问密钥。服务不会在日志中打印该密钥。
 
 ## 连接测试失败
 
@@ -27,7 +27,7 @@ URL 来源需要分组中至少有一个支持 `url` 的网页读取连接，查
 ## 验证代码
 
 ```bash
-vp run verify
+pnpm run verify
 ```
 
 它会执行全仓检查、测试、Dashboard 类型检查和生产构建。

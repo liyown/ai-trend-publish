@@ -1,9 +1,7 @@
 import { z } from "zod";
-import {
-  ContentPlanTemplateId,
-  PublicationLayoutMode,
-  type JsonValue,
-} from "@trendpublish/contracts";
+import type { JsonValue } from "./json.ts";
+import { PublicationLayoutMode } from "./publishing.ts";
+import { ContentPlanTemplateId } from "./workspace.ts";
 
 export const idParam = z.string().trim().min(1).max(200);
 const revision = z.number().int().positive();
@@ -18,6 +16,7 @@ const jsonValue: z.ZodType<JsonValue> = z.lazy(() =>
   ]),
 );
 const settings = z.record(z.string().min(1).max(120), jsonValue);
+
 export const publicationLayoutSchema = z
   .object({
     mode: z.enum([
@@ -288,4 +287,58 @@ export const activateChannelTemplateSchema = z.object({ revision });
 export const channelTemplateVersionParam = z.object({
   id: idParam,
   versionId: idParam,
+});
+
+const chatId = z.string().trim().min(1).max(300);
+export const chatProfileParamSchema = z.object({ profileId: chatId });
+export const chatSessionParamSchema = z.object({ sessionId: chatId });
+export const chatArtifactParamSchema = z.object({ sessionId: chatId, artifactId: chatId });
+export const chatTurnParamSchema = z.object({ sessionId: chatId, turnId: chatId });
+
+export const createChatSessionSchema = z.object({
+  profileId: chatId,
+  context: z.record(z.unknown()).default({}),
+});
+
+export const chatTurnInputSchema = z
+  .object({
+    clientTurnId: chatId,
+    message: z.string().max(20_000).optional(),
+    answers: z
+      .array(
+        z.object({
+          questionId: chatId,
+          selectedOptionIds: z.array(chatId).max(12).optional(),
+          text: z.string().max(10_000).optional(),
+          urls: z.array(z.string().url().max(4_000)).max(10).optional(),
+          confirmed: z.boolean().optional(),
+          skipped: z.boolean().optional(),
+        }),
+      )
+      .max(3)
+      .optional(),
+  })
+  .refine((value) => Boolean(value.message?.trim() || value.answers?.length), {
+    message: "请输入消息或回答问题",
+  });
+
+export const previewChatArtifactSchema = z.object({ contentPackageId: chatId });
+
+export const confirmChatArtifactSchema = z.object({
+  receipt: z.string().min(1).max(20_000),
+  name: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(500).optional(),
+  templateId: chatId.optional(),
+  revision: revision.optional(),
+});
+
+export const chatTimelineQuerySchema = z.object({
+  beforeSequence: z.string().optional(),
+  afterSequence: z.string().optional(),
+  limit: z.string().optional(),
+});
+
+export const runActivitiesQuerySchema = z.object({
+  afterSequence: z.string().optional(),
+  sessionId: z.string().optional(),
 });

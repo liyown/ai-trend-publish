@@ -82,8 +82,20 @@ test("dashboard only talks to the HTTP contract and never imports server runtime
       "@trendpublish/article",
       'from "node:',
       "from 'node:",
+      'from "@trendpublish/server/server"',
+      "from '@trendpublish/server/server'",
     ]),
   ).toEqual([]);
+  const runtimeServerImports: string[] = [];
+  for await (const path of walkSourceFiles(join(ROOT, "apps/dashboard/src"))) {
+    const content = await readFile(path, "utf8");
+    for (const line of content.split("\n")) {
+      if (line.includes("@trendpublish/server") && !line.trimStart().startsWith("import type ")) {
+        runtimeServerImports.push(`${path.replace(`${ROOT}/`, "")}: ${line.trim()}`);
+      }
+    }
+  }
+  expect(runtimeServerImports).toEqual([]);
 });
 
 test("server HTTP routes depend on one application runtime boundary", async () => {

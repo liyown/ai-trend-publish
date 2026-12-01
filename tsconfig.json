@@ -15,7 +15,6 @@
     "packages/contracts/src/**/*.ts",
     "scripts/**/*.ts",
     "tests/**/*.ts",
-    "types/**/*.d.ts",
     "vitest.config.ts"
   ],
   "exclude": [

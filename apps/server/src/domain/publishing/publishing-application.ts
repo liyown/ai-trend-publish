@@ -1,8 +1,14 @@
-import { JobType, PublicationBatchStatus, WorkspaceKind } from "@trendpublish/contracts";
+import {
+  JobType,
+  PublicationBatchStatus,
+  PublicationTargetStatus,
+  WorkspaceKind,
+} from "@trendpublish/contracts";
 import { PublicationRunner } from "./publication-runner.ts";
 import type {
   ChannelAccount as PublishingChannelAccount,
   PublicationDestination as PublishingDestination,
+  PublishReceipt,
 } from "./domain.ts";
 import {
   createJob,
@@ -12,6 +18,7 @@ import {
   JobClaimKind,
   JobStatus,
   TaskRunner,
+  TaskStatus,
   type JobClaim,
   type JobRecord,
   type JobStore,
@@ -102,6 +109,110 @@ export class PublishingApplication {
       throw new Error(`任务 ${job.id} 未取得执行权`);
     }
     return this.run(job);
+  }
+
+  /**
+   * 人工核销一个 Unknown 发布目的地：确认副作用未发生（解锁重试）或已发生（补录成功回执）。
+   * 回执台账以内容包+目的地为键；补录的成功回执会被后续发布请求复用，避免重复发布。
+   */
+  async reconcileDestination(input: {
+    jobId: string;
+    packageId: string;
+    destinationId: string;
+    accountId: string;
+    resolution:
+      | { outcome: "not_created" }
+      | { outcome: "created"; externalId: string; url?: string };
+  }): Promise<{
+    status: typeof JobStatus.Succeeded | typeof JobStatus.Failed;
+    publicationId?: string;
+  }> {
+    const now = this.now();
+    const timestamp = now.toISOString();
+    const tasks = await this.options.tasks.list(input.jobId);
+    for (const task of tasks) {
+      if (task.status !== TaskStatus.Unknown) continue;
+      if (input.resolution.outcome === "not_created") {
+        await this.options.tasks.resolve(
+          input.jobId,
+          task.taskId,
+          { outcome: "failed", error: "人工核销：确认外部副作用未发生" },
+          timestamp,
+        );
+      } else {
+        const output = task.taskId.endsWith("create-draft")
+          ? { mediaId: input.resolution.externalId, url: input.resolution.url }
+          : null;
+        await this.options.tasks.resolve(
+          input.jobId,
+          task.taskId,
+          { outcome: "succeeded", output },
+          timestamp,
+        );
+      }
+    }
+
+    let publicationId: string | undefined;
+    if (input.resolution.outcome === "created") {
+      const requestId = await fingerprint({
+        reconcile: true,
+        packageId: input.packageId,
+        destinationId: input.destinationId,
+        externalId: input.resolution.externalId,
+      });
+      const receipt: PublishReceipt = {
+        status: PublicationTargetStatus.Succeeded,
+        externalId: input.resolution.externalId,
+        ...(input.resolution.url ? { url: input.resolution.url } : {}),
+        publishedAt: timestamp,
+        metadata: { reconciled: true },
+      };
+      const publication = createWorkspaceEntity<
+        Omit<StoredPublication, "revision" | "createdAt" | "updatedAt">
+      >(
+        {
+          id: `publication-${requestId.slice(0, 24)}`,
+          jobId: input.jobId,
+          packageId: input.packageId,
+          batch: {
+            requestId,
+            packageId: input.packageId,
+            status: PublicationBatchStatus.Succeeded,
+            destinations: [
+              {
+                destinationId: input.destinationId,
+                accountId: input.accountId,
+                status: PublicationTargetStatus.Succeeded,
+                receipt,
+              },
+            ],
+          },
+        },
+        now,
+      );
+      await saveFinalArtifact(this.options.workspace, WorkspaceKind.Publication, publication);
+      publicationId = publication.id;
+    }
+
+    const job = await this.options.jobs.get(input.jobId);
+    const status = input.resolution.outcome === "created" ? JobStatus.Succeeded : JobStatus.Failed;
+    if (job && job.status !== status) {
+      await this.options.jobs.update(
+        finishJob(
+          job,
+          status,
+          {
+            output:
+              status === JobStatus.Succeeded && publicationId
+                ? { publicationId, status: PublicationBatchStatus.Succeeded }
+                : undefined,
+            error: status === JobStatus.Failed ? "人工核销：确认外部副作用未发生" : undefined,
+          },
+          now,
+        ),
+      );
+    }
+    return { status, ...(publicationId ? { publicationId } : {}) };
   }
 
   private async run(

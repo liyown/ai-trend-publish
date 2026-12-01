@@ -170,6 +170,52 @@ export class DrizzleTaskStore implements TaskStore {
     return this.finishTask(jobId, taskId, { status: TaskStatus.Unknown, error, now });
   }
 
+  resolve<T = unknown>(
+    jobId: string,
+    taskId: string,
+    resolution: { outcome: "failed"; error: string } | { outcome: "succeeded"; output: T },
+    now: string,
+  ): Promise<TaskRecord<T>> {
+    const record = this.handle.db.transaction(
+      (tx) => {
+        const row = tx
+          .select()
+          .from(runtimeTasks)
+          .where(and(eq(runtimeTasks.jobId, jobId), eq(runtimeTasks.taskId, taskId)))
+          .get();
+        if (!row) throw new Error(`任务检查点不存在：${jobId}/${taskId}`);
+        const current = row.data as TaskRecord<T>;
+        if (current.status !== TaskStatus.Unknown) {
+          throw new Error(`任务 ${jobId}/${taskId} 不处于未知状态，无法核销`);
+        }
+        const next: TaskRecord<T> =
+          resolution.outcome === "failed"
+            ? {
+                ...current,
+                status: TaskStatus.Failed,
+                output: undefined,
+                error: resolution.error,
+                updatedAt: now,
+                finishedAt: now,
+                leaseExpiresAt: undefined,
+              }
+            : {
+                ...current,
+                status: TaskStatus.Succeeded,
+                output: resolution.output,
+                error: undefined,
+                updatedAt: now,
+                finishedAt: now,
+                leaseExpiresAt: undefined,
+              };
+        this.putTaskSync(tx, next);
+        return next;
+      },
+      { behavior: "immediate" },
+    );
+    return Promise.resolve(structuredClone(record));
+  }
+
   get<T = unknown>(jobId: string, taskId: string): Promise<TaskRecord<T> | null> {
     const row = this.handle.db
       .select()
@@ -187,6 +233,24 @@ export class DrizzleTaskStore implements TaskStore {
       .orderBy(asc(runtimeTasks.updatedAt))
       .all();
     return Promise.resolve(rows.map((row) => structuredClone(row.data)));
+  }
+
+  expireLeases(jobId: string, now: string): Promise<void> {
+    this.handle.db.transaction(
+      (tx) => {
+        const rows = tx
+          .select()
+          .from(runtimeTasks)
+          .where(and(eq(runtimeTasks.jobId, jobId), eq(runtimeTasks.status, TaskStatus.Running)))
+          .all();
+        for (const row of rows) {
+          const record = row.data as TaskRecord;
+          this.putTaskSync(tx, { ...record, leaseExpiresAt: now, updatedAt: now });
+        }
+      },
+      { behavior: "immediate" },
+    );
+    return Promise.resolve();
   }
 
   private finishTask<T>(

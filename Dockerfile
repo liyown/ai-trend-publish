@@ -1,41 +1,43 @@
-FROM node:24-slim
+# syntax=docker/dockerfile:1
 
+# ── Build stage: install workspace and produce the Dashboard bundle ──────────
+FROM node:24-slim AS build
 WORKDIR /app
 
-ENV TRENDPUBLISH_RUNTIME=docker
-ENV TRENDPUBLISH_CONFIG=/app/config/trendpublish.config.ts
-ENV PATH=/app/node_modules/.bin:$PATH
+RUN corepack enable \
+  && apt-get update \
+  && apt-get install -y --no-install-recommends python3 make g++ \
+  && rm -rf /var/lib/apt/lists/*
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/dashboard/package.json ./apps/dashboard/package.json
 COPY apps/server/package.json ./apps/server/package.json
-COPY packages/article/package.json ./packages/article/package.json
-COPY packages/connectors/package.json ./packages/connectors/package.json
-COPY packages/core/package.json ./packages/core/package.json
-COPY packages/ops/package.json ./packages/ops/package.json
-COPY packages/publishing/package.json ./packages/publishing/package.json
-COPY packages/runtime/package.json ./packages/runtime/package.json
+COPY packages/contracts/package.json ./packages/contracts/package.json
 
-RUN npm install -g vite-plus@0.1.24 \
-  && vp install --frozen-lockfile
+RUN pnpm install --frozen-lockfile
 
+COPY tsconfig.json ./
 COPY apps ./apps
 COPY packages ./packages
-COPY tests ./tests
-COPY scripts ./scripts
-COPY migrations ./migrations
-COPY trendpublish.config.example.ts ./trendpublish.config.example.ts
-COPY trendpublish.config.docker.example.ts ./trendpublish.config.docker.example.ts
-COPY trendpublish.config.cloudflare.ts ./trendpublish.config.cloudflare.ts
-COPY wrangler.jsonc ./wrangler.jsonc
-COPY tsconfig.json vite.config.ts vitest.config.ts ./
 
-RUN vp run @trendpublish/dashboard#build
-RUN mkdir -p /app/config /app/data \
-  && chown -R node:node /app
+RUN pnpm run build
+
+# ── Runtime stage: the server runs TypeScript sources through tsx ────────────
+FROM node:24-slim AS runtime
+WORKDIR /app
+
+ENV NODE_ENV=production
+ENV TRENDPUBLISH_SQLITE_PATH=/app/data/trendpublish.sqlite3
+ENV TRENDPUBLISH_OBJECT_STORAGE_PATH=/app/data/objects
+
+# Pin pnpm in the image so startup needs no network download.
+RUN npm install -g pnpm@10.24.0
+
+COPY --from=build /app ./
+RUN mkdir -p /app/data && chown -R node:node /app
 
 USER node
 
 EXPOSE 8000
 
-CMD ["vp", "run", "@trendpublish/server#start"]
+CMD ["pnpm", "--filter", "@trendpublish/server", "start"]

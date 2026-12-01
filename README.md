@@ -31,19 +31,19 @@ flowchart LR
 - 每个发布类型拥有版本化领域规则、输出 JSON Schema 和独立 ReAct 会话；单个渠道适配失败不会影响其他渠道。
 - 微信内容准备支持两种独立模式：动态 HTML 由 ReAct 针对完整文章直接生成并冻结，固定 DSL 由 ReAct 生成递归布局树后交给 v2 编译器确定性渲染；两种模式都以 `renderId` 检查点进入同一素材上传与发布链路。
 - 真实发布不是 Agent 工具。Runtime 在渠道稿校验通过后确定性上传资源和调用渠道 API。
-- 外部 API 统一通过 `packages/connectors` 调用。`source-search` 只发现候选 URL，`source-fetch` 负责抓取正文；搜索摘要不会直接成为证据。Connector 只做协议映射和一次请求，不承载业务重试、任务恢复或流程状态。
+- 外部 API 统一通过 `apps/server/src/connectors` 调用。`source-search` 只发现候选 URL，`source-fetch` 负责抓取正文；搜索摘要不会直接成为证据。Connector 只做协议映射和一次请求，不承载业务重试、任务恢复或流程状态。
 - `ContentAsset.checksum` 是资源实际字节的 SHA-256；`ContentPackage.checksum` 保护冻结包载荷，并在发布前再次验证。
 - 一次运行聚合主 ReAct 与各目的地发布会话；活动按实际发生顺序实时展示。模型原始增量只在对应轮次活动中临时显示，内部 Job/Task 按副作用语义负责恢复和幂等。
 
 ## 快速开始
 
-需要 Node.js 24+、pnpm 10 和 Vite+ CLI `vp`。
+需要 Node.js 24+ 和 pnpm 10。
 
 ```bash
-vp install
-cp trendpublish.config.example.ts trendpublish.config.ts
-vp run doctor
-vp run dev
+pnpm install
+cp .env.example .env   # 填入 TRENDPUBLISH_API_KEY 等运行配置
+pnpm run doctor
+pnpm run dev
 ```
 
 打开 `http://localhost:8000/dashboard/`：
@@ -54,36 +54,36 @@ vp run dev
 4. 创建自动化任务并选择内容方案；发布方式和目标由内容方案保存。
 5. 从任务列表手动运行；完成后的内容包和发布结果分别进入内容库与运行记录。
 
-部署配置只管理基础设施：服务鉴权、SQLite、对象存储和可观测性。连接、模型密钥和业务对象只从 Dashboard 写入运行时存储，不从旧配置或环境变量导入。对象资源默认写入本地 `data/objects`，普通服务器可通过环境变量切换通用 S3，Cloudflare 使用声明的 R2 binding。
+部署配置只管理基础设施：服务鉴权、SQLite、对象存储和可观测性。连接、模型密钥和业务对象只从 Dashboard 写入运行时存储，不从旧配置或环境变量导入。对象资源默认写入本地 `data/objects`，普通服务器可通过环境变量切换通用 S3。
 
 ## 常用命令
 
 ```bash
-vp run dev                 # 本地 API 与 Dashboard 开发服务器
-vp run doctor              # 检查基础配置和数据库
-vp run verify              # 类型、格式、Lint、测试与 Dashboard 构建
-vp test                    # 全仓测试
-vp run relay               # 固定 IP 微信 Relay
-vp run cf:migrate          # 应用 D1 schema
-vp run cf:deploy           # 构建 Dashboard 并部署 Worker
-vp run cf:smoke --url https://<worker> --api-key <key>
+pnpm run dev          # 本地 API 与 Dashboard 开发服务器
+pnpm run doctor       # 检查基础配置和数据库
+pnpm run verify       # 类型、格式、Lint、测试与 Dashboard 构建
+pnpm test             # 全仓测试
+pnpm run build        # Dashboard 生产构建
+pnpm run db:generate  # 生成 Drizzle 数据库迁移
+pnpm run relay        # 固定 IP 微信 Relay
 ```
 
-## 包结构
+## 工程结构
 
-| 包                    | 职责                                                       |
-| --------------------- | ---------------------------------------------------------- |
-| `packages/runtime`    | Run/Session/Activity、Job/Task、检查点与未知副作用状态     |
-| `packages/connectors` | 外部服务定义、连接、凭证、请求覆盖和纯 API Client          |
-| `packages/agent`      | 原生 Tool Calling ReAct 循环、工具预算与持久化 observation |
-| `packages/article`    | `MasterContent`、`ContentPackage v5`、文章来源与确定性编译 |
-| `packages/publishing` | 内部渠道注册表、发布类型、Adapter 与独立目的地扇出发布     |
-| `packages/storage`    | 私有对象 URI、存储端口与本地、S3、Cloudflare R2 实现       |
-| `packages/core`       | 工作区模型，以及文章/发布应用用例                          |
-| `apps/server`         | HTTP API、本地 SQLite、Cloudflare D1 与运行时装配          |
-| `apps/dashboard`      | React 管理界面                                             |
-| `packages/ops`        | Doctor、Cloudflare 和 Relay 运维命令                       |
+| 模块                                | 职责                                                       |
+| ----------------------------------- | ---------------------------------------------------------- |
+| `packages/contracts`                | 共享 Zod Schema 与 TypeScript 契约                         |
+| `apps/server/src/runtime`           | Run/Session/Activity、Job/Task、检查点与未知副作用状态     |
+| `apps/server/src/connectors`        | 外部服务定义、连接、凭证、请求覆盖和纯 API Client          |
+| `apps/server/src/agent`             | 原生 Tool Calling ReAct 循环、工具预算与持久化 observation |
+| `apps/server/src/domain/article`    | `MasterContent`、`ContentPackage v5`、文章来源与确定性编译 |
+| `apps/server/src/domain/publishing` | 内部渠道注册表、发布类型、Adapter 与独立目的地扇出发布     |
+| `apps/server/src/domain/chatbot`    | 可复用交互式 ChatBot Profile 与会话                        |
+| `apps/server/src/db`                | Drizzle ORM + better-sqlite3 存储与迁移                    |
+| `apps/server/src/storage`           | 私有对象 URI、存储端口与本地、S3 实现                      |
+| `apps/server/src/http`              | Hono HTTP API 与运行时装配                                 |
+| `apps/dashboard`                    | TanStack Router + React 管理界面                           |
 
-旧的 `workflow`、`integrations`、`agents` 包和旧迁移链已经移除；新代码不得重新依赖它们。边界由 `tests/architecture-boundaries.test.ts` 持续验证。
+旧的 `workflow`、`integrations`、`agents` 等独立包、旧迁移链以及 Cloudflare / Vite+ 工具链已经移除；新代码不得重新依赖它们。边界由 `tests/architecture-boundaries.test.ts` 持续验证。
 
 更多内容见 [快速开始](docs/getting-started.md)、[配置](docs/configuration.md)、[架构](docs/architecture.md) 和 [部署](docs/deployment.md)。

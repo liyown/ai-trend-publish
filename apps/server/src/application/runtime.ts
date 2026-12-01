@@ -7,7 +7,7 @@ import {
   createBuiltInConnectorRegistry,
   describeConnectorError,
 } from "#connectors";
-import { AutomationApplication } from "#automation";
+import { AutomationApplication, AutomationScheduler } from "#automation";
 import {
   InProcessBackgroundTasks,
   recoverBackgroundJobs,
@@ -53,6 +53,7 @@ export interface ApplicationRuntime {
   articles: ArticleApplication;
   publishing: PublishingApplication;
   automations: AutomationApplication;
+  scheduler: AutomationScheduler;
   background: BackgroundTasks;
   objects: ObjectStorage;
   chatbots: ChatbotApplication;
@@ -135,17 +136,10 @@ export async function createLocalApplicationRuntime(
         return await connectors.get(connectionId, ChatCapability);
       },
       resolveImage: async (_contentPackage, _destination, account) => {
-        const available = await connectionManager.list();
-        const definitions = new Map(
-          connectionManager.definitions().map((definition) => [definition.id, definition]),
+        const available = await connectionManager.listByCapability("image");
+        const connectionId = account.publisher?.toolConnectionIds.find((id) =>
+          available.some((connection) => connection.id === id),
         );
-        const connectionId = account.publisher?.toolConnectionIds.find((id) => {
-          const connection = available.find((candidate) => candidate.id === id);
-          return Boolean(
-            connection?.enabled &&
-            definitions.get(connection.connectorId)?.capabilities.includes("image"),
-          );
-        });
         if (!connectionId) throw new Error("发布账号未配置可用的图片生成连接");
         try {
           return await connectors.get(connectionId, ImageCapability);
@@ -154,6 +148,19 @@ export async function createLocalApplicationRuntime(
             cause: error,
           });
         }
+      },
+      lookupReceipt: async (packageId, destinationId) => {
+        const publications = await workspace.list(WorkspaceKind.Publication);
+        for (const publication of publications) {
+          if (publication.packageId !== packageId) continue;
+          const destination = publication.batch.destinations.find(
+            (item) => item.destinationId === destinationId,
+          );
+          if (destination?.status === "succeeded" && destination.receipt) {
+            return destination.receipt;
+          }
+        }
+        return undefined;
       },
     }),
     events,
@@ -167,6 +174,13 @@ export async function createLocalApplicationRuntime(
     events,
   });
   const background = new InProcessBackgroundTasks();
+  const scheduler = new AutomationScheduler({
+    workspace,
+    jobs,
+    runs,
+    automations,
+    background,
+  });
   const runtime: ApplicationRuntime = {
     workspace,
     jobs,
@@ -179,12 +193,14 @@ export async function createLocalApplicationRuntime(
     articles,
     publishing,
     automations,
+    scheduler,
     background,
     objects,
     chatbots,
   };
   await recoverBackgroundJobs({
     jobs,
+    tasks,
     background,
     resumers: {
       [JobType.GenerateArticle]: (jobId) => articles.resume(jobId),

@@ -14,7 +14,11 @@ export async function updateWorkspaceDocument<K extends WorkspaceDocumentKind>(
 ): Promise<WorkspaceDocumentMap[K]> {
   const current = await repository.get(kind, id);
   if (!current) throw new HttpError("对象不存在", 404);
-  if (body.revision !== undefined && body.revision !== current.revision) {
+  // 更新必须携带 revision 启用乐观锁；缺失时拒绝，避免静默 last-write-wins 覆盖他人修改。
+  if (body.revision === undefined) {
+    throw new HttpError("更新必须携带当前 revision 以启用乐观锁", 428);
+  }
+  if (body.revision !== current.revision) {
     throw new HttpError("对象已被其他操作更新，请刷新后重试", 409);
   }
   const next = reviseWorkspaceEntity(current, withoutRevision(body) as any);

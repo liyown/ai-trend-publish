@@ -19,5 +19,5 @@
       "#platform/*": ["./src/platform/*"]
     }
   },
-  "include": ["src", "vite.config.ts"]
+  "include": ["src", "vite.config.ts", "../server/src/domain/article/marked.d.ts"]
 }

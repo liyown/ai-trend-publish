@@ -1,11 +1,10 @@
-import { test } from "vitest";
-import { assert } from "#shared/test";
+import { expect, test } from "vitest";
 import {
   publishContentSchema,
   saveChannelAccountSchema,
   saveContentPlanSchema,
   saveSourceCollectionSchema,
-} from "./studio.ts";
+} from "./schemas.ts";
 
 test("source collections accept explicit URL and query seeds", () => {
   const parsed = saveSourceCollectionSchema.safeParse({
@@ -25,7 +24,7 @@ test("source collections accept explicit URL and query seeds", () => {
     ],
   });
 
-  assert(parsed.success);
+  expect(parsed.success).toBe(true);
 });
 
 test("channel accounts retain publisher connector references", () => {
@@ -38,10 +37,10 @@ test("channel accounts retain publisher connector references", () => {
     publisher: { toolConnectionIds: ["image-1"] },
   });
 
-  assert(parsed.success);
-  assert(
-    JSON.stringify(parsed.data.publisher) === JSON.stringify({ toolConnectionIds: ["image-1"] }),
-  );
+  expect(parsed.success).toBe(true);
+  if (parsed.success) {
+    expect(parsed.data.publisher).toEqual({ toolConnectionIds: ["image-1"] });
+  }
 });
 
 test("manual publication rejects duplicate account and publication type destinations", () => {
@@ -53,10 +52,10 @@ test("manual publication rejects duplicate account and publication type destinat
     ],
   });
 
-  assert(!parsed.success);
+  expect(parsed.success).toBe(false);
 });
 
-test("content plans retain only the turn budget from legacy payloads", () => {
+test("content plans retain only the turn budget from payloads", () => {
   const parsed = saveContentPlanSchema.safeParse({
     name: "每日简报",
     enabled: true,
@@ -74,6 +73,8 @@ test("content plans retain only the turn budget from legacy payloads", () => {
     publishing: { destinations: [] },
   });
 
-  assert(parsed.success);
-  assert(JSON.stringify(parsed.data.agent?.budget) === JSON.stringify({ maxTurns: 12 }));
+  expect(parsed.success).toBe(true);
+  if (parsed.success) {
+    expect(parsed.data.agent?.budget).toEqual({ maxTurns: 12 });
+  }
 });

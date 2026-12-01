@@ -1,4 +1,8 @@
-import { JobType, WorkspaceKind } from "@trendpublish/contracts";
+import {
+  JobType,
+  WorkspaceKind,
+  type PublicationDestinationSelection,
+} from "@trendpublish/contracts";
 import {
   createJob,
   describeUnknown,
@@ -27,6 +31,8 @@ export interface RunAutomationInput {
   contentPlanId?: string;
   requestedTopic?: string;
   metadata?: Record<string, ArticleMetadataValue>;
+  /** 创建运行时快照的发布目的地；执行期不再重读活方案，避免中途增删产生幽灵会话。 */
+  destinations?: PublicationDestinationSelection[];
 }
 
 export interface AutomationRunOutput {
@@ -68,13 +74,15 @@ export class AutomationApplication {
 
   createRunJob(
     input: RunAutomationInput,
-    options: { runId?: string } = {},
+    options: { runId?: string; jobId?: string } = {},
   ): Promise<JobRecord<RunAutomationInput, AutomationRunOutput>> {
-    return this.options.jobs.create(
-      createJob<RunAutomationInput, AutomationRunOutput>(JobType.RunAutomation, input, this.now(), {
-        runId: options.runId,
-      }),
+    const job = createJob<RunAutomationInput, AutomationRunOutput>(
+      JobType.RunAutomation,
+      input,
+      this.now(),
+      { runId: options.runId },
     );
+    return this.options.jobs.create(options.jobId ? { ...job, id: options.jobId } : job);
   }
 
   async resume(jobId: string): Promise<JobRecord<RunAutomationInput, AutomationRunOutput>> {
@@ -154,10 +162,11 @@ export class AutomationApplication {
       }
       if (!output || !completedArticleJob.output) throw new Error("内容生成未返回有效结果");
       if (!output.packageId) throw new Error("内容生成未返回内容包");
-      if (plan.publishing.destinations.length) {
+      const destinations = input.destinations ?? plan.publishing.destinations;
+      if (destinations.length) {
         const publicationInput: PublishContentInput = {
           packageId: output.packageId,
-          destinations: plan.publishing.destinations,
+          destinations,
         };
         const preparedPublication = await this.prepareChildJob<
           PublishContentInput,

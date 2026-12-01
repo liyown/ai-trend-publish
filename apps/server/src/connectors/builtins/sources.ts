@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { defineConnector, type ConnectorCreateContext } from "../definition.ts";
 import type { HttpRequest } from "../http.ts";
+import { assertPublicHttpUrl } from "../url-policy.ts";
 import type {
   CallContext,
   ConnectorOperation,
@@ -164,6 +165,8 @@ class BuiltInSourceClient implements SourceSearchClient, SourceFetchClient {
   ): Promise<unknown> {
     const credentials = this.context.credentials as Record<string, string>;
     value = value.trim();
+    // URL 型来源（auto/rss 直连，jina/firecrawl 代抓）的目标地址必须先过 SSRF 边界。
+    if (urlProviders.has(this.provider)) assertPublicHttpUrl(value);
     if (this.provider === "auto" || this.provider === "rss") {
       return await executeText(this.context, operation, { url: value }, signal);
     }

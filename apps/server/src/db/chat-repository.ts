@@ -9,6 +9,7 @@ import {
   type NewChatEvent,
 } from "@trendpublish/contracts";
 import {
+  appendArtifactPreviewState,
   assertChatTurnLifecycle,
   type ChatSessionFilter,
   type ChatStore,
@@ -243,6 +244,31 @@ export class DrizzleChatStore implements ChatStore {
     return Promise.resolve(structuredClone(artifact));
   }
 
+  appendArtifactPreview(
+    sessionId: string,
+    artifactId: string,
+    preview: import("@trendpublish/contracts").ChatArtifactPreview,
+    updatedAt: string,
+  ): Promise<ChatArtifact> {
+    const next = this.handle.db.transaction(
+      (tx) => {
+        const row = tx.select().from(chatArtifacts).where(eq(chatArtifacts.id, artifactId)).get();
+        const artifact = row?.data;
+        if (!artifact || artifact.sessionId !== sessionId) {
+          throw new Error(`ChatBot 候选不存在：${artifactId}`);
+        }
+        const updated = appendArtifactPreviewState(artifact, preview, updatedAt);
+        tx.update(chatArtifacts)
+          .set({ status: updated.status, data: updated, updatedAt: updated.updatedAt })
+          .where(eq(chatArtifacts.id, artifactId))
+          .run();
+        return updated;
+      },
+      { behavior: "immediate" },
+    );
+    return Promise.resolve(structuredClone(next));
+  }
+
   createTurn(turn: ChatTurnRecord): Promise<ChatTurnRecord> {
     this.handle.db
       .insert(chatTurns)
@@ -345,15 +371,21 @@ export class DrizzleChatStore implements ChatStore {
       (tx) => {
         const row = tx.select().from(chatSessions).where(eq(chatSessions.id, session.id)).get();
         const current = row?.data;
-        if (!current || session.revision !== current.revision + 1) {
-          throw new Error("ChatBot 会话已被其他操作更新");
-        }
-        if (mode === "start" && current.activeTurnId && current.activeTurnId !== turn.id) {
-          throw new Error("该会话已有正在生成的回复");
-        }
-        if (mode === "settle" && current.activeTurnId !== turn.id) {
+        if (!current) throw new Error("ChatBot 会话已被其他操作更新");
+        if (mode === "start") {
+          if (session.revision !== current.revision + 1) {
+            throw new Error("ChatBot 会话已被其他操作更新");
+          }
+          if (current.activeTurnId && current.activeTurnId !== turn.id) {
+            throw new Error("该会话已有正在生成的回复");
+          }
+        } else if (current.activeTurnId !== turn.id) {
+          // 结算只以 Turn 归属做 CAS；不依赖全局 revision，避免与候选选择/预览等并发写互相误伤。
           throw new Error("ChatBot Turn 生命周期写入冲突");
         }
+        // 结算基于事务内重读的 current 仅清除 activeTurnId，保留并发写入的候选/上下文等字段。
+        const persistedSession: ChatSession =
+          mode === "settle" ? clearActiveTurn(current, session.updatedAt) : session;
         const sequence = nextSequence(tx, session.id);
         const savedEvent = {
           ...structuredClone(input),
@@ -401,15 +433,18 @@ export class DrizzleChatStore implements ChatStore {
         const updatedSession = tx
           .update(chatSessions)
           .set({
-            status: session.status,
-            subjectKind: session.subject.kind,
-            subjectId: session.subject.id ?? null,
-            revision: session.revision,
-            data: session,
-            updatedAt: session.updatedAt,
+            status: persistedSession.status,
+            subjectKind: persistedSession.subject.kind,
+            subjectId: persistedSession.subject.id ?? null,
+            revision: persistedSession.revision,
+            data: persistedSession,
+            updatedAt: persistedSession.updatedAt,
           })
           .where(
-            and(eq(chatSessions.id, session.id), eq(chatSessions.revision, session.revision - 1)),
+            and(
+              eq(chatSessions.id, persistedSession.id),
+              eq(chatSessions.revision, persistedSession.revision - 1),
+            ),
           )
           .run();
         if (!updatedSession.changes) throw new Error("ChatBot 会话已被其他操作更新");
@@ -424,7 +459,7 @@ export class DrizzleChatStore implements ChatStore {
           })
           .run();
         return {
-          session: structuredClone(session),
+          session: structuredClone(persistedSession),
           turn: structuredClone(savedTurn),
           event: structuredClone(savedEvent),
         };
@@ -448,6 +483,12 @@ function nextSequence(
     .returning({ lastSequence: chatEventSequences.lastSequence })
     .get();
   return row.lastSequence;
+}
+
+function clearActiveTurn(current: ChatSession, updatedAt: string): ChatSession {
+  const next: ChatSession = { ...current, revision: current.revision + 1, updatedAt };
+  delete next.activeTurnId;
+  return next;
 }
 
 function sessionConditions(filter: ChatSessionFilter) {

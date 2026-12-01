@@ -11,10 +11,7 @@ import { Skeleton } from "#components/ui/skeleton.tsx";
 import { cn } from "../lib/utils.ts";
 import type { ContentIdentity } from "#platform/api/types.ts";
 import { useWorkspaceSnapshot, workspaceRootKey } from "#platform/api/use-workspace-snapshot.ts";
-import {
-  dashboardErrorMessage,
-  isUnauthorizedDashboardError,
-} from "../platform/api/dashboard-errors.ts";
+import { formatErrorMessage, isUnauthorizedError } from "#platform/api/errors.ts";
 import {
   activeNavigation,
   type DashboardRoute,
@@ -44,7 +41,7 @@ export function WorkspaceShell() {
     identities: snapshot.data?.identities ?? [],
   });
   const snapshotError = snapshot.error;
-  const unauthorized = isUnauthorizedDashboardError(snapshotError);
+  const unauthorized = isUnauthorizedError(snapshotError);
   const publishingChannels = snapshot.data?.channelDefinitions ?? [];
   const locationSearch = location.search as Record<string, unknown>;
   const selectedPublishingChannel =
@@ -393,7 +390,7 @@ function WorkspaceStatusBanner({
               <span className="ml-2 text-[var(--muted-strong)]">
                 {unauthorized
                   ? "当前访问凭证已失效或权限不足。请重新进入工作台。"
-                  : dashboardErrorMessage(error)}
+                  : formatErrorMessage(error)}
               </span>
             </p>
           </div>

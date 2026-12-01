@@ -3,14 +3,28 @@ import { type AppVariables, type HttpDeps, factory } from "./deps.ts";
 import { requireBearer } from "./middleware/auth.ts";
 import { errorMapper } from "./middleware/errors.ts";
 import { requestContext } from "./middleware/logger.ts";
-import { automationRoutes } from "./routes/automation-routes.ts";
-import { chatbotRoutes } from "./routes/chatbot-routes.ts";
+import { automationRoutes } from "./routes/automations.ts";
+import { chatbotRoutes } from "./routes/chatbots.ts";
 import { connectionRoutes } from "./routes/connections.ts";
-import { contentConfigRoutes } from "./routes/content-config-routes.ts";
+import { contentConfigRoutes } from "./routes/content-config.ts";
 import { executionRoutes } from "./routes/executions.ts";
 import { healthRoutes } from "./routes/health.ts";
-import { publishingConfigRoutes } from "./routes/publishing-config-routes.ts";
+import { publishingConfigRoutes } from "./routes/publishing-config.ts";
 import { runRoutes } from "./routes/runs.ts";
+
+export function createApiRoutes() {
+  return new Hono<{ Variables: AppVariables }>()
+    .route("/", healthRoutes)
+    .route("/", connectionRoutes)
+    .route("/", chatbotRoutes)
+    .route("/", contentConfigRoutes)
+    .route("/", publishingConfigRoutes)
+    .route("/", automationRoutes)
+    .route("/", executionRoutes)
+    .route("/", runRoutes);
+}
+
+export type AppType = ReturnType<typeof createApiRoutes>;
 
 export function createHttpApp(deps: HttpDeps): Hono<{ Variables: AppVariables }> {
   const inject = factory.createMiddleware(async (c, next) => {
@@ -24,14 +38,7 @@ export function createHttpApp(deps: HttpDeps): Hono<{ Variables: AppVariables }>
     .use("/api/*", requireBearer)
     .onError(errorMapper)
     .route("/", deps.dashboardApp)
-    .route("/", healthRoutes)
-    .route("/", connectionRoutes)
-    .route("/", chatbotRoutes)
-    .route("/", contentConfigRoutes)
-    .route("/", publishingConfigRoutes)
-    .route("/", automationRoutes)
-    .route("/", executionRoutes)
-    .route("/", runRoutes)
+    .route("/", createApiRoutes())
     .notFound((c) =>
       c.json({ error: "无效的 API 路径", data: { path: c.req.path, method: c.req.method } }, 404),
     );

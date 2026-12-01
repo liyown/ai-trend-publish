@@ -124,7 +124,7 @@ function dashboardContentType(pathname: string): string {
 /**
  * 解析 monorepo 根的 dist/dashboard 路径。从 process.cwd() 向上找
  * 包含 `pnpm-workspace.yaml` 的目录,再拼上 dist/dashboard。
- * `vp run dev` / `vp exec tsx` / `tsx` 启动时 cwd 不可控,这种
+ * `pnpm run dev` / `tsx` 启动时 cwd 不可控,这种
  * 自上而下的搜索在 monorepo 里最稳。
  */
 function resolveRepoRootDistDashboard(): string {
@@ -150,10 +150,15 @@ export function buildLocalDeps(): HttpDeps {
     path.resolve(config.database.sqlitePath),
     createConfiguredObjectStorage(config.objectStorage),
   );
+  // 回执密钥独立于客户端 API Key；未配置时生成进程级随机服务端密钥（重启会使未确认预览失效）。
+  const fallbackReceiptSecret = `${crypto.randomUUID()}${crypto.randomUUID()}`;
   return {
     mode: "local",
     async getApiKey() {
       return config.server.apiKey;
+    },
+    async getReceiptSecret() {
+      return config.server.previewReceiptSecret.trim() || fallbackReceiptSecret;
     },
     async getRuntime() {
       return runtime;
@@ -168,6 +173,8 @@ export default async function startServer(port = 8000): Promise<void> {
     throw new Error("server.apiKey 未配置，拒绝启动未受保护的服务");
   }
   const deps = buildLocalDeps();
+  const runtime = await deps.getRuntime();
+  runtime.scheduler.start();
   const app = createHttpApp(deps);
   serveFetch({ port }, (req) => app.fetch(req));
   logger.info(`服务监听在 http://0.0.0.0:${port}`);

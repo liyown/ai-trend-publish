@@ -1,4 +1,4 @@
-import { apiJson, mutation } from "./http.ts";
+import { api, parseJson } from "./client.ts";
 import type { ContentPlan, SaveContentPlanPayload } from "./types.ts";
 
 export interface PageResult<T> {
@@ -8,25 +8,20 @@ export interface PageResult<T> {
   pageSize: number;
 }
 
-function pageQuery(page: number, pageSize: number) {
-  return `?page=${page}&pageSize=${pageSize}`;
-}
-
-export const listContentPlans = (page = 1, pageSize = 20) =>
-  apiJson<PageResult<ContentPlan>>(`/api/content-plans${pageQuery(page, pageSize)}`);
-
-export const getContentPlan = (id: string) =>
-  apiJson<{ contentPlan: ContentPlan }>(`/api/content-plans/${encodeURIComponent(id)}`);
+export const listContentPlans = (page = 1, pageSize = 20): Promise<PageResult<ContentPlan>> =>
+  parseJson(
+    api.api["content-plans"].$get({
+      query: { page: String(page), pageSize: String(pageSize) },
+    }),
+  );
 
 export const createContentPlan = (body: SaveContentPlanPayload) =>
-  mutation<{ contentPlan: ContentPlan }>("/api/content-plans", "POST", body);
+  parseJson<{ contentPlan: ContentPlan }>(api.api["content-plans"].$post({ json: body }));
 
 export const updateContentPlan = (id: string, body: SaveContentPlanPayload) =>
-  mutation<{ contentPlan: ContentPlan }>(
-    `/api/content-plans/${encodeURIComponent(id)}`,
-    "PATCH",
-    body,
+  parseJson<{ contentPlan: ContentPlan }>(
+    api.api["content-plans"][":id"].$patch({ param: { id }, json: body }),
   );
 
 export const deleteContentPlan = (id: string) =>
-  mutation<{ success: boolean }>(`/api/content-plans/${encodeURIComponent(id)}`, "DELETE");
+  parseJson<{ success: boolean }>(api.api["content-plans"][":id"].$delete({ param: { id } }));

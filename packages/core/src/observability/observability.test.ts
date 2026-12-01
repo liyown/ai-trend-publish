@@ -1,4 +1,4 @@
-import { test } from "vite-plus/test";
+import { test } from "vitest";
 import { assertEquals } from "../test/assert.ts";
 import { DefaultObservabilityLogger, StdoutObservabilitySink } from "./observability.ts";
 

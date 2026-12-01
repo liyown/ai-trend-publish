@@ -63,7 +63,7 @@ function withDelta(
 export function splitStreamDelta(value: string): string[] {
   if (value.length <= CHUNK_SIZE) return [value];
   const chunks: string[] = [];
-  for (let start = 0; start < value.length; ) {
+  for (let start = 0; start < value.length;) {
     let end = Math.min(start + CHUNK_SIZE, value.length);
     const last = value.charCodeAt(end - 1);
     if (end < value.length && last >= 0xd800 && last <= 0xdbff) end -= 1;

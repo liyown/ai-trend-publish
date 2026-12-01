@@ -175,7 +175,7 @@ function isCurrentVersion(version: ChannelTemplateVersion): boolean {
     version.artifactSchemaVersion === WEIXIN_TEMPLATE_ARTIFACT_SCHEMA_VERSION &&
     version.profileVersion === WEIXIN_TEMPLATE_CHATBOT_PROFILE_VERSION &&
     validModePayload &&
-    typeof artifact.prompt === "string" &&
+    typeof artifact?.prompt === "string" &&
     Boolean(artifact.prompt.trim())
   );
 }

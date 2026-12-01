@@ -13,7 +13,7 @@ export type Publication = StoredPublication;
 
 export interface HealthResponse {
   ok: boolean;
-  mode: "local" | "cloudflare";
+  mode: "local";
   timestamp: string;
   checks: Record<string, { ok: boolean; detail: string }>;
 }

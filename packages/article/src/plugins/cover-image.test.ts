@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import { ArticleSourceFormat } from "@trendpublish/contracts";
 import { computeContentAssetChecksum, decodeContentDataUri } from "../asset-integrity.ts";
 import {

@@ -1,4 +1,4 @@
-import { test, afterEach } from "vite-plus/test";
+import { test, afterEach } from "vitest";
 import { assertEquals } from "../../test/assert.ts";
 import { initializeAppConfig } from "./app-config.ts";
 

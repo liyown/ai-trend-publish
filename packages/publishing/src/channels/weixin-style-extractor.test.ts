@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import { extractWeixinHistoricalStyle } from "./weixin-style-extractor.ts";
 
 test("historical style extraction keeps design facts without retaining article HTML", async () => {

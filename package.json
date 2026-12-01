@@ -2,6 +2,30 @@
   "name": "ai-trend-publish",
   "private": true,
   "type": "module",
+  "scripts": {
+    "dev": "tsx packages/ops/src/dev.ts",
+    "dev:api": "pnpm --filter @trendpublish/server dev",
+    "dev:dashboard": "pnpm --filter @trendpublish/dashboard dev",
+    "doctor": "tsx packages/ops/src/doctor.ts",
+    "relay": "pnpm --filter @trendpublish/server relay",
+    "relay:systemd": "tsx packages/ops/src/print-relay-systemd.ts",
+    "relay:install": "tsx packages/ops/src/install-relay-systemd.ts",
+    "lint": "oxlint",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "typecheck": "tsc --noEmit && pnpm --filter @trendpublish/dashboard typecheck",
+    "check": "pnpm run lint && pnpm run format:check && pnpm run typecheck",
+    "test": "vitest run && pnpm --filter @trendpublish/dashboard test",
+    "build": "pnpm --filter @trendpublish/dashboard build",
+    "verify": "pnpm run check && pnpm run test && pnpm run build",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f trendpublish",
+    "docker:build": "docker build -t trendpublish .",
+    "docker:relay:up": "docker compose -f docker-compose.relay.yml up -d",
+    "docker:relay:down": "docker compose -f docker-compose.relay.yml down",
+    "docker:relay:logs": "docker compose -f docker-compose.relay.yml logs -f weixin-relay"
+  },
   "dependencies": {
     "@trendpublish/agent": "workspace:*",
     "@trendpublish/article": "workspace:*",
@@ -16,13 +40,11 @@
   },
   "devDependencies": {
     "@types/node": "^24.13.2",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
     "tsx": "^4.22.4",
     "typescript": "catalog:",
-    "vite-plus": "catalog:",
-    "vitepress": "1.6.4",
-    "vitest": "catalog:",
-    "vue": "3.5.34",
-    "wrangler": "4.93.1"
+    "vitest": "catalog:"
   },
   "engines": {
     "node": ">=24.0.0"

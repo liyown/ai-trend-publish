@@ -60,8 +60,8 @@ export interface ConnectorDefinition<
   displayName: string;
   description: string;
   capabilities: ConnectorCapability[];
-  settingsSchema: ZodType<TSettings>;
-  credentialsSchema: ZodType<TCredentials>;
+  settingsSchema: ZodType<TSettings, z.ZodTypeDef, unknown>;
+  credentialsSchema: ZodType<TCredentials, z.ZodTypeDef, unknown>;
   fields: ConnectorField[];
   requestOverrides: boolean;
   create(context: ConnectorCreateContext<TSettings, TCredentials>): TClients;

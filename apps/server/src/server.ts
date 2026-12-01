@@ -66,7 +66,7 @@ function buildDashboardDevProxyApp(devServerUrl: string): Hono<{ Variables: AppV
       });
     } catch {
       return new Response(
-        `Dashboard dev server is not reachable at ${devServer.origin}. Start it with: vp run dev:dashboard`,
+        `Dashboard dev server is not reachable at ${devServer.origin}. Start it with: pnpm run dev:dashboard`,
         {
           status: 503,
           headers: { "Content-Type": "text/plain; charset=utf-8" },

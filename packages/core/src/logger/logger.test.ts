@@ -1,4 +1,4 @@
-import { test } from "vite-plus/test";
+import { test } from "vitest";
 import { assertEquals } from "../test/assert.ts";
 import { addLoggerObserver, clearLoggerObservers, Logger, LogLevel } from "./logger.ts";
 import { withLoggerContext } from "./logger-context.ts";

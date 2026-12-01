@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import { MemoryJobStore, createJob, finishJob, startJob } from "@trendpublish/runtime";
 import { InProcessBackgroundTasks, recoverBackgroundJobs } from "./background-tasks.ts";
 

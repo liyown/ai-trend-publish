@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import type { ChatTurnStreamEvent } from "#platform/api/types.ts";
 import { ChatDeltaPresenter } from "./chat-delta-presenter.ts";
 

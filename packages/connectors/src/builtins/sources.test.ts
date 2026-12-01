@@ -1,5 +1,5 @@
 import { deepStrictEqual, equal, rejects } from "../test-assert.ts";
-import { test } from "vite-plus/test";
+import { test } from "vitest";
 import { ConnectorError } from "../errors.ts";
 import { FetchHttpTransport } from "../http.ts";
 import { createStandaloneConnectorClients } from "../runtime.ts";

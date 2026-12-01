@@ -1,5 +1,5 @@
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import { S3ObjectStorage } from "./s3-object-storage.ts";
 
 test("S3 object storage maps logical keys through its configured prefix", async () => {

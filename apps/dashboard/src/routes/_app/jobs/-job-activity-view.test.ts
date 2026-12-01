@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import { JobStatus } from "@trendpublish/contracts";
 import type { RuntimeEvent } from "#platform/api/types.ts";
 import { compactActivityPreview, describeRuntimeEvent } from "./-job-activity.ts";

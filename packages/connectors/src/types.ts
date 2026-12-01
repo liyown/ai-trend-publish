@@ -121,9 +121,10 @@ export interface EmbeddingClient {
 
 export const EmbeddingCapability = defineCapability<EmbeddingClient>("embedding");
 
-export interface ImageInput extends JsonObject {
+export interface ImageInput {
   prompt: string;
   model?: string;
+  [key: string]: JsonValue | undefined;
 }
 
 export interface ImageOutput {

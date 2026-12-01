@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 
-const VP = process.env.VP_BIN ?? "vp";
+const PNPM = process.env.PNPM_BIN ?? "pnpm";
 const dashboardDevServerUrl =
   process.env.TRENDPUBLISH_DASHBOARD_DEV_SERVER_URL ?? "http://localhost:5173";
 
@@ -8,13 +8,14 @@ console.log("Local API server:           http://localhost:8000");
 console.log("Dashboard (proxied):        http://localhost:8000/dashboard/");
 console.log("Dashboard Vite dev server:  http://localhost:5173/dashboard/");
 
-const backend = spawnChild("backend", VP, ["exec", "tsx", "watch", "apps/server/src/index.ts"], {
+const backend = spawnChild("backend", PNPM, ["exec", "tsx", "watch", "apps/server/src/index.ts"], {
   TRENDPUBLISH_DASHBOARD_DEV_SERVER_URL: dashboardDevServerUrl,
 });
 
-const dashboard = spawnChild("dashboard", VP, [
-  "run",
-  "@trendpublish/dashboard#dev",
+const dashboard = spawnChild("dashboard", PNPM, [
+  "--filter",
+  "@trendpublish/dashboard",
+  "dev",
   "--strictPort",
 ]);
 

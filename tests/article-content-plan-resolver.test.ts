@@ -1,4 +1,4 @@
-import { test } from "vite-plus/test";
+import { test } from "vitest";
 import { ChannelId } from "@trendpublish/contracts";
 import type {
   ChatClient,

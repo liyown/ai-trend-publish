@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "vite-plus/test";
+import { test } from "vitest";
 import { assertEquals } from "@trendpublish/core/test";
 import { buildLocalDashboardApp } from "./server.ts";
 

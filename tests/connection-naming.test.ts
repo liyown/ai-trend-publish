@@ -1,5 +1,5 @@
 import { equal } from "node:assert/strict";
-import { test } from "vite-plus/test";
+import { test } from "vitest";
 import { suggestConnectionName } from "../apps/dashboard/src/routes/_app/-connection-naming.ts";
 
 test("uses the connector name when it is unused", () => {

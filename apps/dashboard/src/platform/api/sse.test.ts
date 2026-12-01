@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import { consumeSse, isEventStreamContentType, SseParser } from "./sse.ts";
 
 test("SSE parser accepts LF, CRLF and CR frames across chunk boundaries", () => {

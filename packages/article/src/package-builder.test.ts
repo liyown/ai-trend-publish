@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import { ArticleDocumentSchemaVersion, ArticleSourceFormat } from "@trendpublish/contracts";
 import { fingerprint } from "@trendpublish/runtime";
 import type { ArticleCompilation } from "./compiler.ts";

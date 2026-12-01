@@ -5,5 +5,3 @@ declare module "marked" {
 
   export const marked: MarkedStatic;
 }
-
-export {};

@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import { uploadChannelTemplateAsset } from "./channel-templates.ts";
 
 test("channel template asset uploads keep multipart headers and safe metadata", async () => {

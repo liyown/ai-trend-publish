@@ -1,6 +1,6 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { test } from "vite-plus/test";
+import { test } from "vitest";
 import { assertEquals } from "@trendpublish/core/test";
 
 const ROOT = process.cwd();
@@ -139,15 +139,12 @@ test("cross-package imports use stable public entry points", async () => {
     "@trendpublish/core/test",
     "@trendpublish/core/utilities",
     "@trendpublish/core/workspace",
-    "@trendpublish/ops/cloudflare-smoke",
-    "@trendpublish/ops/cloudflare-sync-secrets",
     "@trendpublish/ops/doctor",
     "@trendpublish/ops/install-relay-systemd",
     "@trendpublish/ops/print-relay-systemd",
     "@trendpublish/publishing",
     "@trendpublish/runtime",
     "@trendpublish/storage",
-    "@trendpublish/storage/cloudflare",
     "@trendpublish/storage/local",
     "@trendpublish/storage/s3",
     "@trendpublish/server/local-state",

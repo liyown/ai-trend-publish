@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import { parseModelJson } from "./language-model.ts";
 
 test("parses JSON after a model thinking block", () => {

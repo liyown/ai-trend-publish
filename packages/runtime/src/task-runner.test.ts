@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import { MemoryTaskStore } from "./memory-task-store.ts";
 import { TaskRunner } from "./task-runner.ts";
 import {

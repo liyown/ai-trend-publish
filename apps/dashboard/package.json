@@ -9,11 +9,11 @@
     "#platform/*": "./src/platform/*"
   },
   "scripts": {
-    "dev": "vp dev --config vite.config.ts --host 0.0.0.0",
-    "check": "vp check",
-    "test": "vp test --root . --config vite.config.ts",
-    "build": "vp build --config vite.config.ts",
-    "preview": "vp preview --config vite.config.ts",
+    "dev": "vite --config vite.config.ts --host 0.0.0.0",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --root . --config vite.config.ts",
+    "build": "vite build --config vite.config.ts",
+    "preview": "vite preview --config vite.config.ts",
     "shadcn:info": "shadcn info --json"
   },
   "dependencies": {
@@ -44,7 +44,7 @@
     "tailwindcss": "4.3.0",
     "typescript": "catalog:",
     "vite": "catalog:",
-    "vite-plus": "catalog:"
+    "vitest": "catalog:"
   },
   "packageManager": "pnpm@10.24.0"
 }

@@ -465,7 +465,7 @@ export class SQLiteStateStore implements WorkspaceRepository {
             JSON.stringify(claim.record),
             claim.record.updatedAt,
             input.id,
-            claim.previousStatus,
+            claim.previousStatus ?? null,
           );
       }
       this.db.exec("COMMIT");

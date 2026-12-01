@@ -1,5 +1,5 @@
 import { readFile, readdir, stat } from "node:fs/promises";
-import { test } from "vite-plus/test";
+import { test } from "vitest";
 import { assertEquals } from "@trendpublish/core/test";
 
 test("fresh deployments include modular runtime and ReAct run migrations", async () => {
@@ -48,32 +48,23 @@ test("deployment config contains infrastructure only", async () => {
 });
 
 test("package graph and aliases contain no removed architecture", async () => {
-  const files = ["package.json", "tsconfig.json", "vite.config.ts", "wrangler.jsonc"];
+  const files = ["package.json", "tsconfig.json", "vitest.config.ts"];
   for (const file of files) {
     const content = await readFile(file, "utf8");
     for (const removed of [
       "@trendpublish/workflow",
       "@trendpublish/integrations",
       "@trendpublish/agents",
+      "vite-plus",
     ]) {
       assertEquals(content.includes(removed), false, `${file}: ${removed}`);
     }
   }
 });
 
-test("Cloudflare uses D1 and private R2 without the retired workflow storage stack", async () => {
-  const config = await readFile("wrangler.jsonc", "utf8");
-  assertEquals(config.includes('"d1_databases"'), true);
-  assertEquals(config.includes('"workflows"'), false);
-  assertEquals(config.includes('"kv_namespaces"'), false);
-  assertEquals(config.includes('"r2_buckets"'), true);
-  assertEquals(config.includes('"binding": "ARTICLE_OBJECTS"'), true);
-  assertEquals(config.includes('"bucket_name": "trendpublish-objects"'), true);
-});
-
 test("temporary outputs are ignored and no generated type cache is required", async () => {
   const gitignore = await readFile(".gitignore", "utf8");
-  assertEquals(gitignore.includes("data/temp/"), true);
+  assertEquals(gitignore.includes("data/"), true);
   assertEquals(await exists("ENV_CONFIGURATION.md"), false);
 });
 

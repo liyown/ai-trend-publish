@@ -6,8 +6,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "check": "vp check",
-    "test": "vp test --root ../.. packages/agent/src"
+    "test": "vitest run --root ../.. packages/agent/src"
   },
   "dependencies": {
     "@trendpublish/connectors": "workspace:*",

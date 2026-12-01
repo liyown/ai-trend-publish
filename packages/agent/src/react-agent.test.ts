@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import type { ChatClient } from "@trendpublish/connectors";
 import { MemoryTaskStore, TaskRunner } from "@trendpublish/runtime";
 import { ReactAgent, ReactAgentFinalizationError } from "./react-agent.ts";

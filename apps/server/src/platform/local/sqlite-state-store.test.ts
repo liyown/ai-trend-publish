@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync as Database } from "node:sqlite";
-import { test } from "vite-plus/test";
+import { test } from "vitest";
 import {
   ChatArtifactStatus,
   ChatEventType,

@@ -1,6 +1,6 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test, afterEach } from "vite-plus/test";
+import { test, afterEach } from "vitest";
 import { initializeAppConfig } from "@trendpublish/core/config";
 import { assertEquals } from "@trendpublish/core/test";
 

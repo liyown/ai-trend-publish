@@ -1,4 +1,4 @@
-import { expect } from "vite-plus/test";
+import { expect } from "vitest";
 
 export function assert(condition: unknown, message?: string): asserts condition {
   if (!condition) throw new Error(message ?? "Expected condition to be truthy");

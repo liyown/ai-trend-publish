@@ -263,7 +263,7 @@ export interface ChannelDefinition {
 /** Complete JSON response body nested under `workspace` in GET /api/workspace. */
 export interface WorkspaceSnapshot extends WorkspaceDataSnapshot {
   generatedAt: string;
-  mode: "local" | "cloudflare";
+  mode: "local";
   jobs: JobRecord[];
   connections: PublicConnection[];
   connectorDefinitions: PublicConnectorDefinition[];

@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import { LocalFileObjectStorage } from "@trendpublish/storage/local";
 import { S3ObjectStorage } from "@trendpublish/storage/s3";
 import { resolveTrendPublishConfig } from "@trendpublish/core/config";

@@ -1,4 +1,4 @@
-import { test } from "vite-plus/test";
+import { test } from "vitest";
 import type { ConnectorClientResolver } from "@trendpublish/connectors";
 import { assert, assertEquals } from "@trendpublish/core/test";
 import { MemoryTaskStore, TaskRunner } from "@trendpublish/runtime";

@@ -118,11 +118,15 @@ export class PublishingApplication {
       const accounts = await Promise.all(
         accountIds.map((id) => this.options.workspace.get(WorkspaceKind.ChannelAccount, id)),
       );
-      if (accounts.some((account) => !account)) throw new Error("发布账号不存在");
-      if (accounts.some((account) => account!.enabled === false)) throw new Error("发布账号已停用");
+      const resolvedAccounts = accounts.filter(
+        (account): account is NonNullable<typeof account> => account !== null,
+      );
+      if (resolvedAccounts.length !== accounts.length) throw new Error("发布账号不存在");
+      if (resolvedAccounts.some((account) => account.enabled === false))
+        throw new Error("发布账号已停用");
       const destinations = await Promise.all(
         job.input.destinations.map(async (selection) => {
-          const account = accounts.find((item) => item!.id === selection.accountId)!;
+          const account = resolvedAccounts.find((item) => item.id === selection.accountId)!;
           return await toPublishingDestination(selection, account);
         }),
       );
@@ -130,7 +134,7 @@ export class PublishingApplication {
         {
           contentPackage: storedPackage.contentPackage,
           destinations,
-          accounts: accounts.map(toPublishingAccount),
+          accounts: resolvedAccounts.map(toPublishingAccount),
         },
         this.taskRunner.forJob(job.id),
       );

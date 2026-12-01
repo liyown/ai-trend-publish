@@ -1,4 +1,4 @@
-import { expect } from "vite-plus/test";
+import { expect } from "vitest";
 
 export function equal(actual: unknown, expected: unknown): void {
   expect(actual).toBe(expected);

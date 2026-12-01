@@ -12,7 +12,5 @@
     "./publishing": "./src/publishing.ts",
     "./workspace": "./src/workspace.ts"
   },
-  "scripts": {
-    "check": "vp check"
-  }
+  "scripts": {}
 }

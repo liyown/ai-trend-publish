@@ -3,7 +3,7 @@
 import { createServer, type Server } from "node:http";
 import { connect } from "node:net";
 import type { Duplex } from "node:stream";
-import { test } from "vite-plus/test";
+import { test } from "vitest";
 import { deepStrictEqual, equal } from "./test-assert.ts";
 import { HttpProxyTransport } from "./http.ts";
 

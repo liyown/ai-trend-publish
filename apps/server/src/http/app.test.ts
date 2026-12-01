@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { test } from "vite-plus/test";
+import { test } from "vitest";
 import {
   ConnectorManager,
   ConnectorClientResolver,

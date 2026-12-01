@@ -1,4 +1,4 @@
-import { test } from "vite-plus/test";
+import { test } from "vitest";
 import { deepStrictEqual, equal, rejects } from "./test-assert.ts";
 import { z } from "zod";
 import {

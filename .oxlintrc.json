@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "options": {
+    "typeAware": true
+  },
+  "rules": {
+    "typescript/no-useless-default-assignment": "off",
+    "typescript/unbound-method": "off"
+  },
+  "ignorePatterns": [
+    "dist/**",
+    "node_modules/**",
+    "apps/dashboard/src/routeTree.gen.ts",
+    "apps/dashboard/.vite/**",
+    "docs/.vitepress/**"
+  ]
+}

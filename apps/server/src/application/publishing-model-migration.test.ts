@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import { ChannelId, ContentPlanTemplateId } from "@trendpublish/contracts";
 import {
   ConnectorClientResolver,

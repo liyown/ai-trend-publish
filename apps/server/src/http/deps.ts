@@ -5,7 +5,7 @@ import type { ApplicationRuntime } from "../application/runtime.ts";
 export interface HttpDeps {
   getApiKey(): Promise<string>;
   getRuntime(): Promise<ApplicationRuntime>;
-  readonly mode: "local" | "cloudflare";
+  readonly mode: "local";
   dashboardApp: Hono<{ Variables: AppVariables }>;
 }
 

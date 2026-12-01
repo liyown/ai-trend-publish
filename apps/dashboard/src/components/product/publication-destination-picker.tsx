@@ -133,9 +133,9 @@ export function PublicationDestinationPicker({
                                   account={account}
                                   profile={profile}
                                   templates={templates}
-                                  value={
-                                    selected.find((item) => item.publicationType === profile.type)!
-                                  }
+                                  value={selected.find(
+                                    (item) => item.publicationType === profile.type,
+                                  )!}
                                   sourceLabel={overrideSourceLabel}
                                   onManageTemplates={() =>
                                     navigate({

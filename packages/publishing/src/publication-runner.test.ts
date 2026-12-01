@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import { computeContentPackageChecksum, type ContentPackage } from "@trendpublish/article";
 import {
   MemoryTaskStore,

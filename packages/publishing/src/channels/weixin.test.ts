@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import type { ContentPackage } from "@trendpublish/article";
 import { ConnectorError, type ChatClient, type WeixinClient } from "@trendpublish/connectors";
 import { MemoryTaskStore, TaskNeedsAttentionError, TaskRunner } from "@trendpublish/runtime";

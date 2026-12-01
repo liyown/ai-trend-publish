@@ -5,12 +5,10 @@
   "exports": {
     ".": "./src/index.ts",
     "./local": "./src/local-file-object-storage.ts",
-    "./s3": "./src/s3-object-storage.ts",
-    "./cloudflare": "./src/cloudflare-r2-object-storage.ts"
+    "./s3": "./src/s3-object-storage.ts"
   },
   "scripts": {
-    "check": "vp check",
-    "test": "vp test --root ../.. packages/storage/src"
+    "test": "vitest run --root ../.. packages/storage/src"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.901.0"

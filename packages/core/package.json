@@ -13,8 +13,7 @@
     "./workspace": "./src/workspace/index.ts"
   },
   "scripts": {
-    "check": "vp check",
-    "test": "vp test --root ../.. packages/core/src"
+    "test": "vitest run --root ../.. packages/core/src"
   },
   "dependencies": {
     "@trendpublish/article": "workspace:*",

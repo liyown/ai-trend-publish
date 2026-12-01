@@ -1112,7 +1112,7 @@ function renderImage(node: ArticleAssetNode, css: string, context: RenderContext
   const asset = context.assets.get(node.assetId);
   if (!asset) throw new Error(`文章引用了不存在的素材 ${node.assetId}`);
   context.contentAssetIds.add(asset.id);
-  return `<figure style="${escapeHtmlAttribute(css)}"><img src="${escapeHtmlAttribute(articleAssetUri(asset.id))}" alt="${escapeHtmlAttribute(node.alt || asset.alt)}" style="width:100%;height:auto;display:block">${node.caption ? `<figcaption>${escapeHtml(decodeHtmlText(node.caption))}</figcaption>` : ""}</figure>`;
+  return `<figure style="${escapeHtmlAttribute(css)}"><img src="${escapeHtmlAttribute(articleAssetUri(asset.id))}" alt="${escapeHtmlAttribute(node.alt || asset.alt || "")}" style="width:100%;height:auto;display:block">${node.caption ? `<figcaption>${escapeHtml(decodeHtmlText(node.caption))}</figcaption>` : ""}</figure>`;
 }
 
 function renderInlines(nodes: DocumentInline[], context: RenderContext): string {

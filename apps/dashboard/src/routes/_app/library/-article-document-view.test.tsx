@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import { ArticleDocumentView } from "./-article-document-view.tsx";
 
 test("legacy escaped quote markup renders as readable emphasized text", () => {

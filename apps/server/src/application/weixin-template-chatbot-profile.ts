@@ -781,8 +781,8 @@ function searchReferenceArticlesTool(
             .map((item) => ({
               title: item.title,
               url: item.url,
-              author: item.author,
-              publishedAt: item.publishedAt,
+              ...(item.author ? { author: item.author } : {}),
+              ...(item.publishedAt ? { publishedAt: item.publishedAt } : {}),
             })),
         });
       }
@@ -833,7 +833,7 @@ function extractReferenceStylesTool(
           });
           references.push({
             url,
-            title: document.title || style.title,
+            ...(document.title || style.title ? { title: document.title || style.title } : {}),
             contentHash: style.contentHash,
             features: style.features,
             sourceFormat: style.sourceFormat,

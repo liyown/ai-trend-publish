@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import { TaskStatus } from "@trendpublish/contracts";
 import { MemoryTaskStore, TaskRunner } from "@trendpublish/runtime";
 import type { ArticleInput, MaterialSnapshot } from "../domain.ts";

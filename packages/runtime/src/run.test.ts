@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import { MemoryJobStore, createJob, finishJob, startJob } from "./job.ts";
 import { RuntimeEventHub } from "./events.ts";
 import { MemoryRunStore, RunKind, RunManager, RunStatus, RunTriggerKind } from "./run.ts";

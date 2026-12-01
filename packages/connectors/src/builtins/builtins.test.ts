@@ -1,5 +1,5 @@
 import { deepStrictEqual, equal, rejects, throws } from "../test-assert.ts";
-import { test } from "vite-plus/test";
+import { test } from "vitest";
 import {
   HttpResponse,
   HttpStreamResponse,

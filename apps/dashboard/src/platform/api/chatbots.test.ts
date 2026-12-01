@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import type { ChatArtifact } from "./types.ts";
 import { splitStreamDelta } from "#components/product/chatbot/chat-delta-presenter.ts";
 import { previewChatArtifact } from "./chatbots.ts";

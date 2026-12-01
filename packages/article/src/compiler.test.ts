@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import { ArticleSourceFormat, ContentAssetMediaType } from "@trendpublish/contracts";
 import { ArticleCompiler } from "./compiler.ts";
 import type { ArticleBlockNode, ArticleDocument, ArticleInlineNode } from "./domain.ts";

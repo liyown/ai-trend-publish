@@ -492,8 +492,8 @@ function parseLayoutNode(value: JsonObject): WeixinLayoutNode {
     parsed.set(frame.value, {
       type: "group",
       componentId: toolText(frame.value.componentId, "容器组件 ID"),
-      children: (frame.value.children as JsonValue[]).map(
-        (child) => parsed.get(child as JsonObject)!,
+      children: (frame.value.children as JsonValue[]).map((child) =>
+        parsed.get(child as JsonObject)!,
       ),
     });
     active.delete(frame.value);

@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import type { InteractiveChatTool } from "@trendpublish/agent";
 import type { ConnectorClientResolver, ConnectorManager } from "@trendpublish/connectors";
 import {

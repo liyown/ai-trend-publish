@@ -3,8 +3,8 @@
     "target": "ES2024",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "strict": false,
-    "types": ["node", "vite-plus/test/globals"],
+    "strict": true,
+    "types": ["node"],
     "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "noEmit": true

@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import { RuntimeEventHub } from "./events.ts";
 
 test("runtime event hub filters and replays bounded job events", () => {

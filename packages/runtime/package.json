@@ -6,8 +6,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "check": "vp check",
-    "test": "vp test --root ../.. packages/runtime/src"
+    "test": "vitest run --root ../.. packages/runtime/src"
   },
   "devDependencies": {
     "@types/node": "^24.13.2"

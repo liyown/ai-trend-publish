@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import type { ModelStreamEvent, RunActivity } from "./types.ts";
 import { mergeActivities, ModelStreamMemory } from "./use-run-monitor.ts";
 

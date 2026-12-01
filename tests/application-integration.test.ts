@@ -1,4 +1,4 @@
-import { test } from "vite-plus/test";
+import { test } from "vitest";
 import type { EditorialBrief, ArticleExecutionPlan, WorkingArticle } from "@trendpublish/article";
 import { ArticleSourceFormat } from "@trendpublish/contracts";
 import { ChannelRegistry, PublicationRunner, type ChannelAdapter } from "@trendpublish/publishing";

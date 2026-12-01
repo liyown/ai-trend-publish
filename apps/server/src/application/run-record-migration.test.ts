@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import { ChannelId, JobType, RunStatus, WorkspaceKind } from "@trendpublish/contracts";
 import { createWorkspaceEntity, MemoryWorkspaceRepository } from "@trendpublish/core/workspace";
 import {

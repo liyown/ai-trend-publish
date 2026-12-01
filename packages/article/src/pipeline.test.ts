@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test } from "vitest";
 import { ArticleSourceFormat } from "@trendpublish/contracts";
 import { MemoryTaskStore, TaskFingerprintConflictError, TaskRunner } from "@trendpublish/runtime";
 import type { ArticleResearcher, ArticleTransformer, ArticleWriter } from "./extensions.ts";

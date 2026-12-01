@@ -34,12 +34,34 @@ export const PublicationLayoutMode = {
 } as const;
 export type PublicationLayoutMode = ValueOf<typeof PublicationLayoutMode>;
 
-/** User-visible layout selection. Explicit templates always pin an immutable version. */
+/** User-visible layout selection. Omit templateVersionId to track the template's activeVersionId. */
 export interface PublicationLayoutSelection {
   mode: PublicationLayoutMode;
   prompt?: string;
   templateId?: string;
   templateVersionId?: string;
+}
+
+export const WritingStyleMode = {
+  Inherit: "inherit",
+  None: "none",
+  Style: "style",
+} as const;
+export type WritingStyleMode = ValueOf<typeof WritingStyleMode>;
+
+/** User-visible writing style selection for platform-specific text adaptation. */
+export interface WritingStyleSelection {
+  mode: WritingStyleMode;
+  styleId?: string;
+}
+
+/** Snapshot of style-adapted copy frozen alongside a prepared publication. */
+export interface AdaptedPublicationContent {
+  styleId: string;
+  styleName: string;
+  title: string;
+  digest: string;
+  bodyMarkdown: string;
 }
 
 export interface PublicationLayoutCapability {
@@ -104,6 +126,7 @@ export interface PreparedPublicationInput {
   assets: ContentAsset[];
   metadata?: Record<string, PublicationMetadataValue>;
   variant?: ChannelVariant;
+  adaptation?: AdaptedPublicationContent;
 }
 
 export interface PreparedPublication extends PreparedPublicationInput {
@@ -152,6 +175,7 @@ export interface ChannelPublicationPreview {
   title: string;
   digest: string;
   body: PreparedPublicationBody;
+  adaptation?: AdaptedPublicationContent;
   cover?: {
     assetId: string;
     source: string;

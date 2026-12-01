@@ -20,6 +20,8 @@ export type {
   WorkspaceEntity,
   WorkspaceJson,
   WorkspaceSnapshot,
+  WritingStyle,
+  WritingStyleRules,
 } from "@trendpublish/contracts/workspace";
 
 export function createWorkspaceEntity<

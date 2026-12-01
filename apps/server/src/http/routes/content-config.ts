@@ -9,9 +9,10 @@ import {
   saveKnowledgeBaseSchema,
   saveSourceCollectionSchema,
   WorkspaceKind,
+  WritingStyleMode,
   type RunRecord,
 } from "@trendpublish/contracts";
-import { parseLayoutSelection } from "#publishing";
+import { findBuiltInWritingStyle, parseLayoutSelection } from "#publishing";
 import {
   createWorkspaceEntity,
   type ContentIdentity,
@@ -353,7 +354,7 @@ async function validateContentPlan(
     }
     let layout;
     try {
-      layout = parseLayoutSelection(destination.options?.layout);
+      layout = destination.layout ?? parseLayoutSelection(destination.options?.layout);
     } catch (error) {
       throw new HttpError(error instanceof Error ? error.message : String(error), 400);
     }
@@ -362,14 +363,27 @@ async function validateContentPlan(
         WorkspaceKind.ChannelTemplate,
         layout.templateId!,
       );
+      const versionValid = layout.templateVersionId
+        ? template?.versions.some((version) => version.id === layout.templateVersionId)
+        : Boolean(template?.versions.length);
       if (
         !template ||
         !template.enabled ||
         template.channel !== account.channel ||
         template.publicationType !== destination.publicationType ||
-        !template.versions.some((version) => version.id === layout!.templateVersionId)
+        !versionValid
       ) {
         throw new HttpError("内容方案引用的排版模板不存在、已停用或与发布类型不兼容", 400);
+      }
+    }
+    if (destination.writingStyle?.mode === WritingStyleMode.Style) {
+      const styleId = destination.writingStyle.styleId;
+      const style = styleId
+        ? (findBuiltInWritingStyle(styleId) ??
+          (await runtime.workspace.get(WorkspaceKind.WritingStyle, styleId)))
+        : null;
+      if (!style || !style.enabled) {
+        throw new HttpError(`内容方案引用的写作风格不存在或已停用：${styleId ?? ""}`, 400);
       }
     }
   }

@@ -2,9 +2,11 @@ import type {
   ContentPackage,
   PublicationLayoutSelection,
   PublicationMetadataValue,
+  WritingStyleSelection,
 } from "@trendpublish/contracts";
 
 export type {
+  AdaptedPublicationContent,
   PreparedPublication,
   PreparedPublicationBody,
   PreparedPublicationInput,
@@ -24,6 +26,7 @@ export interface ChannelAccount {
   publisher?: {
     toolConnectionIds: string[];
     layouts?: Record<string, PublicationLayoutSelection>;
+    writingStyles?: Record<string, WritingStyleSelection>;
   };
 }
 
@@ -32,6 +35,8 @@ export interface PublicationDestination {
   channel: string;
   accountId: string;
   publicationType: string;
+  layout?: PublicationLayoutSelection;
+  writingStyle?: WritingStyleSelection;
   options?: Record<string, PublicationMetadataValue>;
 }
 

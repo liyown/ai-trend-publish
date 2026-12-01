@@ -6,6 +6,7 @@ import type {
   PublicationBatchResult,
   PublicationLayoutSelection,
   PublicationTypeProfileDefinition,
+  WritingStyleSelection,
 } from "./publishing.ts";
 
 type ValueOf<T> = T[keyof T];
@@ -22,6 +23,7 @@ export const WorkspaceKind = {
   Publication: "publication",
   ChannelTemplate: "channel-template",
   ChannelTemplateBuild: "channel-template-build",
+  WritingStyle: "writing-style",
 } as const;
 export type WorkspaceKind = ValueOf<typeof WorkspaceKind>;
 
@@ -99,6 +101,37 @@ export interface ContentPlan extends WorkspaceEntity {
   publishing: { destinations: PublicationDestinationSelection[] };
 }
 
+export type WritingStyleRegister = "formal" | "editorial" | "conversational" | "sharp";
+export type WritingStyleRhythm = "short" | "balanced" | "long";
+export type WritingStyleStructure =
+  | "narrative"
+  | "scannable-sections"
+  | "bullet-cards"
+  | "step-by-step";
+export type WritingStyleEmojiDensity = "none" | "light" | "moderate";
+export type WritingStyleLengthTarget = "short" | "medium" | "long";
+
+export interface WritingStyleRules {
+  register: WritingStyleRegister;
+  sentenceRhythm: WritingStyleRhythm;
+  structure: WritingStyleStructure;
+  emojiDensity: WritingStyleEmojiDensity;
+  lengthTarget: WritingStyleLengthTarget;
+  titlePattern: string;
+  guidance?: string;
+}
+
+export interface WritingStyle extends WorkspaceEntity {
+  name: string;
+  description?: string;
+  enabled: boolean;
+  /** Optional channel hint (e.g. weixin-official-account); omit for channel-agnostic styles. */
+  channel?: string;
+  /** True for system built-in presets; custom user styles omit this or set false. */
+  builtIn?: boolean;
+  rules: WritingStyleRules;
+}
+
 export interface ChannelAccount extends WorkspaceEntity {
   name: string;
   enabled: boolean;
@@ -108,16 +141,19 @@ export interface ChannelAccount extends WorkspaceEntity {
   settings: Record<string, WorkspaceJson>;
   connectorId?: string;
   credentialState?: Record<string, boolean>;
-  /** Generic connector references used only by this account's channel publication ReAct. */
+  /** Generic connector references and default presentation policies per publication type. */
   publisher?: {
     toolConnectionIds: string[];
     layouts?: Record<string, PublicationLayoutSelection>;
+    writingStyles?: Record<string, WritingStyleSelection>;
   };
 }
 
 export interface PublicationDestinationSelection {
   accountId: string;
   publicationType: string;
+  layout?: PublicationLayoutSelection;
+  writingStyle?: WritingStyleSelection;
   options?: Record<string, WorkspaceJson>;
 }
 
@@ -231,6 +267,7 @@ export interface WorkspaceDataSnapshot {
   publications: StoredPublication[];
   channelTemplates: ChannelPublicationTemplate[];
   channelTemplateBuilds: ChannelTemplateBuildRecord[];
+  writingStyles: WritingStyle[];
 }
 
 export interface ContentStrategyDefinition {
@@ -284,6 +321,10 @@ export type SaveContentPlanPayload = Omit<ContentPlan, keyof WorkspaceEntity> & 
   revision?: number;
 };
 
+export type SaveWritingStylePayload = Omit<WritingStyle, keyof WorkspaceEntity | "builtIn"> & {
+  revision?: number;
+};
+
 export type SaveChannelAccountPayload = Pick<ChannelAccount, "name" | "enabled" | "channel"> & {
   revision?: number;
   connectorId: string;
@@ -293,6 +334,7 @@ export type SaveChannelAccountPayload = Pick<ChannelAccount, "name" | "enabled" 
   publisher?: {
     toolConnectionIds: string[];
     layouts?: Record<string, PublicationLayoutSelection>;
+    writingStyles?: Record<string, WritingStyleSelection>;
   };
 };
 

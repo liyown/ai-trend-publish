@@ -2,12 +2,13 @@ import type {
   ChannelAccount,
   ChannelDefinition,
   ChannelPublicationTemplate,
-  JsonValue,
   PublicationLayoutSelection,
   PublicationDestinationSelection,
   PublicationTypeProfileDefinition,
+  WritingStyle,
+  WritingStyleSelection,
 } from "#platform/api/types.ts";
-import { PublicationLayoutMode } from "#platform/api/types.ts";
+import { PublicationLayoutMode, WritingStyleMode } from "#platform/api/types.ts";
 import { useNavigate } from "@tanstack/react-router";
 import { ExternalLink } from "lucide-react";
 import { Button } from "#components/ui/button.tsx";
@@ -19,6 +20,7 @@ export function PublicationDestinationPicker({
   channels,
   profiles,
   templates = [],
+  writingStyles = [],
   value,
   onChange,
   overrideSourceLabel = "内容方案",
@@ -27,6 +29,7 @@ export function PublicationDestinationPicker({
   channels: ChannelDefinition[];
   profiles: PublicationTypeProfileDefinition[];
   templates?: ChannelPublicationTemplate[];
+  writingStyles?: WritingStyle[];
   value: PublicationDestinationSelection[];
   onChange(value: PublicationDestinationSelection[]): void;
   overrideSourceLabel?: "内容方案" | "手动发布";
@@ -46,6 +49,9 @@ export function PublicationDestinationPicker({
         const channelAccounts = enabledAccounts.filter((account) => account.channel === channel.id);
         if (!channelAccounts.length) return null;
         const channelProfiles = profiles.filter((profile) => profile.channel === channel.id);
+        const channelStyles = writingStyles.filter(
+          (style) => style.enabled && (!style.channel || style.channel === channel.id),
+        );
         return (
           <section key={channel.id} className="py-4">
             <div className="mb-2 px-1">
@@ -128,23 +134,30 @@ export function PublicationDestinationPicker({
                                 />
                                 {profile.name}
                               </label>
-                              {profileChecked && profile.layout ? (
-                                <DestinationLayoutEditor
+                              {profileChecked ? (
+                                <DestinationPresentationEditor
                                   account={account}
                                   profile={profile}
                                   templates={templates}
+                                  writingStyles={channelStyles}
                                   value={selected.find(
                                     (item) => item.publicationType === profile.type,
                                   )!}
                                   sourceLabel={overrideSourceLabel}
                                   onManageTemplates={() =>
                                     navigate({
-                                      to: "/publishing/channels/$channel/$publicationType/templates",
-                                      params: {
+                                      to: "/publishing/templates",
+                                      search: {
                                         channel: channel.id,
                                         publicationType: profile.type,
+                                        page: 1,
                                       },
-                                      search: { page: 1 },
+                                    })
+                                  }
+                                  onManageStyles={() =>
+                                    navigate({
+                                      to: "/publishing/styles",
+                                      search: { channel: channel.id, page: 1 },
                                     })
                                   }
                                   onChange={(next) =>
@@ -175,24 +188,30 @@ export function PublicationDestinationPicker({
   );
 }
 
-function DestinationLayoutEditor({
+function DestinationPresentationEditor({
   account,
   profile,
   templates,
+  writingStyles,
   value,
   sourceLabel,
   onManageTemplates,
+  onManageStyles,
   onChange,
 }: {
   account: ChannelAccount;
   profile: PublicationTypeProfileDefinition;
   templates: ChannelPublicationTemplate[];
+  writingStyles: WritingStyle[];
   value: PublicationDestinationSelection;
   sourceLabel: "内容方案" | "手动发布";
   onManageTemplates(): void;
+  onManageStyles(): void;
   onChange(value: PublicationDestinationSelection): void;
 }) {
-  const layout = layoutFromOptions(value.options) ?? { mode: PublicationLayoutMode.Inherit };
+  const layout = value.layout ??
+    layoutFromOptions(value.options) ?? { mode: PublicationLayoutMode.Inherit };
+  const writingStyle = value.writingStyle ?? { mode: WritingStyleMode.Inherit };
   const matchingTemplates = templates.filter(
     (template) =>
       template.enabled &&
@@ -200,81 +219,179 @@ function DestinationLayoutEditor({
       template.publicationType === profile.type &&
       template.templateKind === profile.layout?.templateKind,
   );
-  const templateValue =
-    layout.templateId && layout.templateVersionId
+  const templateValue = layout.templateId
+    ? layout.templateVersionId
       ? `${layout.templateId}:${layout.templateVersionId}`
-      : "";
+      : `${layout.templateId}:active`
+    : "";
   const selectedTemplate = matchingTemplates.find((template) => template.id === layout.templateId);
   const selectedVersion = selectedTemplate?.versions.find(
     (version) => version.id === layout.templateVersionId,
   );
   const latestVersion = selectedTemplate?.versions.at(-1);
-  const updateLayout = (next: PublicationLayoutSelection) =>
+
+  const updateLayout = (next: PublicationLayoutSelection) => {
+    const restOptions = value.options ? { ...value.options } : undefined;
+    if (restOptions) delete restOptions["layout"];
     onChange({
       ...value,
-      options: {
-        ...value.options,
-        layout: next as unknown as JsonValue,
-        ...(sourceLabel === "手动发布" ? { layoutSource: "manual" } : {}),
-      },
+      layout: next,
+      ...(sourceLabel === "手动发布"
+        ? { options: { ...restOptions, layoutSource: "manual" } }
+        : restOptions && Object.keys(restOptions).length
+          ? { options: restOptions }
+          : { options: undefined }),
     });
-  const effective = effectiveLayout(account, profile.type, layout, matchingTemplates, sourceLabel);
+  };
+
+  const updateStyle = (next: WritingStyleSelection) =>
+    onChange({
+      ...value,
+      writingStyle: next,
+    });
+
+  const effectiveStyleInfo = effectiveWritingStyle(
+    account,
+    profile.type,
+    writingStyle,
+    writingStyles,
+    sourceLabel,
+  );
+  const effectiveLayoutInfo = profile.layout
+    ? effectiveLayout(account, profile.type, layout, matchingTemplates, sourceLabel)
+    : undefined;
+
   return (
-    <div className="grid gap-2 border-l border-[var(--border)] pl-3">
-      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-        <NativeSelect
-          aria-label={`${profile.name}排版策略`}
-          value={layout.mode}
-          onChange={(event) =>
-            updateLayout({ mode: event.target.value as PublicationLayoutSelection["mode"] })
-          }
-        >
-          <option value={PublicationLayoutMode.Inherit}>跟随账号</option>
-          <option value={PublicationLayoutMode.Adaptive}>自适应</option>
-          <option value={PublicationLayoutMode.Template}>固定模板</option>
-        </NativeSelect>
-        <Button variant="ghost" size="sm" onClick={onManageTemplates}>
-          <ExternalLink className="size-3.5" />
-          管理模板
-        </Button>
-      </div>
-      {layout.mode === PublicationLayoutMode.Template ? (
+    <div className="grid gap-2.5 border-l border-[var(--border)] pl-3">
+      <div className="grid gap-1.5">
         <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
           <NativeSelect
-            aria-label={`${profile.name}固定模板版本`}
-            value={templateValue}
-            onChange={(event) => {
-              const [templateId, templateVersionId] = event.target.value.split(":");
-              updateLayout({ ...layout, templateId, templateVersionId });
-            }}
+            aria-label={`${profile.name}写作风格`}
+            value={writingStyle.mode}
+            onChange={(event) =>
+              updateStyle({ mode: event.target.value as WritingStyleSelection["mode"] })
+            }
           >
-            <option value="">请选择具体模板版本</option>
-            {matchingTemplates.flatMap((template) =>
-              template.versions.map((version) => (
-                <option key={version.id} value={`${template.id}:${version.id}`}>
-                  {template.name} v{version.version}
-                </option>
-              )),
-            )}
+            <option value={WritingStyleMode.Inherit}>写作风格：跟随账号</option>
+            <option value={WritingStyleMode.None}>写作风格：不改写（使用主稿）</option>
+            <option value={WritingStyleMode.Style}>写作风格：指定风格</option>
           </NativeSelect>
-          {latestVersion && selectedVersion && latestVersion.version > selectedVersion.version ? (
-            <Button
-              size="sm"
-              onClick={() =>
-                updateLayout({
-                  ...layout,
-                  templateVersionId: latestVersion.id,
-                })
+          <Button variant="ghost" size="sm" onClick={onManageStyles}>
+            <ExternalLink className="size-3.5" />
+            管理风格
+          </Button>
+        </div>
+        {writingStyle.mode === WritingStyleMode.Style ? (
+          <NativeSelect
+            aria-label={`${profile.name}指定写作风格`}
+            value={writingStyle.styleId ?? ""}
+            onChange={(event) =>
+              updateStyle({
+                mode: WritingStyleMode.Style,
+                styleId: event.target.value || undefined,
+              })
+            }
+          >
+            <option value="">请选择写作风格</option>
+            {writingStyles.map((style) => (
+              <option key={style.id} value={style.id}>
+                {style.name}
+                {style.builtIn ? "（内置）" : ""}
+              </option>
+            ))}
+          </NativeSelect>
+        ) : null}
+      </div>
+
+      {profile.layout ? (
+        <div className="grid gap-1.5">
+          <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <NativeSelect
+              aria-label={`${profile.name}排版策略`}
+              value={layout.mode}
+              onChange={(event) =>
+                updateLayout({ mode: event.target.value as PublicationLayoutSelection["mode"] })
               }
             >
-              升级到 v{latestVersion.version}
+              <option value={PublicationLayoutMode.Inherit}>排版模板：跟随账号</option>
+              <option value={PublicationLayoutMode.Adaptive}>排版模板：自适应</option>
+              <option value={PublicationLayoutMode.Template}>排版模板：指定模板</option>
+            </NativeSelect>
+            <Button variant="ghost" size="sm" onClick={onManageTemplates}>
+              <ExternalLink className="size-3.5" />
+              管理模板
             </Button>
+          </div>
+          {layout.mode === PublicationLayoutMode.Template ? (
+            <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+              <NativeSelect
+                aria-label={`${profile.name}固定模板版本`}
+                value={templateValue}
+                onChange={(event) => {
+                  const raw = event.target.value;
+                  if (!raw) {
+                    updateLayout({ mode: PublicationLayoutMode.Template });
+                    return;
+                  }
+                  const [templateId, versionToken] = raw.split(":");
+                  updateLayout({
+                    mode: PublicationLayoutMode.Template,
+                    templateId,
+                    ...(versionToken && versionToken !== "active"
+                      ? { templateVersionId: versionToken }
+                      : {}),
+                  });
+                }}
+              >
+                <option value="">请选择排版模板</option>
+                {matchingTemplates.flatMap((template) => {
+                  const activeVersion =
+                    template.versions.find((item) => item.id === template.activeVersionId) ??
+                    template.versions.at(-1);
+                  return [
+                    <option key={`${template.id}:active`} value={`${template.id}:active`}>
+                      {template.name}（跟随激活版本
+                      {activeVersion ? ` · 当前 v${activeVersion.version}` : ""}）
+                    </option>,
+                    ...template.versions.map((version) => (
+                      <option key={version.id} value={`${template.id}:${version.id}`}>
+                        {template.name} · 锁定 v{version.version}
+                      </option>
+                    )),
+                  ];
+                })}
+              </NativeSelect>
+              {latestVersion &&
+              selectedVersion &&
+              latestVersion.version > selectedVersion.version ? (
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    updateLayout({
+                      mode: PublicationLayoutMode.Template,
+                      templateId: layout.templateId,
+                    })
+                  }
+                >
+                  切为跟随激活版本
+                </Button>
+              ) : null}
+            </div>
           ) : null}
         </div>
       ) : null}
+
       <p className="text-xs text-[var(--muted-strong)]">
-        最终生效：<strong className="font-medium text-[var(--ink)]">{effective.label}</strong> ·
-        来自{effective.source}
+        最终生效：
+        <strong className="font-medium text-[var(--ink)]">{effectiveStyleInfo.label}</strong>（
+        {effectiveStyleInfo.source}）
+        {effectiveLayoutInfo ? (
+          <>
+            {" · "}
+            <strong className="font-medium text-[var(--ink)]">{effectiveLayoutInfo.label}</strong>（
+            {effectiveLayoutInfo.source}）
+          </>
+        ) : null}
       </p>
     </div>
   );
@@ -286,6 +403,29 @@ function layoutFromOptions(
   const value = options?.["layout"];
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   return value as unknown as PublicationLayoutSelection;
+}
+
+function effectiveWritingStyle(
+  account: ChannelAccount,
+  publicationType: string,
+  selected: WritingStyleSelection,
+  styles: WritingStyle[],
+  sourceLabel: string,
+): { label: string; source: string } {
+  let current = selected;
+  let source = sourceLabel;
+  if (current.mode === WritingStyleMode.Inherit) {
+    current = account.publisher?.writingStyles?.[publicationType] ?? {
+      mode: WritingStyleMode.None,
+    };
+    source = account.publisher?.writingStyles?.[publicationType] ? "发布账号" : "默认";
+  }
+  if (current.mode === WritingStyleMode.None) return { label: "使用主稿", source };
+  const style = styles.find((item) => item.id === current.styleId);
+  return {
+    label: style ? style.name : "尚未选择写作风格",
+    source,
+  };
 }
 
 function effectiveLayout(
@@ -303,12 +443,23 @@ function effectiveLayout(
     };
     source = account.publisher?.layouts?.[publicationType] ? "发布账号" : "渠道内置";
   }
-  if (layout.mode === PublicationLayoutMode.Adaptive) return { label: "自适应", source };
+  if (layout.mode === PublicationLayoutMode.Adaptive) return { label: "自适应排版", source };
   const template = templates.find((item) => item.id === layout.templateId);
-  const version = template?.versions.find((item) => item.id === layout.templateVersionId);
-  const label = template && version ? `${template.name} v${version.version}` : "尚未选择模板版本";
+  if (!template) return { label: "尚未选择排版模板", source };
+  if (layout.templateVersionId) {
+    const version = template.versions.find((item) => item.id === layout.templateVersionId);
+    return {
+      label: version ? `${template.name} v${version.version}` : "模板版本不存在",
+      source,
+    };
+  }
+  const activeVersion =
+    template.versions.find((item) => item.id === template.activeVersionId) ??
+    template.versions.at(-1);
   return {
-    label,
+    label: activeVersion
+      ? `${template.name}（激活 v${activeVersion.version}）`
+      : `${template.name}（无可用版本）`,
     source,
   };
 }

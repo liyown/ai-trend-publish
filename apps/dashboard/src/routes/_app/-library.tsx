@@ -142,6 +142,7 @@ function PublishDialog({
           channels={workspace?.channelDefinitions ?? []}
           profiles={workspace?.publicationTypeProfiles ?? []}
           templates={workspace?.channelTemplates ?? []}
+          writingStyles={workspace?.writingStyles ?? []}
           value={destinations}
           onChange={setDestinations}
           overrideSourceLabel="手动发布"

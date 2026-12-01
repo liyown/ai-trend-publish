@@ -296,6 +296,8 @@ async function toPublishingDestination(
     accountId: account.id,
     channel: account.channel,
     publicationType: selection.publicationType,
+    ...(selection.layout ? { layout: selection.layout } : {}),
+    ...(selection.writingStyle ? { writingStyle: selection.writingStyle } : {}),
     options: selection.options ?? {},
   };
   const checksum = await fingerprint(identity);
@@ -304,6 +306,8 @@ async function toPublishingDestination(
     channel: account.channel,
     accountId: account.id,
     publicationType: selection.publicationType,
+    ...(selection.layout ? { layout: selection.layout } : {}),
+    ...(selection.writingStyle ? { writingStyle: selection.writingStyle } : {}),
     options: selection.options,
   };
 }

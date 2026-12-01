@@ -411,6 +411,7 @@ async function toChannelPublicationPreview(
       format: prepared.body.format,
       content: await resolvePreviewAssetUris(prepared.body.content, prepared.assets, objects),
     },
+    ...(prepared.adaptation ? { adaptation: prepared.adaptation } : {}),
     ...(coverAsset && coverSource
       ? {
           cover: {

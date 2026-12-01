@@ -51,6 +51,10 @@ export function WorkspaceShell() {
     pathname.startsWith("/publishing") && publishingChannels.length > 0;
 
   const selectPublishingChannel = (channel: string) => {
+    if (activeItem.to === "/publishing/styles") {
+      void navigate({ to: "/publishing/styles", search: { channel, page: 1 } });
+      return;
+    }
     if (activeItem.to === "/publishing/templates") {
       const definition = publishingChannels.find((item) => item.id === channel);
       const profiles = (snapshot.data?.publicationTypeProfiles ?? []).filter(

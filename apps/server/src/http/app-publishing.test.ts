@@ -487,3 +487,75 @@ test("ChatBot HTTP API supports catalog, paginated history, Turn SSE, preview an
   assertEquals(confirmResponse.status, 200);
   assertEquals(confirmed.artifact.confirmation?.entityVersionId, "template-version-http");
 });
+
+test("writing styles expose built-in presets and support custom CRUD", async () => {
+  const app = createHttpApp(buildTestDeps());
+  const listBuiltins = await app.request("/api/writing-styles", { headers: auth });
+  assertEquals(listBuiltins.status, 200);
+  const builtinsBody = (await listBuiltins.json()) as {
+    items: Array<{ id: string; builtIn?: boolean }>;
+    total: number;
+  };
+  assert(builtinsBody.total >= 5);
+  assert(builtinsBody.items.some((item) => item.id === "preset:weixin-editorial" && item.builtIn));
+
+  const deleteBuiltin = await app.request("/api/writing-styles/preset:weixin-editorial", {
+    method: "DELETE",
+    headers: auth,
+  });
+  assertEquals(deleteBuiltin.status, 400);
+
+  const created = await app.request("/api/writing-styles", {
+    method: "POST",
+    headers: { ...auth, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: "工程手记",
+      description: "适合技术专栏",
+      enabled: true,
+      channel: ChannelId.WeixinOfficialAccount,
+      rules: {
+        register: "editorial",
+        sentenceRhythm: "balanced",
+        structure: "narrative",
+        emojiDensity: "none",
+        lengthTarget: "medium",
+        titlePattern: "直击问题本质",
+      },
+    }),
+  });
+  assertEquals(created.status, 201);
+  const createdBody = (await created.json()) as {
+    writingStyle: { id: string; revision: number; name: string };
+  };
+  assertEquals(createdBody.writingStyle.name, "工程手记");
+
+  const updated = await app.request(`/api/writing-styles/${createdBody.writingStyle.id}`, {
+    method: "PATCH",
+    headers: { ...auth, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      revision: createdBody.writingStyle.revision,
+      name: "工程手记 v2",
+      enabled: true,
+      rules: {
+        register: "sharp",
+        sentenceRhythm: "short",
+        structure: "bullet-cards",
+        emojiDensity: "light",
+        lengthTarget: "short",
+        titlePattern: "一句点明收益",
+      },
+    }),
+  });
+  assertEquals(updated.status, 200);
+  const updatedBody = (await updated.json()) as {
+    writingStyle: { name: string; revision: number };
+  };
+  assertEquals(updatedBody.writingStyle.name, "工程手记 v2");
+  assertEquals(updatedBody.writingStyle.revision, 2);
+
+  const deleted = await app.request(`/api/writing-styles/${createdBody.writingStyle.id}`, {
+    method: "DELETE",
+    headers: auth,
+  });
+  assertEquals(deleted.status, 200);
+});

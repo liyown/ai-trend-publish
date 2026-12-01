@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { JsonValue } from "./json.ts";
-import { PublicationLayoutMode } from "./publishing.ts";
+import { PublicationLayoutMode, WritingStyleMode } from "./publishing.ts";
 import { ContentStrategyId } from "./workspace.ts";
 
 export const idParam = z.string().trim().min(1).max(200);
@@ -36,17 +36,54 @@ export const publicationLayoutSchema = z
         message: "运行时排版提示词已停用，请制作并选择固定模板版本",
       });
     }
-    if (
-      value.mode === PublicationLayoutMode.Template &&
-      (!value.templateId || !value.templateVersionId)
-    ) {
+    if (value.mode === PublicationLayoutMode.Template && !value.templateId) {
       context.addIssue({
         code: "custom",
-        path: ["templateVersionId"],
-        message: "请选择具体模板版本",
+        path: ["templateId"],
+        message: "请选择排版模板",
       });
     }
   });
+
+export const writingStyleSelectionSchema = z
+  .object({
+    mode: z.enum([WritingStyleMode.Inherit, WritingStyleMode.None, WritingStyleMode.Style]),
+    styleId: idParam.optional(),
+  })
+  .superRefine((value, context) => {
+    if (value.mode === WritingStyleMode.Style && !value.styleId) {
+      context.addIssue({
+        code: "custom",
+        path: ["styleId"],
+        message: "请选择写作风格",
+      });
+    }
+  });
+
+export const saveWritingStyleSchema = z.object({
+  revision: revision.optional(),
+  name: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(500).optional(),
+  enabled: z.boolean().default(true),
+  channel: idParam.optional(),
+  rules: z.object({
+    register: z.enum(["formal", "editorial", "conversational", "sharp"]),
+    sentenceRhythm: z.enum(["short", "balanced", "long"]),
+    structure: z.enum(["narrative", "scannable-sections", "bullet-cards", "step-by-step"]),
+    emojiDensity: z.enum(["none", "light", "moderate"]),
+    lengthTarget: z.enum(["short", "medium", "long"]),
+    titlePattern: z.string().trim().min(1).max(200),
+    guidance: z.string().trim().max(2_000).optional(),
+  }),
+});
+
+const destinationSelectionSchema = z.object({
+  accountId: idParam,
+  publicationType: idParam,
+  layout: publicationLayoutSchema.optional(),
+  writingStyle: writingStyleSelectionSchema.optional(),
+  options: settings.optional(),
+});
 
 export const saveConnectionSchema = z.object({
   id: idParam.optional(),
@@ -156,15 +193,7 @@ export const saveContentPlanSchema = z
       .default({ search: [], fetch: [] }),
     publishing: z
       .object({
-        destinations: z
-          .array(
-            z.object({
-              accountId: idParam,
-              publicationType: idParam,
-              options: settings.optional(),
-            }),
-          )
-          .max(50),
+        destinations: z.array(destinationSelectionSchema).max(50),
       })
       .default({ destinations: [] }),
   })
@@ -194,6 +223,7 @@ export const saveChannelAccountSchema = z.object({
     .object({
       toolConnectionIds: z.array(idParam).max(20).default([]),
       layouts: z.record(idParam, publicationLayoutSchema).optional(),
+      writingStyles: z.record(idParam, writingStyleSelectionSchema).optional(),
     })
     .optional(),
 });
@@ -237,16 +267,7 @@ export const generateArticleSchema = z.object({
 export const publishContentSchema = z
   .object({
     packageId: idParam,
-    destinations: z
-      .array(
-        z.object({
-          accountId: idParam,
-          publicationType: idParam,
-          options: settings.optional(),
-        }),
-      )
-      .min(1)
-      .max(50),
+    destinations: z.array(destinationSelectionSchema).min(1).max(50),
   })
   .superRefine((value, context) => {
     const keys = value.destinations.map(

@@ -12,6 +12,7 @@ import type {
   StoredReviewRequest,
   StoredPublication,
   WorkspaceDataSnapshot,
+  WritingStyle,
 } from "./domain.ts";
 
 export type WorkspaceDocumentKind = WorkspaceKindValue;
@@ -28,6 +29,7 @@ export interface WorkspaceDocumentMap {
   [WorkspaceKind.ContentPackage]: StoredContentPackage;
   [WorkspaceKind.ReviewRequest]: StoredReviewRequest;
   [WorkspaceKind.Publication]: StoredPublication;
+  [WorkspaceKind.WritingStyle]: WritingStyle;
 }
 
 export interface WorkspaceRepository {
@@ -59,6 +61,7 @@ export async function loadWorkspaceSnapshot(
     publications,
     channelTemplates,
     channelTemplateBuilds,
+    writingStyles,
   ] = await Promise.all([
     repository.list(WorkspaceKind.Automation),
     repository.list(WorkspaceKind.Identity),
@@ -71,6 +74,7 @@ export async function loadWorkspaceSnapshot(
     repository.list(WorkspaceKind.Publication),
     repository.list(WorkspaceKind.ChannelTemplate),
     repository.list(WorkspaceKind.ChannelTemplateBuild),
+    repository.list(WorkspaceKind.WritingStyle),
   ]);
   return {
     automations,
@@ -84,6 +88,7 @@ export async function loadWorkspaceSnapshot(
     publications,
     channelTemplates,
     channelTemplateBuilds,
+    writingStyles,
   };
 }
 
@@ -103,6 +108,7 @@ export class MemoryWorkspaceRepository implements WorkspaceRepository {
       [WorkspaceKind.Publication, initial.publications],
       [WorkspaceKind.ChannelTemplate, initial.channelTemplates],
       [WorkspaceKind.ChannelTemplateBuild, initial.channelTemplateBuilds],
+      [WorkspaceKind.WritingStyle, initial.writingStyles],
     ] as const) {
       for (const value of values ?? [])
         this.documents.set(key(kind, value.id), structuredClone(value));

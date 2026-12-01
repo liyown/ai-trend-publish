@@ -1,9 +1,15 @@
-import { PublicationBatchStatus, PublicationTargetStatus } from "@trendpublish/contracts";
+import {
+  PublicationBatchStatus,
+  PublicationTargetStatus,
+  type WritingStyle,
+} from "@trendpublish/contracts";
 import { verifyContentPackageChecksum } from "#article";
 import type { ChatClient, ImageClient } from "#connectors";
 import { describeUnknown, fingerprint, TaskNeedsAttentionError, type TaskContext } from "#runtime";
 import type { ChannelAdapter } from "./adapter.ts";
+import { adaptContentForWritingStyle } from "./content-adapter.ts";
 import type { ChannelRegistry, PublicationTypeProfile } from "./profile.ts";
+import { resolveWritingStyle, semanticWritingStyleSnapshot } from "./writing-styles.ts";
 import type {
   ChannelAccount,
   PreparedPublication,
@@ -23,6 +29,8 @@ export interface PublicationRunnerOptions {
     destination: PublicationDestination,
     account: ChannelAccount,
   ) => Promise<ImageClient | undefined>;
+  /** 解析自定义写作风格（内置预设自动解析）。 */
+  resolveWritingStyle?: (id: string) => Promise<WritingStyle | null>;
   /** 回执台账：同一内容包+目的地已成功发布时复用回执，避免跨请求重复发布。 */
   lookupReceipt?: (packageId: string, destinationId: string) => Promise<PublishReceipt | undefined>;
 }
@@ -135,19 +143,60 @@ export class PublicationRunner {
     }
     let prepared: PreparedPublication;
     try {
+      const resolvedStyle = await resolveWritingStyle({
+        destination,
+        account,
+        options: { getStyle: this.options.resolveWritingStyle },
+      });
+      let effectivePackage = request.contentPackage;
+      let adaptation: PreparedPublicationInput["adaptation"];
+      if (resolvedStyle) {
+        if (!model) {
+          throw new Error("启用写作风格改写需要可用的对话模型连接");
+        }
+        const styleSnapshot = semanticWritingStyleSnapshot(resolvedStyle.style);
+        const adapted = await task.run(
+          {
+            id: "adapt",
+            version: "1",
+            input: {
+              packageChecksum: request.contentPackage.checksum,
+              writingStyle: styleSnapshot,
+            },
+          },
+          (signal, adaptTask) =>
+            adaptContentForWritingStyle({
+              contentPackage: request.contentPackage,
+              writingStyle: resolvedStyle.style,
+              model,
+              signal,
+              traceId: adaptTask.jobId,
+              taskId: adaptTask.taskId,
+            }),
+        );
+        adaptation = adapted.adaptation;
+        effectivePackage = {
+          ...request.contentPackage,
+          source: adapted.source,
+          document: adapted.document,
+        };
+      }
       const input = await task.run(
         {
           id: "prepare",
           version: adapter.version,
           input: {
             packageChecksum: request.contentPackage.checksum,
+            ...(resolvedStyle
+              ? { writingStyle: semanticWritingStyleSnapshot(resolvedStyle.style) }
+              : {}),
             destination,
             account: semanticAccountSnapshot(account),
             adapter: { id: adapter.id, version: adapter.version },
           },
         },
         async () =>
-          adapter.prepare(request.contentPackage, destination, account, {
+          adapter.prepare(effectivePackage, destination, account, {
             task: task.scope("prepare-internal"),
             model,
             image,
@@ -155,7 +204,7 @@ export class PublicationRunner {
           }),
       );
       prepared = await freezePreparedPublication({
-        input,
+        input: adaptation ? { ...input, adaptation } : input,
         contentPackage: request.contentPackage,
         destination,
         account,

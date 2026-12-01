@@ -13,6 +13,7 @@ import type {
   StoredContentPackage,
   StoredPublication,
   StoredReviewRequest,
+  WritingStyle,
 } from "@trendpublish/contracts";
 import {
   automations,
@@ -29,6 +30,7 @@ import {
   reviewRequests,
   sourceCollections,
   sourceItems,
+  writingStyles,
 } from "./schema.ts";
 
 export function toIdentity(row: typeof identities.$inferSelect): ContentIdentity {
@@ -233,6 +235,20 @@ export function toPublication(row: typeof publications.$inferSelect): StoredPubl
     jobId: row.jobId,
     packageId: row.packageId,
     batch: row.batch,
+    revision: row.revision,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  });
+}
+
+export function toWritingStyle(row: typeof writingStyles.$inferSelect): WritingStyle {
+  return structuredClone({
+    id: row.id,
+    name: row.name,
+    ...(row.description ? { description: row.description } : {}),
+    enabled: row.enabled,
+    ...(row.channel ? { channel: row.channel } : {}),
+    rules: row.rules,
     revision: row.revision,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

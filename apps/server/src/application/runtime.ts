@@ -162,6 +162,7 @@ export async function createLocalApplicationRuntime(
         }
         return undefined;
       },
+      resolveWritingStyle: (id) => workspace.get(WorkspaceKind.WritingStyle, id),
     }),
     events,
     runs,

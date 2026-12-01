@@ -8,15 +8,24 @@ import {
   objectIdParam,
   PublicationLayoutMode,
   saveChannelAccountSchema,
+  saveWritingStyleSchema,
   testChannelAccountSchema,
   WorkspaceKind,
+  WritingStyleMode,
   type ChannelAccount,
   type JsonObject,
+  type WritingStyle,
+  type WritingStyleSelection,
 } from "@trendpublish/contracts";
 import { computeContentAssetChecksum } from "#article";
 import type { SaveConnectionInput } from "#connectors";
 import { createWorkspaceEntity } from "#workspace";
-import { WEIXIN_LAYOUT_TEMPLATE_KIND, parseLayoutSelection } from "#publishing";
+import {
+  WEIXIN_LAYOUT_TEMPLATE_KIND,
+  findBuiltInWritingStyle,
+  listAllWritingStyles,
+  parseLayoutSelection,
+} from "#publishing";
 import { objectStorageUri } from "#storage";
 import { factory, type AppVariables } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
@@ -62,6 +71,7 @@ const createAccount = factory.createHandlers(
     validateChannelConnector(runtime, body.channel, body.connectorId);
     await validatePublisherTools(runtime, body.channel, body.publisher?.toolConnectionIds ?? []);
     await validateStoredLayouts(runtime, body.channel, body.publisher?.layouts ?? {});
+    await validateStoredWritingStyles(runtime, body.publisher?.writingStyles ?? {});
     const id = `account-${crypto.randomUUID()}`;
     const connectionId = `channel-${id}`;
     const connection = await runtime.connectionManager.save({
@@ -87,6 +97,7 @@ const createAccount = factory.createHandlers(
         publisher: {
           toolConnectionIds: body.publisher?.toolConnectionIds ?? [],
           layouts: body.publisher?.layouts,
+          writingStyles: body.publisher?.writingStyles,
         },
       }) as ChannelAccount;
       await runtime.workspace.save(WorkspaceKind.ChannelAccount, channelAccount);
@@ -110,6 +121,7 @@ const updateAccount = factory.createHandlers(
     validateChannelConnector(runtime, body.channel, body.connectorId);
     await validatePublisherTools(runtime, body.channel, body.publisher?.toolConnectionIds ?? []);
     await validateStoredLayouts(runtime, body.channel, body.publisher?.layouts ?? {});
+    await validateStoredWritingStyles(runtime, body.publisher?.writingStyles ?? {});
     const existingConnection = await runtime.connectionManager.get(current.connectionId);
     const switchingConnector = existingConnection?.connectorId !== body.connectorId;
     const connectionId = switchingConnector
@@ -143,6 +155,7 @@ const updateAccount = factory.createHandlers(
           publisher: {
             toolConnectionIds: body.publisher?.toolConnectionIds ?? [],
             layouts: body.publisher?.layouts,
+            writingStyles: body.publisher?.writingStyles,
           },
         },
       );
@@ -295,6 +308,95 @@ const uploadChannelTemplateAsset = factory.createHandlers(async (c) => {
   );
 });
 
+const listWritingStyles = factory.createHandlers(async (c) => {
+  const runtime = await c.var.deps.getRuntime();
+  const { page, pageSize } = parsePage(c.req.queries());
+  const channel = c.req.query("channel")?.trim();
+  const custom = await runtime.workspace.list(WorkspaceKind.WritingStyle);
+  const all = listAllWritingStyles(custom).filter(
+    (style) => !channel || !style.channel || style.channel === channel,
+  );
+  return c.json(paginate(all, page, pageSize));
+});
+
+const createWritingStyle = factory.createHandlers(
+  zValidator("json", saveWritingStyleSchema, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const body = c.req.valid("json");
+    const writingStyle = createWorkspaceEntity({
+      id: `style-${crypto.randomUUID()}`,
+      name: body.name,
+      ...(body.description ? { description: body.description } : {}),
+      enabled: body.enabled,
+      ...(body.channel ? { channel: body.channel } : {}),
+      rules: body.rules,
+    }) as WritingStyle;
+    await runtime.workspace.save(WorkspaceKind.WritingStyle, writingStyle);
+    return c.json({ writingStyle }, 201);
+  },
+);
+
+const updateWritingStyle = factory.createHandlers(
+  zValidator("param", objectIdParam, jsonValidator),
+  zValidator("json", saveWritingStyleSchema, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const id = c.req.valid("param").id;
+    if (findBuiltInWritingStyle(id)) {
+      throw new HttpError("内置写作风格预设不可修改，请复制新建自定义风格", 400);
+    }
+    const body = c.req.valid("json");
+    const writingStyle = await updateWorkspaceDocument(
+      runtime.workspace,
+      WorkspaceKind.WritingStyle,
+      id,
+      {
+        revision: body.revision,
+        name: body.name,
+        ...(body.description ? { description: body.description } : {}),
+        enabled: body.enabled,
+        ...(body.channel ? { channel: body.channel } : {}),
+        rules: body.rules,
+      },
+    );
+    return c.json({ writingStyle });
+  },
+);
+
+const deleteWritingStyle = factory.createHandlers(
+  zValidator("param", objectIdParam, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const id = c.req.valid("param").id;
+    if (findBuiltInWritingStyle(id)) {
+      throw new HttpError("内置写作风格预设不可删除", 400);
+    }
+    const [accounts, plans] = await Promise.all([
+      runtime.workspace.list(WorkspaceKind.ChannelAccount),
+      runtime.workspace.list(WorkspaceKind.ContentPlan),
+    ]);
+    if (
+      accounts.some((account) =>
+        Object.values(account.publisher?.writingStyles ?? {}).some(
+          (selection) => selection.mode === WritingStyleMode.Style && selection.styleId === id,
+        ),
+      ) ||
+      plans.some((plan) =>
+        (plan.publishing?.destinations ?? []).some(
+          (destination) =>
+            destination.writingStyle?.mode === WritingStyleMode.Style &&
+            destination.writingStyle.styleId === id,
+        ),
+      )
+    ) {
+      throw new HttpError("写作风格正在被发布账号或内容方案使用", 409);
+    }
+    await removeWorkspaceDocument(runtime.workspace, WorkspaceKind.WritingStyle, id);
+    return c.json({ success: true });
+  },
+);
+
 export const publishingConfigRoutes = new Hono<{ Variables: AppVariables }>()
   .get("/api/channel-accounts", ...listAccounts)
   .get("/api/channel-accounts/:id", ...getAccount)
@@ -304,7 +406,11 @@ export const publishingConfigRoutes = new Hono<{ Variables: AppVariables }>()
   .delete("/api/channel-accounts/:id", ...deleteAccount)
   .get("/api/channel-templates", ...listChannelTemplates)
   .post("/api/channel-template-assets", ...uploadChannelTemplateAsset)
-  .post("/api/channel-templates/:id/versions/:versionId/activate", ...activateChannelTemplate);
+  .post("/api/channel-templates/:id/versions/:versionId/activate", ...activateChannelTemplate)
+  .get("/api/writing-styles", ...listWritingStyles)
+  .post("/api/writing-styles", ...createWritingStyle)
+  .patch("/api/writing-styles/:id", ...updateWritingStyle)
+  .delete("/api/writing-styles/:id", ...deleteWritingStyle);
 
 const WEIXIN_TEMPLATE_ASSET_MAX_BYTES = 10 * 1024 * 1024;
 
@@ -424,14 +530,34 @@ async function validateStoredLayouts(
     }
     if (!layout || layout.mode !== PublicationLayoutMode.Template) continue;
     const template = await runtime.workspace.get(WorkspaceKind.ChannelTemplate, layout.templateId!);
+    const versionValid = layout.templateVersionId
+      ? template?.versions.some((version) => version.id === layout.templateVersionId)
+      : Boolean(template?.versions.length);
     if (
       !template ||
       !template.enabled ||
       template.channel !== channel ||
       template.publicationType !== publicationType ||
-      !template.versions.some((version) => version.id === layout!.templateVersionId)
+      !versionValid
     ) {
       throw new HttpError("账号默认排版模板不存在、已停用或与发布类型不兼容", 400);
+    }
+  }
+}
+
+async function validateStoredWritingStyles(
+  runtime: Awaited<ReturnType<AppVariables["deps"]["getRuntime"]>>,
+  writingStyles: Record<string, WritingStyleSelection>,
+): Promise<void> {
+  for (const selection of Object.values(writingStyles)) {
+    if (selection.mode !== WritingStyleMode.Style) continue;
+    const styleId = selection.styleId;
+    if (!styleId) throw new HttpError("账号默认写作风格缺少 styleId", 400);
+    const style =
+      findBuiltInWritingStyle(styleId) ??
+      (await runtime.workspace.get(WorkspaceKind.WritingStyle, styleId));
+    if (!style || !style.enabled) {
+      throw new HttpError(`账号默认写作风格不存在或已停用：${styleId}`, 400);
     }
   }
 }

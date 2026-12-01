@@ -12,6 +12,7 @@ import {
   type StoredContentPackage,
   type StoredPublication,
   type StoredReviewRequest,
+  type WritingStyle,
 } from "@trendpublish/contracts";
 import {
   WorkspaceRevisionConflictError,
@@ -35,6 +36,7 @@ import {
   reviewRequests,
   sourceCollections,
   sourceItems,
+  writingStyles,
 } from "./schema.ts";
 import {
   groupBy,
@@ -49,6 +51,7 @@ import {
   toPublication,
   toReviewRequest,
   toSourceCollection,
+  toWritingStyle,
 } from "./workspace-row-mappers.ts";
 
 export class DrizzleWorkspaceRepository implements WorkspaceRepository {
@@ -122,6 +125,9 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
         break;
       case WorkspaceKind.Publication:
         changes = db.delete(publications).where(eq(publications.id, id)).run().changes;
+        break;
+      case WorkspaceKind.WritingStyle:
+        changes = db.delete(writingStyles).where(eq(writingStyles.id, id)).run().changes;
         break;
     }
     return Promise.resolve(changes > 0);
@@ -224,6 +230,13 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
           .orderBy(desc(publications.updatedAt))
           .all()
           .map(toPublication);
+      case WorkspaceKind.WritingStyle:
+        return db
+          .select()
+          .from(writingStyles)
+          .orderBy(desc(writingStyles.updatedAt))
+          .all()
+          .map(toWritingStyle);
     }
   }
 
@@ -298,6 +311,10 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
       case WorkspaceKind.Publication: {
         const row = db.select().from(publications).where(eq(publications.id, id)).get();
         return row ? toPublication(row) : null;
+      }
+      case WorkspaceKind.WritingStyle: {
+        const row = db.select().from(writingStyles).where(eq(writingStyles.id, id)).get();
+        return row ? toWritingStyle(row) : null;
       }
     }
   }
@@ -394,6 +411,14 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
             .select({ revision: publications.revision })
             .from(publications)
             .where(eq(publications.id, id))
+            .get()?.revision ?? null
+        );
+      case WorkspaceKind.WritingStyle:
+        return (
+          tx
+            .select({ revision: writingStyles.revision })
+            .from(writingStyles)
+            .where(eq(writingStyles.id, id))
             .get()?.revision ?? null
         );
     }
@@ -496,7 +521,6 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
           id: value.id,
           name: value.name,
           enabled: value.enabled,
-          templateId: null,
           identityId: value.identityId,
           knowledgeBaseIds: value.knowledgeBaseIds,
           sourceCollectionIds: value.sourceCollectionIds,
@@ -675,6 +699,25 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
         tx.insert(publications)
           .values(row)
           .onConflictDoUpdate({ target: publications.id, set: row })
+          .run();
+        return;
+      }
+      case WorkspaceKind.WritingStyle: {
+        const value = raw as WritingStyle;
+        const row = {
+          id: value.id,
+          name: value.name,
+          description: value.description ?? null,
+          enabled: value.enabled,
+          channel: value.channel ?? null,
+          rules: value.rules,
+          revision: value.revision,
+          createdAt: value.createdAt,
+          updatedAt: value.updatedAt,
+        };
+        tx.insert(writingStyles)
+          .values(row)
+          .onConflictDoUpdate({ target: writingStyles.id, set: row })
           .run();
         return;
       }

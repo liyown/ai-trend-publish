@@ -20,8 +20,9 @@ import type {
   PublicationLayoutSelection,
   SaveChannelAccountPayload,
   WorkspaceSnapshot,
+  WritingStyleSelection,
 } from "#platform/api/types.ts";
-import { PublicationLayoutMode } from "#platform/api/types.ts";
+import { PublicationLayoutMode, WritingStyleMode } from "#platform/api/types.ts";
 
 export function AccountDialog({
   value,
@@ -54,7 +55,7 @@ export function AccountDialog({
     connectorId: "",
     settings: {},
     credentials: {},
-    publisher: { toolConnectionIds: [], layouts: {} },
+    publisher: { toolConnectionIds: [], layouts: {}, writingStyles: {} },
   });
   const [testResult, setTestResult] = useState<{
     success: boolean;
@@ -100,6 +101,7 @@ export function AccountDialog({
             publisher: {
               toolConnectionIds: [],
               layouts: defaultAccountLayouts(workspace, channel?.id),
+              writingStyles: {},
             },
           }
         : {
@@ -113,6 +115,7 @@ export function AccountDialog({
             publisher: {
               toolConnectionIds: value.publisher?.toolConnectionIds ?? [],
               layouts: value.publisher?.layouts ?? defaultAccountLayouts(workspace, value.channel),
+              writingStyles: value.publisher?.writingStyles ?? {},
             },
           },
     );
@@ -419,6 +422,7 @@ export function AccountDialog({
                       publisher: {
                         toolConnectionIds: [...publisherToolConnectionIds, connectionId],
                         layouts: form.publisher?.layouts,
+                        writingStyles: form.publisher?.writingStyles,
                       },
                     })
                   }
@@ -430,6 +434,7 @@ export function AccountDialog({
                           (id) => id !== connectionId,
                         ),
                         layouts: form.publisher?.layouts,
+                        writingStyles: form.publisher?.writingStyles,
                       },
                     })
                   }
@@ -442,16 +447,18 @@ export function AccountDialog({
               </FormField>
             ) : null}
             {step === 3 ? (
-              <AccountLayoutDefaults
+              <AccountPresentationDefaults
                 workspace={workspace}
                 channel={form.channel}
-                value={form.publisher?.layouts ?? {}}
-                onChange={(layouts) =>
+                layouts={form.publisher?.layouts ?? {}}
+                writingStyles={form.publisher?.writingStyles ?? {}}
+                onChange={({ layouts, writingStyles }) =>
                   updateForm({
                     ...form,
                     publisher: {
                       toolConnectionIds: form.publisher?.toolConnectionIds ?? [],
                       layouts,
+                      writingStyles,
                     },
                   })
                 }
@@ -535,28 +542,37 @@ export function AccountDialog({
   );
 }
 
-function AccountLayoutDefaults({
+function AccountPresentationDefaults({
   workspace,
   channel,
-  value,
+  layouts,
+  writingStyles,
   onChange,
 }: {
   workspace: WorkspaceSnapshot | undefined;
   channel: string;
-  value: Record<string, PublicationLayoutSelection>;
-  onChange(value: Record<string, PublicationLayoutSelection>): void;
+  layouts: Record<string, PublicationLayoutSelection>;
+  writingStyles: Record<string, WritingStyleSelection>;
+  onChange(value: {
+    layouts: Record<string, PublicationLayoutSelection>;
+    writingStyles: Record<string, WritingStyleSelection>;
+  }): void;
 }) {
   const navigate = useNavigate();
   const profiles = (workspace?.publicationTypeProfiles ?? []).filter(
-    (profile) => profile.channel === channel && profile.layout,
+    (profile) => profile.channel === channel,
+  );
+  const availableStyles = (workspace?.writingStyles ?? []).filter(
+    (style) => style.enabled && (!style.channel || style.channel === channel),
   );
   if (!profiles.length) {
-    return <p className="text-sm text-[var(--muted-strong)]">该渠道没有可配置的排版策略。</p>;
+    return <p className="text-sm text-[var(--muted-strong)]">该渠道没有可配置的发布类型。</p>;
   }
   return (
     <div className="divide-y divide-[var(--border)] border-y border-[var(--border)]">
       {profiles.map((profile) => {
-        const layout = value[profile.type] ?? { mode: PublicationLayoutMode.Adaptive };
+        const layout = layouts[profile.type] ?? { mode: PublicationLayoutMode.Adaptive };
+        const writingStyle = writingStyles[profile.type] ?? { mode: WritingStyleMode.None };
         const templates = (workspace?.channelTemplates ?? []).filter(
           (template) =>
             template.enabled &&
@@ -564,65 +580,123 @@ function AccountLayoutDefaults({
             template.publicationType === profile.type &&
             template.templateKind === profile.layout?.templateKind,
         );
-        const templateValue =
-          layout.templateId && layout.templateVersionId
+        const templateValue = layout.templateId
+          ? layout.templateVersionId
             ? `${layout.templateId}:${layout.templateVersionId}`
-            : "";
-        const update = (next: PublicationLayoutSelection) =>
-          onChange({ ...value, [profile.type]: next });
+            : `${layout.templateId}:active`
+          : "";
+        const updateLayout = (next: PublicationLayoutSelection) =>
+          onChange({ layouts: { ...layouts, [profile.type]: next }, writingStyles });
+        const updateStyle = (next: WritingStyleSelection) =>
+          onChange({ layouts, writingStyles: { ...writingStyles, [profile.type]: next } });
         return (
           <section key={profile.type} className="grid gap-3 py-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h4 className="text-sm font-medium text-[var(--ink)]">{profile.name}</h4>
                 <p className="mt-0.5 text-xs text-[var(--muted-strong)]">
-                  内容方案选择“跟随账号”时使用此策略。
+                  内容方案选择“跟随账号”时默认使用这里的写作风格与排版模板。
                 </p>
               </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() =>
-                  navigate({
-                    to: "/publishing/templates",
-                    search: { channel, publicationType: profile.type, page: 1 },
-                  })
-                }
-              >
-                <LayoutTemplate className="size-4" />
-                管理模板
-              </Button>
+              {profile.layout ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    navigate({
+                      to: "/publishing/templates",
+                      search: { channel, publicationType: profile.type, page: 1 },
+                    })
+                  }
+                >
+                  <LayoutTemplate className="size-4" />
+                  管理排版模板
+                </Button>
+              ) : null}
             </div>
-            <NativeSelect
-              value={
-                layout.mode === PublicationLayoutMode.Inherit
-                  ? PublicationLayoutMode.Adaptive
-                  : layout.mode
-              }
-              onChange={(event) =>
-                update({ mode: event.target.value as PublicationLayoutSelection["mode"] })
-              }
-            >
-              <option value={PublicationLayoutMode.Adaptive}>自适应</option>
-              <option value={PublicationLayoutMode.Template}>固定模板</option>
-            </NativeSelect>
-            {layout.mode === PublicationLayoutMode.Template ? (
+            <FormField label="默认写作风格">
               <NativeSelect
-                value={templateValue}
+                value={
+                  writingStyle.mode === WritingStyleMode.Style && writingStyle.styleId
+                    ? writingStyle.styleId
+                    : ""
+                }
                 onChange={(event) => {
-                  const [templateId, templateVersionId] = event.target.value.split(":");
-                  update({ ...layout, templateId, templateVersionId });
+                  const styleId = event.target.value;
+                  updateStyle(
+                    styleId
+                      ? { mode: WritingStyleMode.Style, styleId }
+                      : { mode: WritingStyleMode.None },
+                  );
                 }}
               >
-                <option value="">请选择具体模板版本</option>
-                {templates.flatMap((template) =>
-                  template.versions.map((version) => (
-                    <option key={version.id} value={`${template.id}:${version.id}`}>
-                      {template.name} v{version.version}
-                    </option>
-                  )),
-                )}
+                <option value="">不改写（直接使用主稿）</option>
+                {availableStyles.map((style) => (
+                  <option key={style.id} value={style.id}>
+                    {style.name}
+                    {style.builtIn ? "（内置）" : ""}
+                  </option>
+                ))}
               </NativeSelect>
+            </FormField>
+            {profile.layout ? (
+              <div className="grid gap-2">
+                <FormField label="默认排版策略">
+                  <NativeSelect
+                    value={
+                      layout.mode === PublicationLayoutMode.Inherit
+                        ? PublicationLayoutMode.Adaptive
+                        : layout.mode
+                    }
+                    onChange={(event) =>
+                      updateLayout({
+                        mode: event.target.value as PublicationLayoutSelection["mode"],
+                      })
+                    }
+                  >
+                    <option value={PublicationLayoutMode.Adaptive}>自适应</option>
+                    <option value={PublicationLayoutMode.Template}>指定排版模板</option>
+                  </NativeSelect>
+                </FormField>
+                {layout.mode === PublicationLayoutMode.Template ? (
+                  <NativeSelect
+                    value={templateValue}
+                    onChange={(event) => {
+                      const raw = event.target.value;
+                      if (!raw) {
+                        updateLayout({ mode: PublicationLayoutMode.Template });
+                        return;
+                      }
+                      const [templateId, versionToken] = raw.split(":");
+                      updateLayout({
+                        mode: PublicationLayoutMode.Template,
+                        templateId,
+                        ...(versionToken && versionToken !== "active"
+                          ? { templateVersionId: versionToken }
+                          : {}),
+                      });
+                    }}
+                  >
+                    <option value="">请选择排版模板</option>
+                    {templates.flatMap((template) => {
+                      const activeVersion =
+                        template.versions.find((item) => item.id === template.activeVersionId) ??
+                        template.versions.at(-1);
+                      return [
+                        <option key={`${template.id}:active`} value={`${template.id}:active`}>
+                          {template.name}（跟随激活版本
+                          {activeVersion ? ` · 当前 v${activeVersion.version}` : ""}）
+                        </option>,
+                        ...template.versions.map((version) => (
+                          <option key={version.id} value={`${template.id}:${version.id}`}>
+                            {template.name} · 锁定 v{version.version}
+                          </option>
+                        )),
+                      ];
+                    })}
+                  </NativeSelect>
+                ) : null}
+              </div>
             ) : null}
           </section>
         );

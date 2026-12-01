@@ -10,6 +10,7 @@ import {
   Newspaper,
   LibraryBig,
   PackageOpen,
+  PenLine,
   RadioTower,
   Settings,
 } from "lucide-react";
@@ -22,6 +23,7 @@ export type DashboardRoute =
   | "/sources"
   | "/content-plans"
   | "/publishing"
+  | "/publishing/styles"
   | "/publishing/templates"
   | "/jobs"
   | "/library"
@@ -126,10 +128,17 @@ export const navDomains = [
         icon: RadioTower,
       },
       {
+        to: "/publishing/styles",
+        label: "写作风格",
+        description: "平台语感与结构",
+        detail: "维护内置与自定义写作风格，在发布阶段按目标平台受控改写并保留证据引用。",
+        icon: PenLine,
+      },
+      {
         to: "/publishing/templates",
-        label: "模板",
-        description: "渠道专用排版",
-        detail: "按渠道维护不可变模板版本与发布排版规则。",
+        label: "排版模板",
+        description: "渠道视觉布局",
+        detail: "按渠道维护不可变排版模板版本与发布视觉规则。",
         icon: LayoutTemplate,
         activePrefixes: ["/publishing/channels/"],
       },

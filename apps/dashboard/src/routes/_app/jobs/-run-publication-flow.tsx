@@ -279,13 +279,25 @@ export function ChannelPreviewDialog({
           />
         )
       ) : preview?.body.format === "html" ? (
-        <iframe
-          title={`${preview.title}微信 HTML 预览`}
-          sandbox=""
-          referrerPolicy="no-referrer"
-          srcDoc={channelPreviewDocument(preview.body.content)}
-          className="h-[min(680px,70dvh)] w-full rounded-[var(--radius-sm)] border border-[var(--border)] bg-white"
-        />
+        <div className="grid gap-3">
+          {preview.adaptation ? (
+            <details className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-xs">
+              <summary className="cursor-pointer font-medium text-[var(--ink)]">
+                已按写作风格「{preview.adaptation.styleName}」改写（点击查看改写文案）
+              </summary>
+              <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words font-sans text-xs leading-5 text-[var(--muted-strong)]">
+                {preview.adaptation.bodyMarkdown}
+              </pre>
+            </details>
+          ) : null}
+          <iframe
+            title={`${preview.title}微信 HTML 预览`}
+            sandbox=""
+            referrerPolicy="no-referrer"
+            srcDoc={channelPreviewDocument(preview.body.content)}
+            className="h-[min(680px,70dvh)] w-full rounded-[var(--radius-sm)] border border-[var(--border)] bg-white"
+          />
+        </div>
       ) : (
         <EmptyState title="没有 HTML 预览" description="该渠道准备结果不是 HTML 格式。" />
       )}

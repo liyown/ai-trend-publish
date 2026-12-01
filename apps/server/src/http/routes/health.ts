@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { WorkspaceKind, type WorkspaceSnapshot } from "@trendpublish/contracts";
 import { CONTENT_STRATEGIES } from "#article/application";
+import { listAllWritingStyles } from "#publishing";
 import { factory, type AppVariables } from "../deps.ts";
 
 const health = factory.createHandlers(async (c) => {
@@ -42,6 +43,7 @@ const workspace = factory.createHandlers(async (c) => {
     storedChannelAccounts,
     channelTemplates,
     channelTemplateBuilds,
+    customWritingStyles,
     jobs,
     connections,
   ] = await Promise.all([
@@ -53,6 +55,7 @@ const workspace = factory.createHandlers(async (c) => {
     runtime.workspace.list(WorkspaceKind.ChannelAccount),
     runtime.workspace.list(WorkspaceKind.ChannelTemplate),
     runtime.workspace.list(WorkspaceKind.ChannelTemplateBuild),
+    runtime.workspace.list(WorkspaceKind.WritingStyle),
     runtime.jobs.list(undefined, 100),
     runtime.connectionManager.list(),
   ]);
@@ -82,6 +85,7 @@ const workspace = factory.createHandlers(async (c) => {
     publications: [],
     channelTemplates,
     channelTemplateBuilds,
+    writingStyles: listAllWritingStyles(customWritingStyles),
     jobs,
     connections: connections.filter(
       (connection) => connection.metadata["managedBy"] !== "channel-account",

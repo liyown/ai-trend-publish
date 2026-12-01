@@ -233,6 +233,73 @@ test("publisher tool resolution failure only fails its destination", async () =>
   });
 });
 
+test("writing style adaptation runs checkpointed before prepare and skips when none", async () => {
+  let adaptModelCalls = 0;
+  const preparedTitles = new Map<string, string>();
+  const adapter: ChannelAdapter = {
+    id: "test-channel-adapter",
+    version: "1",
+    channel: "test",
+    publicationType: "article",
+    async prepare(contentPackage, destination) {
+      preparedTitles.set(destination.id, contentPackage.document.title);
+      return {
+        title: contentPackage.document.title,
+        digest: contentPackage.document.digest,
+        body: { format: "html", content: `<p>${contentPackage.document.title}</p>` },
+        assets: contentPackage.assets,
+      };
+    },
+    async publish(_prepared, _account, context) {
+      return { status: "succeeded", publishedAt: context.now().toISOString() };
+    },
+  };
+  const store = new MemoryTaskStore();
+  const service = new PublicationRunner(testRegistry(adapter), {
+    resolveModel: async () => ({
+      async complete() {
+        adaptModelCalls += 1;
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: "adapt-call",
+              name: "submit_adapted_content",
+              arguments: JSON.stringify({
+                title: "小红书改写版标题",
+                digest: "改写摘要",
+                bodyMarkdown: "改写后的口语正文。",
+              }),
+            },
+          ],
+        };
+      },
+    }),
+  });
+  const request = await publicationRequest();
+  request.destinations = request.destinations.slice(0, 2);
+  request.accounts = request.accounts.slice(0, 2);
+  request.destinations[0]!.writingStyle = { mode: "style", styleId: "preset:xiaohongshu-card" };
+  request.destinations[1]!.writingStyle = { mode: "none" };
+
+  const result = await service.publish(request, new TaskRunner(store).forJob("publish-adapt"));
+
+  expect(result.status).toBe("succeeded");
+  expect(adaptModelCalls).toBe(1);
+  expect(preparedTitles.get("target-a")).toBe("小红书改写版标题");
+  expect(preparedTitles.get("target-b")).toBe("标题");
+  expect(result.destinations[0]?.prepared?.adaptation).toMatchObject({
+    styleId: "preset:xiaohongshu-card",
+    styleName: "小红书口语图文",
+    title: "小红书改写版标题",
+  });
+  expect(result.destinations[1]?.prepared?.adaptation).toBeUndefined();
+
+  // Re-running with same TaskStore replays the checkpointed adaptation without calling model again.
+  await service.publish(request, new TaskRunner(store).forJob("publish-adapt"));
+  expect(adaptModelCalls).toBe(1);
+});
+
 function fakeAdapter(
   calls: Map<string, number>,
   behavior: Record<string, "fail-once" | "unknown">,

@@ -127,8 +127,8 @@ export function ChannelTemplatesPage({
         <p className="py-8 text-sm text-[var(--muted-strong)]">该渠道没有可配置的排版模板。</p>
       ) : (
         <EntityList
-          title={`${channelDefinition?.name ?? channel} · ${profile?.name ?? publicationType}模板`}
-          description="模板版本不可变；内容方案会固定具体版本，不会随激活版本静默变化。"
+          title={`${channelDefinition?.name ?? channel} · ${profile?.name ?? publicationType}排版模板`}
+          description="模板版本不可变；账号和内容方案可默认跟随激活版本，也可按需锁定具体版本。"
           compact
           summary={`共 ${templates.data?.total ?? 0} 个模板`}
           action={

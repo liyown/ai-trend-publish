@@ -26,6 +26,8 @@ import type {
   RunRecord,
   RunSession,
   WorkspaceJson,
+  WritingStyleRules,
+  WritingStyleSelection,
 } from "@trendpublish/contracts";
 import type { RequestOverrides } from "#connectors";
 import type { TaskRecord } from "#runtime";
@@ -147,7 +149,6 @@ export const contentPlans = sqliteTable(
     id: text("id").primaryKey(),
     name: text("name").notNull(),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
-    templateId: text("template_id"),
     identityId: text("identity_id").notNull(),
     knowledgeBaseIds: text("knowledge_base_ids", { mode: "json" }).$type<string[]>().notNull(),
     sourceCollectionIds: text("source_collection_ids", { mode: "json" })
@@ -185,6 +186,7 @@ export const channelAccounts = sqliteTable(
     publisher: text("publisher", { mode: "json" }).$type<{
       toolConnectionIds: string[];
       layouts?: Record<string, PublicationLayoutSelection>;
+      writingStyles?: Record<string, WritingStyleSelection>;
     }>(),
     revision: integer("revision").notNull(),
     createdAt: text("created_at").notNull(),
@@ -193,6 +195,25 @@ export const channelAccounts = sqliteTable(
   (table) => [
     index("idx_channel_accounts_updated").on(table.updatedAt),
     index("idx_channel_accounts_channel").on(table.channel),
+  ],
+);
+
+export const writingStyles = sqliteTable(
+  "writing_styles",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    description: text("description"),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    channel: text("channel"),
+    rules: text("rules", { mode: "json" }).$type<WritingStyleRules>().notNull(),
+    revision: integer("revision").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    index("idx_writing_styles_updated").on(table.updatedAt),
+    index("idx_writing_styles_channel").on(table.channel),
   ],
 );
 

@@ -42,7 +42,8 @@ export async function resolvePublicationLayout(input: {
   manualLayout?: PublicationLayoutSelection;
   options: PublicationLayoutResolverOptions;
 }): Promise<ResolvedPublicationLayout> {
-  const destinationLayout = parseLayoutSelection(input.destination.options?.["layout"]);
+  const destinationLayout =
+    input.destination.layout ?? parseLayoutSelection(input.destination.options?.["layout"]);
   const accountLayout = input.account.publisher?.layouts?.[input.destination.publicationType];
   const selected = firstConcreteLayout([
     input.manualLayout ? { layout: input.manualLayout, source: "manual" as const } : undefined,
@@ -74,8 +75,8 @@ export async function resolvePublicationLayout(input: {
   if (layout.mode !== PublicationLayoutMode.Template) {
     throw new Error("继承排版策略没有解析到账号、内容方案或渠道默认值");
   }
-  if (!layout.templateId || !layout.templateVersionId) {
-    throw new Error("固定模板必须保存 templateId 和 templateVersionId");
+  if (!layout.templateId) {
+    throw new Error("固定模板必须保存 templateId");
   }
   const template = await input.options.getTemplate(layout.templateId);
   if (!template || !template.enabled) throw new Error("排版模板不存在或已停用");
@@ -88,7 +89,10 @@ export async function resolvePublicationLayout(input: {
   if (template.templateKind !== WEIXIN_LAYOUT_TEMPLATE_KIND) {
     throw new Error(`微信图文不支持模板类型 ${template.templateKind}`);
   }
-  const version = template.versions.find((item) => item.id === layout.templateVersionId);
+  const resolvedVersionId =
+    layout.templateVersionId ?? template.activeVersionId ?? template.versions.at(-1)?.id;
+  if (!resolvedVersionId) throw new Error("排版模板尚未保存任何可用版本");
+  const version = template.versions.find((item) => item.id === resolvedVersionId);
   if (!version) throw new Error("固定模板版本不存在");
   if (version.compilerVersion !== WEIXIN_LAYOUT_COMPILER_VERSION) {
     throw new Error("固定模板版本与当前微信编译器不兼容");
@@ -109,7 +113,7 @@ export async function resolvePublicationLayout(input: {
   const dsl =
     outputMode === "prompt_with_dsl" ? parseWeixinLayoutDsl(version.artifact.dsl) : undefined;
   return {
-    selection: structuredClone(layout),
+    selection: { ...structuredClone(layout), templateVersionId: version.id },
     source,
     outputMode,
     prompt,
@@ -135,11 +139,8 @@ export function parseLayoutSelection(value: unknown): PublicationLayoutSelection
     selection.templateId = requiredText(value.templateId, "模板 ID");
   if (value.templateVersionId !== undefined)
     selection.templateVersionId = requiredText(value.templateVersionId, "模板版本 ID");
-  if (
-    selection.mode === PublicationLayoutMode.Template &&
-    (!selection.templateId || !selection.templateVersionId)
-  ) {
-    throw new Error("固定模板必须选择具体版本");
+  if (selection.mode === PublicationLayoutMode.Template && !selection.templateId) {
+    throw new Error("固定模板必须选择模板");
   }
   return selection;
 }

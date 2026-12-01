@@ -24,6 +24,7 @@ import { Route as AppSourcesRouteImport } from "./routes/_app/sources";
 import { Route as AppWorkspaceRouteImport } from "./routes/_app/workspace";
 import { Route as AppContentPlansNewRouteImport } from "./routes/_app/content-plans_.new";
 import { Route as AppJobsRunIdRouteImport } from "./routes/_app/jobs_.$runId";
+import { Route as AppPublishingStylesRouteImport } from "./routes/_app/publishing_.styles";
 import { Route as AppPublishingTemplatesRouteImport } from "./routes/_app/publishing_.templates";
 import { Route as AppContentPlansPlanIdEditRouteImport } from "./routes/_app/content-plans_.$planId.edit";
 import { Route as AppPublishingTemplatesSessionsSessionIdRouteImport } from "./routes/_app/publishing_.templates_.sessions.$sessionId";
@@ -103,6 +104,11 @@ const AppJobsRunIdRoute = AppJobsRunIdRouteImport.update({
   path: "/jobs/$runId",
   getParentRoute: () => AppRoute,
 } as any);
+const AppPublishingStylesRoute = AppPublishingStylesRouteImport.update({
+  id: "/publishing_/styles",
+  path: "/publishing/styles",
+  getParentRoute: () => AppRoute,
+} as any);
 const AppPublishingTemplatesRoute = AppPublishingTemplatesRouteImport.update({
   id: "/publishing_/templates",
   path: "/publishing/templates",
@@ -142,6 +148,7 @@ export interface FileRoutesByFullPath {
   "/workspace": typeof AppWorkspaceRoute;
   "/content-plans/new": typeof AppContentPlansNewRoute;
   "/jobs/$runId": typeof AppJobsRunIdRoute;
+  "/publishing/styles": typeof AppPublishingStylesRoute;
   "/publishing/templates": typeof AppPublishingTemplatesRoute;
   "/content-plans/$planId/edit": typeof AppContentPlansPlanIdEditRoute;
   "/publishing/templates/sessions/$sessionId": typeof AppPublishingTemplatesSessionsSessionIdRoute;
@@ -162,6 +169,7 @@ export interface FileRoutesByTo {
   "/workspace": typeof AppWorkspaceRoute;
   "/content-plans/new": typeof AppContentPlansNewRoute;
   "/jobs/$runId": typeof AppJobsRunIdRoute;
+  "/publishing/styles": typeof AppPublishingStylesRoute;
   "/publishing/templates": typeof AppPublishingTemplatesRoute;
   "/content-plans/$planId/edit": typeof AppContentPlansPlanIdEditRoute;
   "/publishing/templates/sessions/$sessionId": typeof AppPublishingTemplatesSessionsSessionIdRoute;
@@ -184,6 +192,7 @@ export interface FileRoutesById {
   "/_app/workspace": typeof AppWorkspaceRoute;
   "/_app/content-plans_/new": typeof AppContentPlansNewRoute;
   "/_app/jobs_/$runId": typeof AppJobsRunIdRoute;
+  "/_app/publishing_/styles": typeof AppPublishingStylesRoute;
   "/_app/publishing_/templates": typeof AppPublishingTemplatesRoute;
   "/_app/content-plans_/$planId/edit": typeof AppContentPlansPlanIdEditRoute;
   "/_app/publishing_/templates_/sessions/$sessionId": typeof AppPublishingTemplatesSessionsSessionIdRoute;
@@ -206,6 +215,7 @@ export interface FileRouteTypes {
     | "/workspace"
     | "/content-plans/new"
     | "/jobs/$runId"
+    | "/publishing/styles"
     | "/publishing/templates"
     | "/content-plans/$planId/edit"
     | "/publishing/templates/sessions/$sessionId"
@@ -226,6 +236,7 @@ export interface FileRouteTypes {
     | "/workspace"
     | "/content-plans/new"
     | "/jobs/$runId"
+    | "/publishing/styles"
     | "/publishing/templates"
     | "/content-plans/$planId/edit"
     | "/publishing/templates/sessions/$sessionId"
@@ -247,6 +258,7 @@ export interface FileRouteTypes {
     | "/_app/workspace"
     | "/_app/content-plans_/new"
     | "/_app/jobs_/$runId"
+    | "/_app/publishing_/styles"
     | "/_app/publishing_/templates"
     | "/_app/content-plans_/$planId/edit"
     | "/_app/publishing_/templates_/sessions/$sessionId"
@@ -365,6 +377,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof AppJobsRunIdRouteImport;
       parentRoute: typeof AppRoute;
     };
+    "/_app/publishing_/styles": {
+      id: "/_app/publishing_/styles";
+      path: "/publishing/styles";
+      fullPath: "/publishing/styles";
+      preLoaderRoute: typeof AppPublishingStylesRouteImport;
+      parentRoute: typeof AppRoute;
+    };
     "/_app/publishing_/templates": {
       id: "/_app/publishing_/templates";
       path: "/publishing/templates";
@@ -410,6 +429,7 @@ interface AppRouteChildren {
   AppWorkspaceRoute: typeof AppWorkspaceRoute;
   AppContentPlansNewRoute: typeof AppContentPlansNewRoute;
   AppJobsRunIdRoute: typeof AppJobsRunIdRoute;
+  AppPublishingStylesRoute: typeof AppPublishingStylesRoute;
   AppPublishingTemplatesRoute: typeof AppPublishingTemplatesRoute;
   AppContentPlansPlanIdEditRoute: typeof AppContentPlansPlanIdEditRoute;
   AppPublishingTemplatesSessionsSessionIdRoute: typeof AppPublishingTemplatesSessionsSessionIdRoute;
@@ -430,6 +450,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppWorkspaceRoute: AppWorkspaceRoute,
   AppContentPlansNewRoute: AppContentPlansNewRoute,
   AppJobsRunIdRoute: AppJobsRunIdRoute,
+  AppPublishingStylesRoute: AppPublishingStylesRoute,
   AppPublishingTemplatesRoute: AppPublishingTemplatesRoute,
   AppContentPlansPlanIdEditRoute: AppContentPlansPlanIdEditRoute,
   AppPublishingTemplatesSessionsSessionIdRoute:

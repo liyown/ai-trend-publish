@@ -6,7 +6,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "vitest";
-import { assertEquals } from "@trendpublish/core/test";
+import { assertEquals } from "#shared/test";
 import { buildLocalDashboardApp } from "./server.ts";
 
 test("local dashboard app returns built index.html for refreshed SPA routes", async () => {

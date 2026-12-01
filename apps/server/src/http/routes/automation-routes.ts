@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { WorkspaceKind } from "@trendpublish/contracts";
-import { type Automation, createWorkspaceEntity } from "@trendpublish/core/workspace";
+import { type Automation, createWorkspaceEntity } from "#workspace";
 import { type AppVariables, factory } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
 import { objectIdParam, saveAutomationSchema } from "../schemas/studio.ts";

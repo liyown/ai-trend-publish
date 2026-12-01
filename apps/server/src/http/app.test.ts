@@ -7,7 +7,7 @@ import {
   MemoryCredentialStore,
   createBuiltInConnectorRegistry,
   type ChatClient,
-} from "@trendpublish/connectors";
+} from "#connectors";
 import {
   ChannelId,
   ChatArtifactPreviewStage,
@@ -17,8 +17,8 @@ import {
   WorkspaceKind,
   type JsonObject,
 } from "@trendpublish/contracts";
-import { assert, assertEquals } from "@trendpublish/core/test";
-import { createWorkspaceEntity, MemoryWorkspaceRepository } from "@trendpublish/core/workspace";
+import { assert, assertEquals } from "#shared/test";
+import { createWorkspaceEntity, MemoryWorkspaceRepository } from "#workspace";
 import {
   EventedJobStore,
   MemoryJobStore,
@@ -29,24 +29,24 @@ import {
   createJob,
   finishJob,
   startJob,
-} from "@trendpublish/runtime";
+} from "#runtime";
 import { createHttpApp } from "./app.ts";
-import { InProcessBackgroundTasks } from "@trendpublish/core/application";
+import { InProcessBackgroundTasks } from "#shared/background-tasks";
 import {
   ChannelRegistry,
   WEIXIN_ARTICLE_PROFILE,
   WEIXIN_CHANNEL_DEFINITION,
   type ChannelAdapter,
-} from "@trendpublish/publishing";
+} from "#publishing";
 import type { ApplicationRuntime } from "../application/runtime.ts";
 import type { AppVariables, HttpDeps } from "./deps.ts";
-import { MemoryObjectStorage, parseObjectStorageUri } from "@trendpublish/storage";
+import { MemoryObjectStorage, parseObjectStorageUri } from "#storage";
 import {
   ChatbotApplication,
   ChatbotProfileRegistry,
+  MemoryChatStore,
   type ChatbotProfile,
-} from "../application/chatbot.ts";
-import { MemoryChatStore } from "../application/chatbot-store.ts";
+} from "#chatbot";
 
 const API_KEY = "test-key-12345";
 

@@ -1,5 +1,5 @@
-import { initializeAppConfig } from "@trendpublish/core/config";
-import { Logger, LogLevel } from "@trendpublish/core/logging";
+import { initializeAppConfig } from "#shared/config";
+import { Logger, LogLevel } from "#shared/logging";
 import startServer from "./server.ts";
 async function bootstrap() {
   const config = initializeAppConfig();

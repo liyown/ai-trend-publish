@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { WorkspaceKind, type WorkspaceSnapshot } from "@trendpublish/contracts";
-import { CONTENT_PLAN_TEMPLATES } from "@trendpublish/article/application";
+import { CONTENT_PLAN_TEMPLATES } from "#article/application";
 import { factory, type AppVariables } from "../deps.ts";
 
 const health = factory.createHandlers(async (c) => {

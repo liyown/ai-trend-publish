@@ -12,10 +12,10 @@ import {
   type RunActivity,
   type RunSession,
 } from "@trendpublish/contracts";
-import type { JobRecord, RuntimeEvent } from "@trendpublish/runtime";
-import type { PublishContentInput } from "@trendpublish/core/application";
-import { encodeContentDataUri } from "@trendpublish/article";
-import { parseObjectStorageUri, type ObjectStorageReader } from "@trendpublish/storage";
+import type { JobRecord, RuntimeEvent } from "#runtime";
+import type { PublishContentInput } from "#publishing";
+import { encodeContentDataUri } from "#article";
+import { parseObjectStorageUri, type ObjectStorageReader } from "#storage";
 import { type AppVariables, factory } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
 import { paginate, parsePage } from "./workspace-route-helpers.ts";

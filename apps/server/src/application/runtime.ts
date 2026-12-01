@@ -6,28 +6,25 @@ import {
   WeixinCapability,
   createBuiltInConnectorRegistry,
   describeConnectorError,
-} from "@trendpublish/connectors";
+} from "#connectors";
+import { AutomationApplication } from "#automation";
 import {
-  AutomationApplication,
-  PublishingApplication,
   InProcessBackgroundTasks,
   recoverBackgroundJobs,
   type BackgroundTasks,
-} from "@trendpublish/core/application";
-import {
-  ArticleApplication,
-  WorkspaceContentPlanResolver,
-} from "@trendpublish/article/application";
-import type { WorkspaceRepository } from "@trendpublish/core/workspace";
+} from "#shared/background-tasks";
+import { ArticleApplication, WorkspaceContentPlanResolver } from "#article/application";
+import type { WorkspaceRepository } from "#workspace";
 import { JobType, WorkspaceKind } from "@trendpublish/contracts";
 import {
   ChannelRegistry,
   FetchPublicationAssetLoader,
   PublicationRunner,
+  PublishingApplication,
   WeixinChannelAdapter,
   WEIXIN_ARTICLE_PROFILE,
   WEIXIN_CHANNEL_DEFINITION,
-} from "@trendpublish/publishing";
+} from "#publishing";
 import {
   EventedJobStore,
   RuntimeEventHub,
@@ -35,8 +32,8 @@ import {
   type RuntimeEventSource,
   RunManager,
   type TaskStore,
-} from "@trendpublish/runtime";
-import type { ObjectStorage } from "@trendpublish/storage";
+} from "#runtime";
+import type { ObjectStorage } from "#storage";
 import {
   SQLiteStateStore,
   asChatStore,
@@ -46,11 +43,11 @@ import {
   asTaskStore,
   asRunStore,
 } from "../platform/local/sqlite-state-store.ts";
-import { ChatbotApplication, ChatbotProfileRegistry } from "./chatbot.ts";
-import { createWeixinTemplateChatbotProfile } from "./weixin-template-chatbot-profile.ts";
-import { migratePublishingModel } from "./publishing-model-migration.ts";
-import { migrateRunRecords } from "./run-record-migration.ts";
-import { migrateChannelTemplates } from "./channel-template-migration.ts";
+import {
+  ChatbotApplication,
+  ChatbotProfileRegistry,
+  createWeixinTemplateChatbotProfile,
+} from "#chatbot";
 
 export interface ApplicationRuntime {
   workspace: WorkspaceRepository;
@@ -190,9 +187,6 @@ export async function createLocalApplicationRuntime(
     objects,
     chatbots,
   };
-  await migratePublishingModel(runtime);
-  await migrateChannelTemplates(runtime);
-  await migrateRunRecords(runtime);
   await recoverBackgroundJobs({
     jobs,
     background,
@@ -210,7 +204,7 @@ export function connectorEventObserver(events: RuntimeEventSource) {
   return {
     onOperationStart(
       event: Parameters<
-        NonNullable<import("@trendpublish/connectors").ConnectorObserver["onOperationStart"]>
+        NonNullable<import("#connectors").ConnectorObserver["onOperationStart"]>
       >[0],
     ) {
       events.publish({
@@ -221,9 +215,7 @@ export function connectorEventObserver(events: RuntimeEventSource) {
       });
     },
     onOperationEnd(
-      event: Parameters<
-        NonNullable<import("@trendpublish/connectors").ConnectorObserver["onOperationEnd"]>
-      >[0],
+      event: Parameters<NonNullable<import("#connectors").ConnectorObserver["onOperationEnd"]>>[0],
     ) {
       events.publish({
         type: "connector.operation.completed",

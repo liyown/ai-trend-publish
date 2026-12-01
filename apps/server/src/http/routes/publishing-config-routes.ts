@@ -7,11 +7,11 @@ import {
   type ChannelAccount,
   type JsonObject,
 } from "@trendpublish/contracts";
-import { computeContentAssetChecksum } from "@trendpublish/article";
-import type { SaveConnectionInput } from "@trendpublish/connectors";
-import { createWorkspaceEntity } from "@trendpublish/core/workspace";
-import { WEIXIN_LAYOUT_TEMPLATE_KIND, parseLayoutSelection } from "@trendpublish/publishing";
-import { objectStorageUri } from "@trendpublish/storage";
+import { computeContentAssetChecksum } from "#article";
+import type { SaveConnectionInput } from "#connectors";
+import { createWorkspaceEntity } from "#workspace";
+import { WEIXIN_LAYOUT_TEMPLATE_KIND, parseLayoutSelection } from "#publishing";
+import { objectStorageUri } from "#storage";
 import { factory, type AppVariables } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
 import {

@@ -1,5 +1,5 @@
 import { factory } from "../deps.ts";
-import { Logger } from "@trendpublish/core/logging";
+import { Logger } from "#shared/logging";
 
 const logger = new Logger("http-request");
 

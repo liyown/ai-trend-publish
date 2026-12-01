@@ -6,14 +6,14 @@ import {
   WorkspaceKind,
   type RunRecord,
 } from "@trendpublish/contracts";
-import { parseLayoutSelection } from "@trendpublish/publishing";
+import { parseLayoutSelection } from "#publishing";
 import {
   createWorkspaceEntity,
   type ContentIdentity,
   type ContentPlan,
   type KnowledgeBase,
   type SourceCollection,
-} from "@trendpublish/core/workspace";
+} from "#workspace";
 import { factory, type AppVariables } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
 import {

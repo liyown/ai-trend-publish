@@ -1,6 +1,9 @@
 import { readFile } from "node:fs/promises";
-import { test } from "vitest";
-import { assertEquals } from "@trendpublish/core/test";
+import { expect, test } from "vitest";
+
+function assertEquals<T>(actual: T, expected: T, message?: string): void {
+  expect(actual, message).toEqual(expected);
+}
 
 const ROUTES = [
   "/workspace",

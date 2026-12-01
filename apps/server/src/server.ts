@@ -2,10 +2,10 @@ import { Hono, type Context, type Next } from "hono";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { serveFetch } from "@trendpublish/core/node";
-import { getAppConfig } from "@trendpublish/core/config";
+import { serveFetch } from "#shared/node";
+import { getAppConfig } from "#shared/config";
 import { createLocalApplicationRuntime } from "./application/runtime.ts";
-import { createConfiguredObjectStorage } from "./application/object-storage.ts";
+import { createConfiguredObjectStorage } from "#storage/factory";
 import { createHttpApp } from "./http/app.ts";
 import { type AppVariables, type HttpDeps } from "./http/deps.ts";
 import {
@@ -13,7 +13,7 @@ import {
   type DashboardAssetStore,
 } from "./http/routes/dashboard-assets.ts";
 import { isUnsafeDashboardAssetPath } from "./http/routes/dashboard-routing.ts";
-import { Logger } from "@trendpublish/core/logging";
+import { Logger } from "#shared/logging";
 
 const logger = new Logger("server");
 

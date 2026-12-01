@@ -3,7 +3,7 @@ import {
   type WorkspaceDocumentKind,
   type WorkspaceDocumentMap,
   type WorkspaceRepository,
-} from "@trendpublish/core/workspace";
+} from "#workspace";
 import { HttpError } from "../middleware/errors.ts";
 
 export async function updateWorkspaceDocument<K extends WorkspaceDocumentKind>(

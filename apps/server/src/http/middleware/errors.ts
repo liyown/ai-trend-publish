@@ -1,8 +1,8 @@
 import type { Context, ErrorHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { Logger } from "@trendpublish/core/logging";
-import { ConnectorError, ConnectorRevisionConflictError } from "@trendpublish/connectors";
-import { WorkspaceRevisionConflictError } from "@trendpublish/core/workspace";
+import { Logger } from "#shared/logging";
+import { ConnectorError, ConnectorRevisionConflictError } from "#connectors";
+import { WorkspaceRevisionConflictError } from "#workspace";
 import { ZodError } from "zod";
 
 const logger = new Logger("http");

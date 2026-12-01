@@ -13,8 +13,8 @@ import {
   RunKind,
   RunTriggerKind,
 } from "@trendpublish/contracts";
-import { createWorkspaceEntity } from "@trendpublish/core/workspace";
-import { createJob, RunManager, RuntimeEventHub } from "@trendpublish/runtime";
+import { createWorkspaceEntity } from "#workspace";
+import { createJob, RunManager, RuntimeEventHub } from "#runtime";
 import {
   asChatStore,
   asJobStore,

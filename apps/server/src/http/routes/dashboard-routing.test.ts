@@ -1,5 +1,5 @@
 import { test } from "vitest";
-import { assertEquals } from "@trendpublish/core/test";
+import { assertEquals } from "#shared/test";
 import {
   createDashboardAssetRequest,
   dashboardAssetPath,

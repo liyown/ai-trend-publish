@@ -1,17 +1,8 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync as Database } from "node:sqlite";
-import type {
-  ConnectionRecord,
-  ConnectionStore,
-  CredentialStore,
-  JsonObject,
-} from "@trendpublish/connectors";
-import type {
-  WorkspaceDocumentKind,
-  WorkspaceDocumentMap,
-  WorkspaceRepository,
-} from "@trendpublish/core/workspace";
+import type { ConnectionRecord, ConnectionStore, CredentialStore, JsonObject } from "#connectors";
+import type { WorkspaceDocumentKind, WorkspaceDocumentMap, WorkspaceRepository } from "#workspace";
 import {
   TaskClaimKind,
   TaskEffect,
@@ -28,7 +19,7 @@ import {
   type NewRunActivity,
   type RunListFilter,
   type RunStore,
-} from "@trendpublish/runtime";
+} from "#runtime";
 import {
   CHATBOT_PROTOCOL_VERSION,
   type NewChatEvent,
@@ -41,12 +32,12 @@ import {
   RunRecord,
   RunSession,
 } from "@trendpublish/contracts";
-import type {
-  ChatTurnLifecycleResult,
-  ChatSessionFilter,
-  ChatStore,
-} from "../../application/chatbot-store.ts";
-import { assertChatTurnLifecycle } from "../../application/chatbot-store.ts";
+import {
+  assertChatTurnLifecycle,
+  type ChatTurnLifecycleResult,
+  type ChatSessionFilter,
+  type ChatStore,
+} from "#chatbot";
 
 const SCHEMA_FILES = [
   "0001_modular_runtime.sql",

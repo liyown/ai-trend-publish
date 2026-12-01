@@ -1,5 +1,5 @@
 import { test } from "vitest";
-import { assert } from "@trendpublish/core/test";
+import { assert } from "#shared/test";
 import {
   publishContentSchema,
   saveChannelAccountSchema,

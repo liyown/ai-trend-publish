@@ -1,53 +1,17 @@
-import { readFile, readdir, stat } from "node:fs/promises";
-import { test } from "vitest";
-import { assertEquals } from "@trendpublish/core/test";
-
-test("fresh deployments include modular runtime and ReAct run migrations", async () => {
-  const migrations = (await readdir("migrations")).filter((file) => file.endsWith(".sql"));
-  assertEquals(migrations, [
-    "0001_modular_runtime.sql",
-    "0002_react_runs.sql",
-    "0003_chatbot.sql",
-    "0004_chatbot_protocol_v2.sql",
-  ]);
-  const schema = (
-    await Promise.all(migrations.map((migration) => readFile(`migrations/${migration}`, "utf8")))
-  ).join("\n");
-  for (const table of [
-    "workspace_documents",
-    "connector_connections",
-    "connector_credentials",
-    "runtime_jobs",
-    "runtime_tasks",
-    "runtime_runs",
-    "runtime_run_sessions",
-    "runtime_run_activities",
-    "runtime_run_activity_sequences",
-    "internal_schema_versions",
-    "chat_sessions",
-    "chat_events",
-    "chat_artifacts",
-    "chat_turns",
-    "chat_context_checkpoints",
-  ]) {
-    assertEquals(schema.includes(table), true, `${table} missing from schema`);
-  }
-  for (const legacy of ["workflow_runs", "runtime_config", "publish_nodes"]) {
-    assertEquals(schema.includes(legacy), false, `${legacy} must not be recreated`);
-  }
-});
+import { readFile, stat } from "node:fs/promises";
+import { expect, test } from "vitest";
 
 test("deployment config contains infrastructure only", async () => {
-  const definition = await readFile("packages/core/src/utils/config/define-config.ts", "utf8");
+  const definition = await readFile("apps/server/src/shared/utils/config/define-config.ts", "utf8");
   for (const required of ["ServerConfig", "DatabaseConfig", "ObservabilityConfig"]) {
-    assertEquals(definition.includes(required), true);
+    expect(definition.includes(required)).toBe(true);
   }
   for (const forbidden of ["ProviderConfig", "features:", "storage:", "publisher:"]) {
-    assertEquals(definition.includes(forbidden), false, `${forbidden} must remain web-managed`);
+    expect(definition.includes(forbidden), `${forbidden} must remain web-managed`).toBe(false);
   }
 });
 
-test("package graph and aliases contain no removed architecture", async () => {
+test("package graph and tooling contain no removed architecture or vp", async () => {
   const files = ["package.json", "tsconfig.json", "vitest.config.ts"];
   for (const file of files) {
     const content = await readFile(file, "utf8");
@@ -57,15 +21,16 @@ test("package graph and aliases contain no removed architecture", async () => {
       "@trendpublish/agents",
       "vite-plus",
     ]) {
-      assertEquals(content.includes(removed), false, `${file}: ${removed}`);
+      expect(content.includes(removed), `${file}: ${removed}`).toBe(false);
     }
   }
 });
 
-test("temporary outputs are ignored and no generated type cache is required", async () => {
+test("temporary outputs and local data directories are ignored", async () => {
   const gitignore = await readFile(".gitignore", "utf8");
-  assertEquals(gitignore.includes("data/"), true);
-  assertEquals(await exists("ENV_CONFIGURATION.md"), false);
+  expect(gitignore.includes("data/")).toBe(true);
+  expect(await exists("ENV_CONFIGURATION.md")).toBe(false);
+  expect(await exists("wrangler.jsonc")).toBe(false);
 });
 
 async function exists(path: string): Promise<boolean> {

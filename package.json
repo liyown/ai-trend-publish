@@ -3,13 +3,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx packages/ops/src/dev.ts",
+    "dev": "tsx scripts/dev.ts",
     "dev:api": "pnpm --filter @trendpublish/server dev",
     "dev:dashboard": "pnpm --filter @trendpublish/dashboard dev",
-    "doctor": "tsx packages/ops/src/doctor.ts",
+    "doctor": "pnpm --filter @trendpublish/server doctor",
     "relay": "pnpm --filter @trendpublish/server relay",
-    "relay:systemd": "tsx packages/ops/src/print-relay-systemd.ts",
-    "relay:install": "tsx packages/ops/src/install-relay-systemd.ts",
+    "relay:systemd": "pnpm --filter @trendpublish/server relay:systemd",
+    "relay:install": "pnpm --filter @trendpublish/server relay:install",
     "lint": "oxlint",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
@@ -27,16 +27,8 @@
     "docker:relay:logs": "docker compose -f docker-compose.relay.yml logs -f weixin-relay"
   },
   "dependencies": {
-    "@trendpublish/agent": "workspace:*",
-    "@trendpublish/article": "workspace:*",
-    "@trendpublish/connectors": "workspace:*",
     "@trendpublish/contracts": "workspace:*",
-    "@trendpublish/core": "workspace:*",
-    "@trendpublish/ops": "workspace:*",
-    "@trendpublish/publishing": "workspace:*",
-    "@trendpublish/runtime": "workspace:*",
-    "@trendpublish/server": "workspace:*",
-    "@trendpublish/storage": "workspace:*"
+    "@trendpublish/server": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.13.2",

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { WorkspaceKind } from "@trendpublish/contracts";
 import { zValidator } from "@hono/zod-validator";
-import type { SaveConnectionInput } from "@trendpublish/connectors";
+import type { SaveConnectionInput } from "#connectors";
 import { factory, type AppVariables } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
 import { objectIdParam, saveConnectionSchema } from "../schemas/studio.ts";

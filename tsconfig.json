@@ -3,6 +3,7 @@
     "target": "ES2024",
     "module": "ESNext",
     "moduleResolution": "bundler",
+    "resolvePackageJsonImports": true,
     "strict": true,
     "types": ["node"],
     "allowImportingTsExtensions": true,
@@ -11,8 +12,8 @@
   },
   "include": [
     "apps/server/src/**/*.ts",
-    "packages/**/*.ts",
-    "packages/**/*.d.ts",
+    "packages/contracts/src/**/*.ts",
+    "scripts/**/*.ts",
     "tests/**/*.ts",
     "types/**/*.d.ts",
     "vitest.config.ts"
@@ -23,7 +24,6 @@
     "apps/dashboard/src",
     "dist",
     "apps/server/src/**/*.test.ts",
-    "packages/**/*.test.ts",
-    "packages/**/test/**/*.ts"
+    "apps/server/tests/**/*.ts"
   ]
 }

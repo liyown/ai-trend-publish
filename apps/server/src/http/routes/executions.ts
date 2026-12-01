@@ -1,9 +1,10 @@
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { JobType, RunKind, RunTriggerKind, WorkspaceKind } from "@trendpublish/contracts";
-import { fingerprint, JobClaimKind, JobStatus, type RuntimeEvent } from "@trendpublish/runtime";
-import type { GenerateArticleInput } from "@trendpublish/article/application";
-import type { PublishContentInput, RunAutomationInput } from "@trendpublish/core/application";
+import { fingerprint, JobClaimKind, JobStatus, type RuntimeEvent } from "#runtime";
+import type { GenerateArticleInput } from "#article/application";
+import type { PublishContentInput } from "#publishing";
+import type { RunAutomationInput } from "#automation";
 import { type AppVariables, factory } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
 import {

@@ -33,16 +33,25 @@ export interface PublicationRunnerOptions {
   resolveWritingStyle?: (id: string) => Promise<WritingStyle | null>;
   /** 回执台账：同一内容包+目的地已成功发布时复用回执，避免跨请求重复发布。 */
   lookupReceipt?: (packageId: string, destinationId: string) => Promise<PublishReceipt | undefined>;
+  /** 多目的地最大并发数（默认 3）。 */
+  maxConcurrency?: number;
 }
+
+const DEFAULT_MAX_CONCURRENCY = 3;
 
 export class PublicationRunner {
   private readonly now: () => Date;
+  private readonly maxConcurrency: number;
 
   constructor(
     private readonly channels: ChannelRegistry,
     private readonly options: PublicationRunnerOptions = {},
   ) {
     this.now = options.now ?? (() => new Date());
+    this.maxConcurrency = Math.max(
+      1,
+      Math.floor(options.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY),
+    );
   }
 
   async publish(request: PublicationRequest, task: TaskContext): Promise<PublicationBatchResult> {
@@ -60,46 +69,45 @@ export class PublicationRunner {
     );
 
     const accounts = new Map(request.accounts.map((account) => [account.id, account]));
-    const results: DestinationPublicationResult[] = [];
-    for (const destination of request.destinations) {
-      const account = accounts.get(destination.accountId);
-      if (!account) {
-        results.push(
-          failedDestination(destination, destination.accountId, "发布目的地引用的账号不存在"),
-        );
-        continue;
-      }
-      if (destination.channel !== account.channel) {
-        results.push(failedDestination(destination, account.id, "发布目的地与账号渠道不一致"));
-        continue;
-      }
-      let adapter: ChannelAdapter;
-      let profile: PublicationTypeProfile;
-      try {
-        profile = this.channels.getProfile(destination.channel, destination.publicationType);
-        adapter = this.channels.getAdapter(destination.channel, destination.publicationType);
-      } catch (error) {
-        results.push(failedDestination(destination, account.id, errorMessage(error)));
-        continue;
-      }
-      let image: ImageClient | undefined;
-      try {
-        const imageTools =
-          profile.definition.publisherTools?.filter((tool) => tool.capability === "image") ?? [];
-        if (imageTools.length > 0) {
-          image = this.options.resolveImage
-            ? await this.options.resolveImage(request.contentPackage, destination, account)
-            : undefined;
-          if (!image && imageTools.some((tool) => tool.required)) {
-            throw new Error("发布账号未配置可用的图片生成连接");
-          }
+    const results = await mapWithConcurrency(
+      request.destinations,
+      this.maxConcurrency,
+      async (destination) => {
+        const account = accounts.get(destination.accountId);
+        if (!account) {
+          return failedDestination(
+            destination,
+            destination.accountId,
+            "发布目的地引用的账号不存在",
+          );
         }
-      } catch (error) {
-        results.push(failedDestination(destination, account.id, errorMessage(error)));
-        continue;
-      }
-      results.push(
-        await this.publishDestination(
+        if (destination.channel !== account.channel) {
+          return failedDestination(destination, account.id, "发布目的地与账号渠道不一致");
+        }
+        let adapter: ChannelAdapter;
+        let profile: PublicationTypeProfile;
+        try {
+          profile = this.channels.getProfile(destination.channel, destination.publicationType);
+          adapter = this.channels.getAdapter(destination.channel, destination.publicationType);
+        } catch (error) {
+          return failedDestination(destination, account.id, errorMessage(error));
+        }
+        let image: ImageClient | undefined;
+        try {
+          const imageTools =
+            profile.definition.publisherTools?.filter((tool) => tool.capability === "image") ?? [];
+          if (imageTools.length > 0) {
+            image = this.options.resolveImage
+              ? await this.options.resolveImage(request.contentPackage, destination, account)
+              : undefined;
+            if (!image && imageTools.some((tool) => tool.required)) {
+              throw new Error("发布账号未配置可用的图片生成连接");
+            }
+          }
+        } catch (error) {
+          return failedDestination(destination, account.id, errorMessage(error));
+        }
+        return await this.publishDestination(
           request,
           destination,
           account,
@@ -107,9 +115,9 @@ export class PublicationRunner {
           model,
           image,
           task.scope(`destination:${destination.id}`),
-        ),
-      );
-    }
+        );
+      },
+    );
 
     return {
       requestId,
@@ -358,4 +366,25 @@ function aggregateStatus(results: DestinationPublicationResult[]): PublicationBa
 
 function errorMessage(error: unknown): string {
   return describeUnknown(error);
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (!items.length) return [];
+  const results = Array.from<R>({ length: items.length });
+  let nextIndex = 0;
+  const runnerCount = Math.min(concurrency, items.length);
+  await Promise.all(
+    Array.from({ length: runnerCount }, async () => {
+      while (nextIndex < items.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        results[index] = await worker(items[index]!, index);
+      }
+    }),
+  );
+  return results;
 }

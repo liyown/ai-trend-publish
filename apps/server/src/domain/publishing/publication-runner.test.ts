@@ -300,6 +300,78 @@ test("writing style adaptation runs checkpointed before prepare and skips when n
   expect(adaptModelCalls).toBe(1);
 });
 
+test("destinations execute concurrently within maxConcurrency while preserving order and error isolation", async () => {
+  let active = 0;
+  let peak = 0;
+  const adapter: ChannelAdapter = {
+    id: "test-channel-adapter",
+    version: "1",
+    channel: "test",
+    publicationType: "article",
+    async prepare(contentPackage, destination) {
+      active += 1;
+      peak = Math.max(peak, active);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        if (destination.id === "target-3") {
+          throw new Error("destination 3 failed");
+        }
+        return {
+          title: contentPackage.document.title,
+          digest: contentPackage.document.digest,
+          body: { format: "html", content: `<p>${destination.id}</p>` },
+          assets: contentPackage.assets,
+        };
+      } finally {
+        active -= 1;
+      }
+    },
+    async publish(_prepared, _account, context) {
+      return { status: "succeeded", publishedAt: context.now().toISOString() };
+    },
+  };
+  const service = new PublicationRunner(testRegistry(adapter), { maxConcurrency: 2 });
+  const ids = ["1", "2", "3", "4", "5"];
+  const request: PublicationRequest = {
+    contentPackage: await sealContentPackage(contentPackage()),
+    accounts: ids.map((id) => ({
+      id: `account-${id}`,
+      channel: "test",
+      name: id,
+      connectionId: `connection-${id}`,
+      revision: 1,
+    })),
+    destinations: ids.map((id) => ({
+      id: `target-${id}`,
+      channel: "test",
+      accountId: `account-${id}`,
+      publicationType: "article",
+    })),
+  };
+
+  const result = await service.publish(
+    request,
+    new TaskRunner(new MemoryTaskStore()).forJob("publish-concurrent"),
+  );
+
+  expect(peak).toBe(2);
+  expect(result.status).toBe("partial");
+  expect(result.destinations.map((item) => item.destinationId)).toEqual([
+    "target-1",
+    "target-2",
+    "target-3",
+    "target-4",
+    "target-5",
+  ]);
+  expect(result.destinations.map((item) => item.status)).toEqual([
+    "succeeded",
+    "succeeded",
+    "failed",
+    "succeeded",
+    "succeeded",
+  ]);
+});
+
 function fakeAdapter(
   calls: Map<string, number>,
   behavior: Record<string, "fail-once" | "unknown">,

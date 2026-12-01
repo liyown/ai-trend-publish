@@ -10,7 +10,7 @@ import {
 import type { ContentPlanResolver } from "./article-application.ts";
 import type { ContentPlan, WorkspaceRepository } from "./workspace.ts";
 import { ConnectionResearchAdapter } from "./research-adapter.ts";
-import { resolveContentPlanTemplate } from "../presets.ts";
+import { resolveContentStrategy } from "../strategies.ts";
 import { ContentReactAgent } from "../react-content-agent.ts";
 
 export interface WorkspaceContentPlanResolverOptions {
@@ -27,7 +27,7 @@ export class WorkspaceContentPlanResolver implements ContentPlanResolver {
     if (!chatConnectionId) throw new Error("内容方案没有绑定对话模型连接");
     const chat = await this.options.connectors.get(chatConnectionId, ChatCapability);
     const research = await this.resolveResearch(plan);
-    const strategy = resolveContentPlanTemplate(plan.agent?.strategyId ?? plan.templateId);
+    const strategy = resolveContentStrategy(plan.agent?.strategyId);
     return {
       id: plan.id,
       revision: plan.revision,
@@ -37,12 +37,12 @@ export class WorkspaceContentPlanResolver implements ContentPlanResolver {
         strategyId: strategy.definition.id,
         strategyInstructions: [
           strategy.definition.description,
-          ...strategy.title.rules,
-          ...strategy.quality.standards,
+          ...strategy.titleRules,
+          ...strategy.writingStandards,
         ].join("；"),
+        titleRange: strategy.definition.titleRange,
         seeds: research.seeds,
         tools: research.tools,
-        enhancementToolIds: plan.agent?.enhancementToolIds ?? [],
         budget: plan.agent?.budget,
       }),
     };

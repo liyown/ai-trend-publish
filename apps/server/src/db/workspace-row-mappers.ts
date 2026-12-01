@@ -103,7 +103,6 @@ export function toContentPlan(row: typeof contentPlans.$inferSelect): ContentPla
     id: row.id,
     name: row.name,
     enabled: row.enabled,
-    ...(row.templateId ? { templateId: row.templateId } : {}),
     identityId: row.identityId,
     knowledgeBaseIds: row.knowledgeBaseIds,
     sourceCollectionIds: row.sourceCollectionIds,

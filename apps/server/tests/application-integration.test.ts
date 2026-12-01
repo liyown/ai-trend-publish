@@ -1,6 +1,6 @@
 import { test } from "vitest";
 import type { EditorialBrief, ArticleExecutionPlan, WorkingArticle } from "#article";
-import { ArticleSourceFormat } from "@trendpublish/contracts";
+import { ArticleSchemaVersion, ArticleSourceFormat } from "@trendpublish/contracts";
 import { ChannelRegistry, PublicationRunner, type ChannelAdapter } from "#publishing";
 import {
   MemoryJobStore,
@@ -171,16 +171,12 @@ test("article resume keeps revision conflicts for a changed content package", as
   assertEquals((await workspace.get("content-package", saved.id))?.planId, "different-plan");
 });
 
-test("no-content research falls back to a publishable content package", async () => {
+test("evidence-free ReAct output still produces a publishable content package", async () => {
   const { workspace, plan } = await workspaceFixture();
-  const prepared = successfulPlan(plan.id, plan.revision);
-  prepared.researcher = {
-    id: "no-content-researcher",
-    version: "1",
-    async research() {
-      return { kind: "no-content", noContent: { reason: "今天没有值得发布的变化" } };
-    },
-  };
+  const prepared = successfulPlan(plan.id, plan.revision, {
+    brief: { ...editorialBrief(), materials: [], evidence: [] },
+    bodyMarkdown: "仅提供工程方法论分析与行动建议，不包含具体外部事实。",
+  });
   const articles = new ArticleApplication({
     workspace,
     jobs: new MemoryJobStore(),
@@ -237,22 +233,34 @@ test("publication resume reuses an identical publication saved before the job ch
   assertEquals((await workspace.list("publication")).length, 1);
 });
 
-function successfulPlan(id: string, revision: number): ArticleExecutionPlan {
+function successfulPlan(
+  id: string,
+  revision: number,
+  overrides: { brief?: EditorialBrief; bodyMarkdown?: string } = {},
+): ArticleExecutionPlan {
+  const brief = overrides.brief ?? editorialBrief();
+  const bodyMarkdown = overrides.bodyMarkdown ?? "正文内容。[来源](evidence://evidence-1)";
   return {
     id,
     revision,
-    researcher: {
-      id: "test-researcher",
-      version: "1",
-      async research() {
-        return { kind: "brief", brief: editorialBrief() };
-      },
-    },
-    writer: {
-      id: "test-writer",
-      version: "1",
-      async compose() {
-        return article("正文内容。[来源](evidence://evidence-1)");
+    agent: {
+      async produce() {
+        return {
+          master: {
+            schemaVersion: ArticleSchemaVersion.MasterContent,
+            topic: brief.topic,
+            angle: brief.angle,
+            synopsis: brief.rationale,
+            narrativeMarkdown: bodyMarkdown,
+            claims: brief.evidence.length
+              ? [{ id: "claim-1", statement: brief.thesis, evidenceIds: ["evidence-1"] }]
+              : [{ id: "claim-1", statement: brief.thesis, evidenceIds: [] }],
+            requestedModalities: [],
+            agent: { strategyId: "daily-brief", modelConnectionId: "chat-1", maxTurns: 24 },
+          },
+          brief,
+          article: article(bodyMarkdown),
+        };
       },
     },
   };

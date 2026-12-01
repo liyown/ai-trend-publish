@@ -287,6 +287,287 @@ test("missing body citation is repaired inside the same ReAct candidate", async 
   expect(result.article.source.title).toBe("Agent 工具调用意味着什么");
 });
 
+test("fetch_source trims long webpage content in observation while read_material_content reads full text", async () => {
+  const longBody = `${"前置背景段落。".repeat(120)}关键结论：延迟下降 42%。${"后续细节。".repeat(120)}`;
+  let fetchObservation = "";
+  let readObservation = "";
+  let calls = 0;
+  const model: ChatClient = {
+    async complete(input) {
+      calls += 1;
+      for (const message of input.messages) {
+        if (message.role === "tool" && message.toolCallId === "fetch-1") {
+          fetchObservation = message.content;
+        }
+        if (message.role === "tool" && message.toolCallId === "read-1") {
+          readObservation = message.content;
+        }
+      }
+      if (calls === 1) {
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: "fetch-1",
+              name: "fetch_source_1",
+              arguments: JSON.stringify({ url: "https://example.com/long" }),
+            },
+          ],
+        };
+      }
+      if (calls === 2) {
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: "read-1",
+              name: "read_material_content",
+              arguments: JSON.stringify({ materialId: "material-long", offset: 0, maxChars: 2000 }),
+            },
+          ],
+        };
+      }
+      return {
+        content: "",
+        toolCalls: [
+          {
+            id: "submit-long",
+            name: "submit_master_content",
+            arguments: JSON.stringify({
+              ...submission("关键结论：延迟下降 42%。"),
+              evidence: [
+                {
+                  id: "evidence-1",
+                  statement: "延迟下降 42%",
+                  materialId: "material-long",
+                  locator: { type: "text", excerpt: "关键结论：延迟下降 42%。" },
+                },
+              ],
+            }),
+          },
+        ],
+      };
+    },
+  };
+
+  const result = await new ContentReactAgent({
+    model,
+    modelConnectionId: "model-1",
+    strategyId: "deep-analysis",
+    strategyInstructions: "精准核验",
+    titleRange: { minLength: 10, maxLength: 46 },
+    tools: [
+      {
+        id: "web",
+        version: "1",
+        capability: "fetch",
+        async fetch() {
+          return [
+            {
+              id: "material-long",
+              mediaType: "webpage",
+              title: "长文报告",
+              content: longBody,
+              retrievedAt: "2026-08-04T00:00:00.000Z",
+              contentHash: "hash-long",
+            },
+          ];
+        },
+      },
+    ],
+  }).produce(
+    {
+      identity: {
+        id: "identity-1",
+        name: "技术作者",
+        positioning: "工程解释",
+        audience: "开发者",
+        tone: "清晰",
+        revision: 1,
+      },
+      requestedTopic: "性能优化",
+      requestedAt: "2026-08-04T00:00:00.000Z",
+    },
+    new TaskRunner(new MemoryTaskStore()).forJob("trimmed-fetch-agent"),
+  );
+
+  expect(fetchObservation).toContain('"truncated":true');
+  expect(fetchObservation).not.toContain("关键结论：延迟下降 42%。");
+  expect(readObservation).toContain("关键结论：延迟下降 42%。");
+  expect(result.brief.materials[0]?.content).toBe(longBody);
+});
+
+test("fetch_source rehydrates materials via observe on crash recovery replay", async () => {
+  const store = new MemoryTaskStore();
+  let fetchCalls = 0;
+  const fetchTool = {
+    id: "web",
+    version: "1",
+    capability: "fetch" as const,
+    async fetch() {
+      fetchCalls += 1;
+      return [
+        {
+          id: "material-replay",
+          mediaType: "webpage" as const,
+          title: "恢复测试资料",
+          content: "Hono RPC reduces schema drift by 90% in TypeScript monorepos.",
+          retrievedAt: "2026-08-04T00:00:00.000Z",
+          contentHash: "hash-replay",
+        },
+      ];
+    },
+  };
+
+  // First run fetches the source, then crashes on turn 2 before submitting.
+  let firstRunTurns = 0;
+  const crashingModel: ChatClient = {
+    async complete() {
+      firstRunTurns += 1;
+      if (firstRunTurns === 1) {
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: "fetch-1",
+              name: "fetch_source_1",
+              arguments: JSON.stringify({ url: "https://example.com/replay" }),
+            },
+          ],
+        };
+      }
+      throw new Error("simulated crash before submission");
+    },
+  };
+
+  await expect(
+    new ContentReactAgent({
+      model: crashingModel,
+      modelConnectionId: "model-1",
+      strategyId: "daily-brief",
+      strategyInstructions: "准确核验",
+      tools: [fetchTool],
+    }).produce(
+      {
+        identity: {
+          id: "identity-1",
+          name: "技术作者",
+          positioning: "工程解释",
+          audience: "开发者",
+          tone: "清晰",
+          revision: 1,
+        },
+        requestedTopic: "Hono RPC",
+        requestedAt: "2026-08-04T00:00:00.000Z",
+      },
+      new TaskRunner(store).forJob("replay-job"),
+    ),
+  ).rejects.toThrow("simulated crash before submission");
+  expect(fetchCalls).toBe(1);
+
+  // Second run resumes with a fresh ContentReactAgent instance and same TaskStore.
+  // fetch_source_1 is replayed from checkpoint (fetchCalls stays 1) and must rehydrate materials!
+  let secondRunTurns = 0;
+  let locatedEnglishExcerpt = "";
+  const resumedModel: ChatClient = {
+    async complete(input) {
+      secondRunTurns += 1;
+      for (const message of input.messages) {
+        if (message.role === "tool" && message.toolCallId === "locate-en") {
+          locatedEnglishExcerpt = message.content;
+        }
+      }
+      if (secondRunTurns === 1) {
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: "fetch-1",
+              name: "fetch_source_1",
+              arguments: JSON.stringify({ url: "https://example.com/replay" }),
+            },
+          ],
+        };
+      }
+      if (secondRunTurns === 2) {
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: "locate-en",
+              name: "locate_material_quotes",
+              arguments: JSON.stringify({
+                requests: [
+                  {
+                    key: "evidence-1",
+                    materialId: "material-replay",
+                    query: "Hono RPC 90% TypeScript",
+                  },
+                ],
+              }),
+            },
+          ],
+        };
+      }
+      return {
+        content: "",
+        toolCalls: [
+          {
+            id: "submit-replay",
+            name: "submit_master_content",
+            arguments: JSON.stringify({
+              ...submission("Hono RPC reduces schema drift by 90% in TypeScript monorepos."),
+              evidence: [
+                {
+                  id: "evidence-1",
+                  statement: "Hono RPC 在 TypeScript monorepo 中减少 90% 协议漂移",
+                  materialId: "material-replay",
+                  locator: {
+                    type: "text",
+                    source: "content",
+                    start: 0,
+                    end: "Hono RPC reduces schema drift by 90% in TypeScript monorepos.".length,
+                  },
+                },
+              ],
+            }),
+          },
+        ],
+      };
+    },
+  };
+
+  const result = await new ContentReactAgent({
+    model: resumedModel,
+    modelConnectionId: "model-1",
+    strategyId: "daily-brief",
+    strategyInstructions: "准确核验",
+    tools: [fetchTool],
+  }).produce(
+    {
+      identity: {
+        id: "identity-1",
+        name: "技术作者",
+        positioning: "工程解释",
+        audience: "开发者",
+        tone: "清晰",
+        revision: 1,
+      },
+      requestedTopic: "Hono RPC",
+      requestedAt: "2026-08-04T00:00:00.000Z",
+    },
+    new TaskRunner(store).forJob("replay-job"),
+  );
+
+  expect(fetchCalls).toBe(1);
+  expect(locatedEnglishExcerpt).toContain("Hono RPC reduces schema drift by 90%");
+  expect(result.brief.materials.map((item) => item.id)).toEqual(["material-replay"]);
+  expect(result.brief.evidence[0]?.locator).toEqual({
+    type: "text",
+    excerpt: "Hono RPC reduces schema drift by 90% in TypeScript monorepos.",
+  });
+});
+
 function submission(excerpt: string) {
   return {
     topic: "Agent",

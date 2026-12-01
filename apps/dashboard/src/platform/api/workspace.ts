@@ -15,7 +15,7 @@ export function assertWorkspace(workspace: WorkspaceSnapshot): void {
     "jobs",
     "connections",
     "connectorDefinitions",
-    "contentPlanTemplates",
+    "contentStrategies",
     "publicationTypeProfiles",
   ] as const;
   const missing = required.filter((key) => !Array.isArray(workspace[key]));

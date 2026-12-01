@@ -1,15 +1,5 @@
 import type { TaskContext } from "#runtime";
-import type {
-  ArticleInput,
-  ArticleView,
-  AssetRequest,
-  ContentAsset,
-  ContentIdentitySnapshot,
-  EditorialBrief,
-  MaterialSnapshot,
-  NoContent,
-  WorkingArticle,
-} from "./domain.ts";
+import type { ArticleInput, MaterialSnapshot } from "./domain.ts";
 import type { ContentReactAgentResult } from "./react-content-agent.ts";
 
 export interface ArticleOperationContext {
@@ -47,7 +37,7 @@ export interface ResearchFetchTool extends ResearchToolBase {
   fetch(url: string, context: ArticleOperationContext): Promise<MaterialSnapshot[]>;
 }
 
-/** One research plugin product may expose any number of explicit search/fetch capabilities. */
+/** One research connector may expose explicit search and/or fetch capabilities. */
 export type ResearchTool = ResearchSearchTool | ResearchFetchTool;
 
 /** Search output used only to discover URLs; never valid as evidence by itself. */
@@ -59,58 +49,4 @@ export interface ResearchCandidate {
   publishedAt?: string;
   author?: string;
   sourceName?: string;
-}
-
-export type ResearchOutcome =
-  | { kind: "brief"; brief: EditorialBrief }
-  | { kind: "no-content"; noContent: NoContent };
-
-export interface ArticleResearcher {
-  id: string;
-  version: string;
-  research(input: ArticleInput, context: ArticleOperationContext): Promise<ResearchOutcome>;
-}
-
-export interface ArticleWriter {
-  id: string;
-  version: string;
-  compose(
-    input: {
-      brief: Readonly<EditorialBrief>;
-      identity: Readonly<ContentIdentitySnapshot>;
-      request: Readonly<ArticleInput>;
-    },
-    context: ArticleOperationContext,
-  ): Promise<WorkingArticle>;
-}
-
-/** Content-changing plugin. It returns source, never document AST. */
-export interface ArticleTransformer {
-  id: string;
-  version: string;
-  transform(
-    input: {
-      article: Readonly<WorkingArticle>;
-      view: Readonly<ArticleView>;
-      brief: Readonly<EditorialBrief>;
-      identity: Readonly<ContentIdentitySnapshot>;
-    },
-    context: ArticleOperationContext,
-  ): Promise<WorkingArticle>;
-}
-
-/** Resolves one production intent into one completed resource. */
-export interface AssetProvider {
-  id: string;
-  version: string;
-  provide(
-    input: {
-      request: Readonly<AssetRequest>;
-      article: Readonly<WorkingArticle>;
-      view: Readonly<ArticleView>;
-      brief: Readonly<EditorialBrief>;
-      identity: Readonly<ContentIdentitySnapshot>;
-    },
-    context: ArticleOperationContext,
-  ): Promise<ContentAsset>;
 }

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { WorkspaceKind, type WorkspaceSnapshot } from "@trendpublish/contracts";
-import { CONTENT_PLAN_TEMPLATES } from "#article/application";
+import { CONTENT_STRATEGIES } from "#article/application";
 import { factory, type AppVariables } from "../deps.ts";
 
 const health = factory.createHandlers(async (c) => {
@@ -87,7 +87,7 @@ const workspace = factory.createHandlers(async (c) => {
       (connection) => connection.metadata["managedBy"] !== "channel-account",
     ),
     connectorDefinitions: runtime.connectionManager.definitions(),
-    contentPlanTemplates: CONTENT_PLAN_TEMPLATES.map((template) => template.definition),
+    contentStrategies: CONTENT_STRATEGIES.map((strategy) => strategy.definition),
     channelDefinitions: runtime.channels.definitions(),
     publicationTypeProfiles: runtime.channels.profileDefinitions(),
   };

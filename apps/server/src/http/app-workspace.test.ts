@@ -1,7 +1,7 @@
 import { test } from "vitest";
 import { assert, assertEquals } from "#shared/test";
 import { createWorkspaceEntity } from "#workspace";
-import { ChannelId, ContentPlanTemplateId } from "@trendpublish/contracts";
+import { ChannelId, ContentStrategyId } from "@trendpublish/contracts";
 import { createHttpApp } from "./app.ts";
 import { auth, buildTestDeps } from "./app-test-support.ts";
 
@@ -108,16 +108,14 @@ test("Weixin content plans preserve channel-owned publication configuration", as
   const base = {
     name: "微信方案",
     enabled: true,
-    templateId: ContentPlanTemplateId.DailyBrief,
     identityId: "identity-weixin-plan",
     knowledgeBaseIds: [],
     sourceCollectionIds: [],
     connections: { chat: "chat-plan" },
     agent: {
       modelConnectionId: "chat-plan",
-      strategyId: ContentPlanTemplateId.DailyBrief,
+      strategyId: ContentStrategyId.DailyBrief,
       toolConnectionIds: [],
-      enhancementToolIds: ["remove-ai-tone"],
       budget: { maxTurns: 20 },
     },
     publishing: {
@@ -138,18 +136,16 @@ test("Weixin content plans preserve channel-owned publication configuration", as
       id: string;
       name: string;
       revision: number;
-      templateId: string;
       plugins?: unknown;
-      agent?: { modelConnectionId: string; enhancementToolIds: string[] };
+      agent?: { modelConnectionId: string; strategyId: string };
     };
     plan?: unknown;
   };
   assert(validBody.contentPlan);
   assertEquals(validBody.contentPlan.name, "微信方案");
-  assertEquals(validBody.contentPlan.templateId, ContentPlanTemplateId.DailyBrief);
   assertEquals(validBody.contentPlan.plugins, undefined);
   assertEquals(validBody.contentPlan.agent?.modelConnectionId, "chat-plan");
-  assertEquals(validBody.contentPlan.agent?.enhancementToolIds, ["remove-ai-tone"]);
+  assertEquals(validBody.contentPlan.agent?.strategyId, ContentStrategyId.DailyBrief);
   assertEquals(validBody.plan, undefined);
 
   const deletingAgentModel = await app.request("/api/connections/chat-plan", {
@@ -165,18 +161,17 @@ test("Weixin content plans preserve channel-owned publication configuration", as
       ...base,
       name: "微信方案 2",
       revision: validBody.contentPlan.revision,
-      templateId: ContentPlanTemplateId.DeepAnalysis,
-      agent: { ...base.agent, strategyId: ContentPlanTemplateId.DeepAnalysis },
+      agent: { ...base.agent, strategyId: ContentStrategyId.DeepAnalysis },
     }),
   });
   assertEquals(updated.status, 200);
   const updatedBody = (await updated.json()) as {
-    contentPlan?: { name: string; revision: number; templateId: string };
+    contentPlan?: { name: string; revision: number; agent?: { strategyId: string } };
     plan?: unknown;
   };
   assert(updatedBody.contentPlan);
   assertEquals(updatedBody.contentPlan.name, "微信方案 2");
-  assertEquals(updatedBody.contentPlan.templateId, ContentPlanTemplateId.DeepAnalysis);
+  assertEquals(updatedBody.contentPlan.agent?.strategyId, ContentStrategyId.DeepAnalysis);
   assertEquals(updatedBody.contentPlan.revision, validBody.contentPlan.revision + 1);
   assertEquals(updatedBody.plan, undefined);
 });

@@ -83,18 +83,6 @@ export const DiagnosticCode = {
 } as const;
 export type DiagnosticCode = ValueOf<typeof DiagnosticCode>;
 
-export const ArticlePluginId = {
-  TitleStyle: "title-style",
-  CoverImage: "cover-image",
-} as const;
-export type ArticlePluginId = ValueOf<typeof ArticlePluginId>;
-
-export const ArticlePluginCapability = {
-  Transformer: "transformer",
-  AssetProvider: "asset-provider",
-} as const;
-export type ArticlePluginCapability = ValueOf<typeof ArticlePluginCapability>;
-
 export type ArticleMetadataValue = JsonValue;
 
 export interface ContentIdentitySnapshot {

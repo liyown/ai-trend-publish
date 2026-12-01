@@ -7,7 +7,7 @@ import {
   updateContentPlan,
 } from "#platform/api/content-plans.ts";
 import type { ContentPlan, SaveContentPlanPayload } from "#platform/api/types.ts";
-import { DefaultContentPlanTemplateId } from "#platform/api/types.ts";
+import { DefaultContentStrategyId } from "#platform/api/types.ts";
 import { Copy, Eye, Plus } from "lucide-react";
 import { useWorkspaceSnapshot } from "#platform/api/use-workspace-snapshot.ts";
 import { Button } from "#components/ui/button.tsx";
@@ -51,7 +51,6 @@ function useDuplicateContentPlan() {
       createContentPlan({
         name: `${plan.name} (副本)`,
         enabled: false,
-        templateId: plan.templateId ?? DefaultContentPlanTemplateId,
         identityId: plan.identityId,
         knowledgeBaseIds: plan.knowledgeBaseIds ?? [],
         sourceCollectionIds: plan.sourceCollectionIds,
@@ -61,7 +60,6 @@ function useDuplicateContentPlan() {
           ? {
               ...plan.agent,
               toolConnectionIds: [...plan.agent.toolConnectionIds],
-              enhancementToolIds: [...plan.agent.enhancementToolIds],
               budget: plan.agent.budget ? { ...plan.agent.budget } : undefined,
             }
           : undefined,
@@ -117,15 +115,15 @@ function ContentPlansPage() {
       >
         {plans.map((plan) => {
           const identity = workspace?.identities.find((item) => item.id === plan.identityId);
-          const template = workspace?.contentPlanTemplates.find(
-            (item) => item.id === (plan.templateId ?? DefaultContentPlanTemplateId),
+          const strategy = workspace?.contentStrategies.find(
+            (item) => item.id === (plan.agent?.strategyId ?? DefaultContentStrategyId),
           );
           const destinations = plan.publishing?.destinations ?? [];
           return (
             <EntityRow
               key={plan.id}
               title={plan.name}
-              description={`${identity?.name ?? "身份缺失"} · ${template?.name ?? "每日资讯解读"} · ${plan.knowledgeBaseIds?.length ?? 0} 个知识库 · ${plan.sourceCollectionIds.length} 个输入来源 · ${destinations.length ? `${destinations.length} 个发布目的地` : "仅生成内容包"}`}
+              description={`${identity?.name ?? "身份缺失"} · ${strategy?.name ?? "每日资讯解读"} · ${plan.knowledgeBaseIds?.length ?? 0} 个知识库 · ${plan.sourceCollectionIds.length} 个输入来源 · ${destinations.length ? `${destinations.length} 个发布目的地` : "仅生成内容包"}`}
               status={plan.enabled ? "ready" : "disabled"}
               deleteDescription="方案删除后无法恢复，已有运行记录不会被删除。"
               onDelete={() => remove.mutateAsync(plan.id)}

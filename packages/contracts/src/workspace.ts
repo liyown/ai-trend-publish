@@ -73,22 +73,18 @@ export interface SourceCollection extends WorkspaceEntity {
   sources: SourceItem[];
 }
 
-export const ContentPlanTemplateId = {
+export const ContentStrategyId = {
   DailyBrief: "daily-brief",
   DeepAnalysis: "deep-analysis",
   PracticalGuide: "practical-guide",
 } as const;
-export type ContentPlanTemplateId = ValueOf<typeof ContentPlanTemplateId>;
+export type ContentStrategyId = ValueOf<typeof ContentStrategyId>;
 
-export const DefaultContentPlanTemplateId = ContentPlanTemplateId.DailyBrief;
-
-export type ContentPlanEnhancementToolId = "remove-ai-tone" | "optimize-style";
+export const DefaultContentStrategyId = ContentStrategyId.DailyBrief;
 
 export interface ContentPlan extends WorkspaceEntity {
   name: string;
   enabled: boolean;
-  /** Selects a built-in, versioned article pipeline. Internal plugins are not user configuration. */
-  templateId?: ContentPlanTemplateId;
   identityId: string;
   knowledgeBaseIds: string[];
   sourceCollectionIds: string[];
@@ -96,9 +92,8 @@ export interface ContentPlan extends WorkspaceEntity {
   researchConnections?: { search: string[]; fetch: string[] };
   agent?: {
     modelConnectionId: string;
-    strategyId: ContentPlanTemplateId;
+    strategyId: ContentStrategyId;
     toolConnectionIds: string[];
-    enhancementToolIds: ContentPlanEnhancementToolId[];
     budget?: { maxTurns?: number };
   };
   publishing: { destinations: PublicationDestinationSelection[] };
@@ -238,11 +233,11 @@ export interface WorkspaceDataSnapshot {
   channelTemplateBuilds: ChannelTemplateBuildRecord[];
 }
 
-export interface ContentPlanTemplateDefinition {
-  id: string;
+export interface ContentStrategyDefinition {
+  id: ContentStrategyId;
   name: string;
   description: string;
-  stages: string[];
+  titleRange: { minLength: number; maxLength: number };
 }
 
 export interface ChannelDefinition {
@@ -260,7 +255,7 @@ export interface WorkspaceSnapshot extends WorkspaceDataSnapshot {
   jobs: JobRecord[];
   connections: PublicConnection[];
   connectorDefinitions: PublicConnectorDefinition[];
-  contentPlanTemplates: ContentPlanTemplateDefinition[];
+  contentStrategies: ContentStrategyDefinition[];
   channelDefinitions: ChannelDefinition[];
   publicationTypeProfiles: PublicationTypeProfileDefinition[];
 }

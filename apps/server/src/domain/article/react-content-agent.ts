@@ -34,13 +34,17 @@ export interface ContentReactAgentOptions {
   modelConnectionId: string;
   strategyId: string;
   strategyInstructions: string;
+  titleRange?: { minLength: number; maxLength: number };
   tools?: ResearchTool[];
   seeds?: ConfiguredResearchSeed[];
-  enhancementToolIds?: string[];
   budget?: { maxTurns?: number };
 }
 
-/** One shared ReAct session owns research, evidence selection, writing and optional enhancement. */
+const MATERIAL_PREVIEW_CHARS = 500;
+const MATERIAL_READ_DEFAULT_CHARS = 16_000;
+const MATERIAL_READ_MAX_CHARS = 32_000;
+
+/** One shared ReAct session owns research, evidence selection, and channel-neutral writing. */
 export class ContentReactAgent {
   constructor(private readonly options: ContentReactAgentOptions) {}
 
@@ -156,18 +160,31 @@ export class ContentReactAgent {
         name: "read_material_content",
         version: "1",
         description:
-          "按材料 ID 阅读冻结素材的完整正文或转录，用于理解上下文。证据定位必须使用 locate_material_quotes，不要从这里手抄 excerpt。",
+          "按材料 ID 分段阅读冻结素材正文或转录，用于深入理解上下文。默认每次返回前 16000 字，超出时可传 offset 续读。证据定位必须使用 locate_material_quotes，不要手抄 excerpt。",
         inputSchema: {
           type: "object",
           additionalProperties: false,
           required: ["materialId"],
-          properties: { materialId: { type: "string", minLength: 1 } },
+          properties: {
+            materialId: { type: "string", minLength: 1 },
+            offset: { type: "integer", minimum: 0 },
+            maxChars: { type: "integer", minimum: 500, maximum: MATERIAL_READ_MAX_CHARS },
+          },
         },
         execute: async (value) => {
           const materialId = requiredText(value.materialId, "材料 ID");
           const material = materials.find((item) => item.id === materialId);
           if (!material) throw new Error(`材料不存在：${materialId}`);
-          return materialForAgent(material);
+          const offset =
+            value.offset === undefined ? 0 : requiredInteger(value.offset, "读取偏移量");
+          const maxChars =
+            value.maxChars === undefined
+              ? MATERIAL_READ_DEFAULT_CHARS
+              : Math.min(
+                  MATERIAL_READ_MAX_CHARS,
+                  Math.max(500, requiredInteger(value.maxChars, "读取字符上限")),
+                );
+          return materialWindowForAgent(material, offset, maxChars);
         },
       },
     ];
@@ -175,7 +192,8 @@ export class ContentReactAgent {
       tools.push({
         name: "read_workspace_materials",
         version: "1",
-        description: "读取内容方案授权的知识库材料。",
+        description:
+          "列出内容方案授权的知识库材料摘要；需阅读长文细节时调用 read_material_content。",
         inputSchema: {
           type: "object",
           additionalProperties: false,
@@ -190,7 +208,7 @@ export class ContentReactAgent {
                 : true,
             )
             .slice(0, 20)
-            .map(materialForAgent) as JsonValue;
+            .map(materialSummaryForAgent) as JsonValue;
         },
       });
     }
@@ -223,7 +241,7 @@ export class ContentReactAgent {
         tools.push({
           name: `fetch_source_${index + 1}`,
           version: researchTool.version,
-          description: `使用授权连接 ${researchTool.id} 抓取 URL 正文，返回可用于证据定位的冻结材料。`,
+          description: `使用授权连接 ${researchTool.id} 抓取 URL 正文并冻结素材。返回材料 ID 与摘要预览；需细读全文请调 read_material_content，定位证据请调 locate_material_quotes。`,
           inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -235,62 +253,39 @@ export class ContentReactAgent {
               requiredText(value.url, "来源 URL"),
               operation(context),
             );
+            return fetched as unknown as JsonValue;
+          },
+          observe: (value) => {
+            const rehydrated = parseMaterialSnapshots(value);
             materials.splice(
               0,
               materials.length,
-              ...deduplicateMaterials([...materials, ...fetched]),
+              ...deduplicateMaterials([...materials, ...rehydrated]),
             );
-            return fetched.map(materialForAgent) as JsonValue;
           },
+          observation: (value) =>
+            parseMaterialSnapshots(value).map(materialSummaryForAgent) as JsonValue,
         });
       }
-    }
-    for (const enhancementId of this.options.enhancementToolIds ?? []) {
-      const prompt =
-        enhancementId === "remove-ai-tone"
-          ? "消除机械、模板化和刻意总结式表达，保留事实、引用和原意。"
-          : "根据内容身份优化结构、节奏和表达，保留事实、引用和原意。";
-      tools.push({
-        name: enhancementId === "remove-ai-tone" ? "remove_ai_tone" : "optimize_style",
-        version: "1",
-        description: `${prompt} 输入和输出均为 Markdown。`,
-        inputSchema: {
-          type: "object",
-          additionalProperties: false,
-          required: ["markdown"],
-          properties: { markdown: { type: "string", minLength: 1 } },
-        },
-        execute: async (value, context) => {
-          const output = await this.options.model.complete(
-            {
-              messages: [
-                { role: "system", content: prompt },
-                { role: "user", content: requiredText(value.markdown, "待增强内容") },
-              ],
-            },
-            {
-              signal: context.signal,
-              traceId: context.task.jobId,
-              taskId: context.task.taskId,
-            },
-          );
-          return { markdown: output.content };
-        },
-      });
     }
     return tools;
   }
 
   private systemPrompt(input: ArticleInput): string {
+    const titleRangeLine = this.options.titleRange
+      ? `标题建议长度：${this.options.titleRange.minLength}-${this.options.titleRange.maxLength} 字。`
+      : undefined;
     return [
-      "你是内容生产 ReAct Agent。自主决定研究、抓取、证据核验、写作和增强的顺序，不遵循固定流水线。",
+      "你是内容生产 ReAct Agent。自主决定研究、抓取、证据核验与写作的顺序，写稿中若发现缺少事实或反例可随时补搜，不遵循固定流水线。",
       "搜索摘要不能作为证据；具体外部事实必须引用抓取材料中的可定位证据。没有证据时可以写分析框架和行动建议，但不得虚构事实。",
+      "写作风格铁律：保持自然、克制、具体的人类编辑表达；禁止机械总分总套话、刻意升华和空洞过渡词（如“总而言之”“综上所述”“值得注意的是”“不仅如此”“毫无疑问”）。",
       "不要输出隐藏推理。通过工具获取 observation，完成后调用 submit_master_content。",
       "submit_master_content 中 claims、evidence、outline 必须是数组。每条 claim 必须有非空且唯一的 id、statement 和 evidenceIds。",
       "每条 evidence 必须有非空且唯一的 id、statement、materialId 和 locator；materialId 必须原样使用抓取工具返回的材料 ID，禁止留空或自行编造。",
       '正文引用格式必须是 [来源](evidence://证据ID)，其中证据 ID 必须与 evidence 数组中的 id 完全一致。提交文本证据前，把所有 evidence 的 materialId 和待核验陈述批量传给 locate_material_quotes；locator 使用返回的 {type:"text",source,start,end}，不要抄写 excerpt。',
       "首次完整提交失败后，候选稿会被保留。证据定位失败时使用 locate_material_quotes 批量定位并只修补对应 locator；正文引用缺失或错误时只提交修正后的 bodyMarkdown。不要重新生成标题、摘要和全部证据，也不要再次完整提交。",
       `策略：${this.options.strategyInstructions}`,
+      ...(titleRangeLine ? [titleRangeLine] : []),
       `内容身份：${JSON.stringify(input.identity)}`,
     ].join("\n");
   }
@@ -591,17 +586,65 @@ function operation(context: AgentToolContext) {
   return { task: context.task, signal: context.signal, now: () => new Date() };
 }
 
-function materialForAgent(material: MaterialSnapshot): JsonObject {
+function materialSummaryForAgent(material: MaterialSnapshot): JsonObject {
+  const fullText = material.content ?? material.transcript ?? "";
+  const truncated = fullText.length > MATERIAL_PREVIEW_CHARS;
   return {
     id: material.id,
     mediaType: material.mediaType,
     title: material.title,
-    content: material.content ?? null,
-    transcript: material.transcript ?? null,
     sourceUrl: material.sourceUrl ?? null,
     publishedAt: material.publishedAt ?? null,
     sourceName: material.sourceName ?? null,
+    contentLength: material.content?.length ?? 0,
+    transcriptLength: material.transcript?.length ?? 0,
+    preview: truncated ? `${fullText.slice(0, MATERIAL_PREVIEW_CHARS)}…` : fullText,
+    truncated,
   };
+}
+
+function materialWindowForAgent(
+  material: MaterialSnapshot,
+  offset: number,
+  maxChars: number,
+): JsonObject {
+  const content = material.content ?? null;
+  const transcript = material.transcript ?? null;
+  const primary = content ?? transcript ?? "";
+  const slice = primary.slice(offset, offset + maxChars);
+  const nextOffset = offset + slice.length;
+  const truncated = nextOffset < primary.length;
+  return {
+    id: material.id,
+    mediaType: material.mediaType,
+    title: material.title,
+    sourceUrl: material.sourceUrl ?? null,
+    publishedAt: material.publishedAt ?? null,
+    sourceName: material.sourceName ?? null,
+    content: content !== null ? slice : null,
+    transcript: content === null && transcript !== null ? slice : null,
+    offset,
+    totalLength: primary.length,
+    truncated,
+    ...(truncated ? { nextOffset } : {}),
+  };
+}
+
+function parseMaterialSnapshots(value: JsonValue): MaterialSnapshot[] {
+  if (!Array.isArray(value)) throw new Error("抓取材料检查点损坏");
+  return value.map((item, index) => {
+    const record = jsonObject(item, `抓取材料 ${index + 1}`);
+    if (
+      typeof record.id !== "string" ||
+      typeof record.mediaType !== "string" ||
+      typeof record.title !== "string" ||
+      typeof record.retrievedAt !== "string" ||
+      typeof record.contentHash !== "string"
+    ) {
+      throw new Error(`抓取材料 ${index + 1} 检查点损坏`);
+    }
+    return structuredClone(record) as unknown as MaterialSnapshot;
+  });
 }
 
 function locateQuoteCandidates(
@@ -641,12 +684,40 @@ function quoteSegments(text: string): Array<{ start: number; end: number; excerp
 }
 
 function quoteSimilarity(query: string, excerpt: string): number {
-  const left = characterBigrams(normalizeQuoteText(query));
-  const right = characterBigrams(normalizeQuoteText(excerpt));
-  if (!left.size || !right.size) return 0;
-  let overlap = 0;
-  for (const value of left) if (right.has(value)) overlap += 1;
-  return (2 * overlap) / (left.size + right.size);
+  const normalizedQuery = normalizeQuoteText(query);
+  const normalizedExcerpt = normalizeQuoteText(excerpt);
+  if (!normalizedQuery || !normalizedExcerpt) return 0;
+  if (
+    normalizedQuery.length >= 4 &&
+    (normalizedExcerpt.includes(normalizedQuery) || normalizedQuery.includes(normalizedExcerpt))
+  ) {
+    return 1;
+  }
+  const leftBigrams = characterBigrams(normalizedQuery);
+  const rightBigrams = characterBigrams(normalizedExcerpt);
+  let bigramScore = 0;
+  if (leftBigrams.size && rightBigrams.size) {
+    let overlap = 0;
+    for (const value of leftBigrams) if (rightBigrams.has(value)) overlap += 1;
+    bigramScore = (2 * overlap) / (leftBigrams.size + rightBigrams.size);
+  }
+  const leftTokens = wordTokens(query);
+  const rightTokens = wordTokens(excerpt);
+  let tokenScore = 0;
+  if (leftTokens.size && rightTokens.size) {
+    let overlap = 0;
+    for (const value of leftTokens) if (rightTokens.has(value)) overlap += 1;
+    tokenScore = overlap / leftTokens.size;
+  }
+  return Math.max(bigramScore, tokenScore * 0.9);
+}
+
+function wordTokens(value: string): Set<string> {
+  const matches = value
+    .normalize("NFKC")
+    .toLocaleLowerCase()
+    .match(/[a-z0-9]+(?:[._/-][a-z0-9]+)*/g);
+  return new Set((matches ?? []).filter((token) => token.length >= 2 || /\d/.test(token)));
 }
 
 function normalizeQuoteText(value: string): string {

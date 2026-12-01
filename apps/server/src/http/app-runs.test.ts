@@ -13,7 +13,7 @@ import {
   startJob,
 } from "#runtime";
 import { ChannelRegistry, PublicationRunner, PublishingApplication } from "#publishing";
-import { ChannelId, ContentPlanTemplateId, WorkspaceKind } from "@trendpublish/contracts";
+import { ChannelId, WorkspaceKind } from "@trendpublish/contracts";
 import type { ApplicationRuntime } from "../application/runtime.ts";
 import { createHttpApp } from "./app.ts";
 import { auth, buildTestDeps } from "./app-test-support.ts";
@@ -45,7 +45,6 @@ test("article generation returns a queued job before background execution", asyn
       id: "plan-live",
       name: "可发布方案",
       enabled: true,
-      templateId: ContentPlanTemplateId.DailyBrief,
       identityId: "identity-live",
       knowledgeBaseIds: [],
       sourceCollectionIds: [],

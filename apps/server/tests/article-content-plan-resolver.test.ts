@@ -102,12 +102,9 @@ test("content plan resolver keeps channel assets out of the shared ReAct plan", 
   const resolver = new WorkspaceContentPlanResolver({ workspace, connectors, connectionManager });
 
   const prepared = await resolver.resolve(plan);
-  assertEquals(prepared.researcher, undefined);
-  assertEquals(prepared.writer, undefined);
   assert(prepared.agent);
-  assertEquals(prepared.transformers, undefined);
-  assertEquals(prepared.requiredAssetTypes, undefined);
-  assertEquals(prepared.assetProviders, undefined);
+  assertEquals(prepared.id, plan.id);
+  assertEquals(prepared.revision, plan.revision);
 
   const preparedForWeixin = await resolver.resolve({
     ...plan,
@@ -116,6 +113,4 @@ test("content plan resolver keeps channel assets out of the shared ReAct plan", 
     },
   });
   assert(preparedForWeixin.agent);
-  assertEquals(preparedForWeixin.requiredAssetTypes, undefined);
-  assertEquals(preparedForWeixin.assetProviders, undefined);
 });

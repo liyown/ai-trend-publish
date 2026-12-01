@@ -496,7 +496,7 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
           id: value.id,
           name: value.name,
           enabled: value.enabled,
-          templateId: value.templateId ?? null,
+          templateId: null,
           identityId: value.identityId,
           knowledgeBaseIds: value.knowledgeBaseIds,
           sourceCollectionIds: value.sourceCollectionIds,

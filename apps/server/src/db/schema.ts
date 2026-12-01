@@ -147,7 +147,7 @@ export const contentPlans = sqliteTable(
     id: text("id").primaryKey(),
     name: text("name").notNull(),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
-    templateId: text("template_id").$type<ContentPlan["templateId"]>(),
+    templateId: text("template_id"),
     identityId: text("identity_id").notNull(),
     knowledgeBaseIds: text("knowledge_base_ids", { mode: "json" }).$type<string[]>().notNull(),
     sourceCollectionIds: text("source_collection_ids", { mode: "json" })

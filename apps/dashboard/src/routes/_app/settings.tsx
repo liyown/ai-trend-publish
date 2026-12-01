@@ -11,16 +11,16 @@ function SettingsPage() {
   return (
     <PageGrid>
       <EntityList
-        title="内置模板与渠道"
-        description="只读展示当前真正可用的模板、渠道和发布类型；内部提示词与 Schema 不对外暴露。"
+        title="内置内容策略与渠道"
+        description="只读展示当前可用的内容策略、渠道和发布类型；内部提示词与 Schema 不对外暴露。"
       >
-        {workspace?.contentPlanTemplates.map((item) => (
+        {workspace?.contentStrategies.map((item) => (
           <EntityRow
             key={item.id}
             title={item.name}
-            description={`${item.description} · ${item.stages.join(" → ")}`}
+            description={`${item.description} · 标题建议 ${item.titleRange.minLength}-${item.titleRange.maxLength} 字`}
             status="ready"
-            meta={<Badge>template</Badge>}
+            meta={<Badge>strategy</Badge>}
           />
         ))}
         {workspace?.channelDefinitions.map((item) => (

@@ -59,7 +59,6 @@ test("content plans retain only the turn budget from payloads", () => {
   const parsed = saveContentPlanSchema.safeParse({
     name: "每日简报",
     enabled: true,
-    templateId: "daily-brief",
     identityId: "identity-1",
     sourceCollectionIds: [],
     connections: { chat: "model-1" },
@@ -67,7 +66,6 @@ test("content plans retain only the turn budget from payloads", () => {
       modelConnectionId: "model-1",
       strategyId: "daily-brief",
       toolConnectionIds: [],
-      enhancementToolIds: [],
       budget: { maxTurns: 12, maxToolCalls: 8, maxContextTokens: 32_000 },
     },
     publishing: { destinations: [] },

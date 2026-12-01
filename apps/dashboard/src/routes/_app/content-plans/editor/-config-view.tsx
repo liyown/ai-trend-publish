@@ -210,13 +210,12 @@ function SectionContent({
             ))}
           </NativeSelect>
         </FormField>
-        <FormField label="Agent 策略" required className="md:col-span-2">
+        <FormField label="内容策略" required className="md:col-span-2">
           <NativeSelect
             value={agent.strategyId}
             onChange={(event) =>
               update({
                 ...form,
-                templateId: event.target.value as SaveContentPlanPayload["templateId"],
                 agent: {
                   ...agent,
                   strategyId: event.target.value as typeof agent.strategyId,
@@ -224,9 +223,9 @@ function SectionContent({
               })
             }
           >
-            {workspace.contentPlanTemplates.map((template) => (
-              <option key={template.id} value={template.id}>
-                {template.name} · {template.description}
+            {workspace.contentStrategies.map((strategy) => (
+              <option key={strategy.id} value={strategy.id}>
+                {strategy.name} · {strategy.description}
               </option>
             ))}
           </NativeSelect>
@@ -449,13 +448,12 @@ function resolvedAgent(form: SaveContentPlanPayload): NonNullable<SaveContentPla
   return (
     form.agent ?? {
       modelConnectionId: form.connections.chat ?? "",
-      strategyId: form.templateId ?? "daily-brief",
+      strategyId: "daily-brief",
       toolConnectionIds: [
         ...(form.researchConnections?.search ?? []),
         ...(form.researchConnections?.fetch ?? []),
         ...(form.connections.image ? [form.connections.image] : []),
       ].filter((id, index, values) => values.indexOf(id) === index),
-      enhancementToolIds: [],
     }
   );
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { Play, ScrollText, Settings2 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { DefaultContentPlanTemplateId, type SaveContentPlanPayload } from "#platform/api/types.ts";
+import { DefaultContentStrategyId, type SaveContentPlanPayload } from "#platform/api/types.ts";
 import { useWorkspaceSnapshot } from "#platform/api/use-workspace-snapshot.ts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { createContentPlan, updateContentPlan } from "#platform/api/content-plans.ts";
@@ -21,7 +21,6 @@ function emptyPlan(): SaveContentPlanPayload {
   return {
     name: "",
     enabled: true,
-    templateId: DefaultContentPlanTemplateId,
     identityId: "",
     knowledgeBaseIds: [],
     sourceCollectionIds: [],
@@ -29,9 +28,8 @@ function emptyPlan(): SaveContentPlanPayload {
     researchConnections: { search: [], fetch: [] },
     agent: {
       modelConnectionId: "",
-      strategyId: DefaultContentPlanTemplateId,
+      strategyId: DefaultContentStrategyId,
       toolConnectionIds: [],
-      enhancementToolIds: [],
     },
     publishing: { destinations: [] },
   };
@@ -86,19 +84,17 @@ export function ContentPlanEditorPage() {
       setForm({
         ...plan,
         revision: plan.revision,
-        templateId: plan.templateId ?? DefaultContentPlanTemplateId,
         knowledgeBaseIds: plan.knowledgeBaseIds ?? [],
         researchConnections: plan.researchConnections ?? { search: [], fetch: [] },
         publishing: plan.publishing ?? { destinations: [] },
         agent: plan.agent ?? {
           modelConnectionId: plan.connections.chat ?? "",
-          strategyId: plan.templateId ?? DefaultContentPlanTemplateId,
+          strategyId: DefaultContentStrategyId,
           toolConnectionIds: [
             ...(plan.researchConnections?.search ?? []),
             ...(plan.researchConnections?.fetch ?? []),
             ...(plan.connections.image ? [plan.connections.image] : []),
           ].filter((id, index, values) => values.indexOf(id) === index),
-          enhancementToolIds: [],
         },
       });
     } else if (!planId) {

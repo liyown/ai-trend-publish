@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { JsonValue } from "./json.ts";
 import { PublicationLayoutMode } from "./publishing.ts";
-import { ContentPlanTemplateId } from "./workspace.ts";
+import { ContentStrategyId } from "./workspace.ts";
 
 export const idParam = z.string().trim().min(1).max(200);
 const revision = z.number().int().positive();
@@ -122,13 +122,6 @@ export const saveContentPlanSchema = z
     revision: revision.optional(),
     name: z.string().trim().min(1).max(120),
     enabled: z.boolean(),
-    templateId: z
-      .enum([
-        ContentPlanTemplateId.DailyBrief,
-        ContentPlanTemplateId.DeepAnalysis,
-        ContentPlanTemplateId.PracticalGuide,
-      ])
-      .default(ContentPlanTemplateId.DailyBrief),
     identityId: idParam,
     knowledgeBaseIds: z.array(idParam).max(50).default([]),
     sourceCollectionIds: z.array(idParam).max(50),
@@ -137,15 +130,11 @@ export const saveContentPlanSchema = z
       .object({
         modelConnectionId: idParam,
         strategyId: z.enum([
-          ContentPlanTemplateId.DailyBrief,
-          ContentPlanTemplateId.DeepAnalysis,
-          ContentPlanTemplateId.PracticalGuide,
+          ContentStrategyId.DailyBrief,
+          ContentStrategyId.DeepAnalysis,
+          ContentStrategyId.PracticalGuide,
         ]),
         toolConnectionIds: z.array(idParam).max(50).default([]),
-        enhancementToolIds: z
-          .array(z.enum(["remove-ai-tone", "optimize-style"]))
-          .max(20)
-          .default([]),
         budget: z
           .object({
             maxTurns: z.number().int().min(1).max(100).optional(),

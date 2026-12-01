@@ -29,7 +29,9 @@ import {
   type RunListFilter,
   type RunStore,
 } from "@trendpublish/runtime";
-import type {
+import {
+  CHATBOT_PROTOCOL_VERSION,
+  type NewChatEvent,
   ChatArtifact,
   ChatContextCheckpoint,
   ChatEvent,
@@ -40,14 +42,18 @@ import type {
   RunSession,
 } from "@trendpublish/contracts";
 import type {
+  ChatTurnLifecycleResult,
   ChatSessionFilter,
   ChatStore,
-  NewChatEvent,
 } from "../../application/chatbot-store.ts";
+import { assertChatTurnLifecycle } from "../../application/chatbot-store.ts";
 
-const SCHEMA_FILES = ["0001_modular_runtime.sql", "0002_react_runs.sql", "0003_chatbot.sql"].map(
-  (file) => resolve(import.meta.dirname, "../../../../../migrations", file),
-);
+const SCHEMA_FILES = [
+  "0001_modular_runtime.sql",
+  "0002_react_runs.sql",
+  "0003_chatbot.sql",
+  "0004_chatbot_protocol_v2.sql",
+].map((file) => resolve(import.meta.dirname, "../../../../../migrations", file));
 
 export class SQLiteStateStore implements WorkspaceRepository {
   private readonly db: Database;
@@ -659,34 +665,42 @@ export class SQLiteStateStore implements WorkspaceRepository {
   }
 
   appendChatEvent(input: NewChatEvent): Promise<ChatEvent> {
-    const sequence = (
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const sequence = (
+        this.db
+          .prepare(
+            `INSERT INTO chat_event_sequences(session_id, last_sequence) VALUES (?, 1)
+             ON CONFLICT(session_id) DO UPDATE SET last_sequence = last_sequence + 1
+             RETURNING last_sequence`,
+          )
+          .get(input.sessionId) as { last_sequence: number }
+      ).last_sequence;
+      const event: ChatEvent = {
+        ...structuredClone(input),
+        protocolVersion: CHATBOT_PROTOCOL_VERSION,
+        id: `chat-event-${crypto.randomUUID()}`,
+        sequence,
+      } as ChatEvent;
       this.db
         .prepare(
-          `INSERT INTO chat_event_sequences(session_id, last_sequence) VALUES (?, 1)
-           ON CONFLICT(session_id) DO UPDATE SET last_sequence = last_sequence + 1
-           RETURNING last_sequence`,
+          `INSERT INTO chat_events(id, session_id, sequence, type, event_json, occurred_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
         )
-        .get(input.sessionId) as { last_sequence: number }
-    ).last_sequence;
-    const event: ChatEvent = {
-      ...structuredClone(input),
-      id: `chat-event-${crypto.randomUUID()}`,
-      sequence,
-    };
-    this.db
-      .prepare(
-        `INSERT INTO chat_events(id, session_id, sequence, type, event_json, occurred_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        event.id,
-        event.sessionId,
-        event.sequence,
-        event.type,
-        JSON.stringify(event),
-        event.occurredAt,
-      );
-    return Promise.resolve(structuredClone(event));
+        .run(
+          event.id,
+          event.sessionId,
+          event.sequence,
+          event.type,
+          JSON.stringify(event),
+          event.occurredAt,
+        );
+      this.db.exec("COMMIT");
+      return Promise.resolve(structuredClone(event));
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   listChatEvents(
@@ -775,7 +789,11 @@ export class SQLiteStateStore implements WorkspaceRepository {
       )
       .run(artifact.status, JSON.stringify(artifact), artifact.updatedAt, artifact.id);
     if (!result.changes) throw new Error(`ChatBot 候选不存在：${artifact.id}`);
-    return Promise.resolve(structuredClone(artifact));
+    const saved = this.db
+      .prepare("SELECT artifact_json FROM chat_artifacts WHERE id = ?")
+      .get(artifact.id) as { artifact_json: string } | undefined;
+    if (!saved) throw new Error(`ChatBot 候选写入后无法读取：${artifact.id}`);
+    return Promise.resolve(parseJson(saved.artifact_json));
   }
 
   createChatTurn(turn: ChatTurnRecord): Promise<ChatTurnRecord> {
@@ -817,6 +835,129 @@ export class SQLiteStateStore implements WorkspaceRepository {
       .run(turn.status, JSON.stringify(turn), turn.updatedAt, turn.id);
     if (!result.changes) throw new Error(`ChatBot Turn 不存在：${turn.id}`);
     return Promise.resolve(structuredClone(turn));
+  }
+
+  startChatTurn(
+    session: ChatSession,
+    turn: ChatTurnRecord,
+    event: NewChatEvent,
+  ): Promise<ChatTurnLifecycleResult> {
+    return Promise.resolve(this.writeChatTurnLifecycle("start", session, turn, event));
+  }
+
+  settleChatTurn(
+    session: ChatSession,
+    turn: ChatTurnRecord,
+    event: NewChatEvent,
+  ): Promise<ChatTurnLifecycleResult> {
+    return Promise.resolve(this.writeChatTurnLifecycle("settle", session, turn, event));
+  }
+
+  private writeChatTurnLifecycle(
+    mode: "start" | "settle",
+    session: ChatSession,
+    turn: ChatTurnRecord,
+    input: NewChatEvent,
+  ): ChatTurnLifecycleResult {
+    assertChatTurnLifecycle(mode, session, turn, input);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = this.db
+        .prepare("SELECT session_json FROM chat_sessions WHERE id = ?")
+        .get(session.id) as { session_json: string } | undefined;
+      const current = row ? parseJson<ChatSession>(row.session_json) : undefined;
+      if (!current || session.revision !== current.revision + 1) {
+        throw new Error("ChatBot 会话已被其他操作更新");
+      }
+      if (mode === "start" && current.activeTurnId && current.activeTurnId !== turn.id) {
+        throw new Error("该会话已有正在生成的回复");
+      }
+      if (mode === "settle" && current.activeTurnId !== turn.id) {
+        throw new Error("ChatBot Turn 生命周期写入冲突");
+      }
+      const sequence = (
+        this.db
+          .prepare(
+            `INSERT INTO chat_event_sequences(session_id, last_sequence) VALUES (?, 1)
+             ON CONFLICT(session_id) DO UPDATE SET last_sequence = last_sequence + 1
+             RETURNING last_sequence`,
+          )
+          .get(session.id) as { last_sequence: number }
+      ).last_sequence;
+      const savedEvent = {
+        ...structuredClone(input),
+        protocolVersion: CHATBOT_PROTOCOL_VERSION,
+        id: `chat-event-${crypto.randomUUID()}`,
+        sequence,
+      } as ChatEvent;
+      const savedTurn: ChatTurnRecord = {
+        ...structuredClone(turn),
+        ...(mode === "start" ? { firstSequence: sequence } : {}),
+        lastSequence: sequence,
+      };
+      if (mode === "start") {
+        this.db
+          .prepare(
+            `INSERT INTO chat_turns
+             (id, session_id, client_turn_id, status, turn_json, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET status = excluded.status,
+               turn_json = excluded.turn_json, updated_at = excluded.updated_at`,
+          )
+          .run(
+            savedTurn.id,
+            savedTurn.sessionId,
+            savedTurn.clientTurnId,
+            savedTurn.status,
+            JSON.stringify(savedTurn),
+            savedTurn.createdAt,
+            savedTurn.updatedAt,
+          );
+      } else {
+        const result = this.db
+          .prepare("UPDATE chat_turns SET status = ?, turn_json = ?, updated_at = ? WHERE id = ?")
+          .run(savedTurn.status, JSON.stringify(savedTurn), savedTurn.updatedAt, savedTurn.id);
+        if (!result.changes) throw new Error(`ChatBot Turn 不存在：${savedTurn.id}`);
+      }
+      const sessionResult = this.db
+        .prepare(
+          `UPDATE chat_sessions SET status = ?, subject_kind = ?, subject_id = ?, revision = ?,
+           session_json = ?, updated_at = ? WHERE id = ? AND revision = ?`,
+        )
+        .run(
+          session.status,
+          session.subject.kind,
+          session.subject.id ?? null,
+          session.revision,
+          JSON.stringify(session),
+          session.updatedAt,
+          session.id,
+          session.revision - 1,
+        );
+      if (!sessionResult.changes) throw new Error("ChatBot 会话已被其他操作更新");
+      this.db
+        .prepare(
+          `INSERT INTO chat_events(id, session_id, sequence, type, event_json, occurred_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          savedEvent.id,
+          savedEvent.sessionId,
+          savedEvent.sequence,
+          savedEvent.type,
+          JSON.stringify(savedEvent),
+          savedEvent.occurredAt,
+        );
+      this.db.exec("COMMIT");
+      return {
+        session: structuredClone(session),
+        turn: structuredClone(savedTurn),
+        event: structuredClone(savedEvent),
+      };
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   getChatCheckpoint(sessionId: string): Promise<ChatContextCheckpoint | null> {
@@ -924,6 +1065,8 @@ export function asChatStore(store: SQLiteStateStore): ChatStore {
     getTurnByClientId: (sessionId, clientTurnId) =>
       store.getChatTurnByClientId(sessionId, clientTurnId),
     updateTurn: (turn) => store.updateChatTurn(turn),
+    startTurn: (session, turn, event) => store.startChatTurn(session, turn, event),
+    settleTurn: (session, turn, event) => store.settleChatTurn(session, turn, event),
     getCheckpoint: (sessionId) => store.getChatCheckpoint(sessionId),
     saveCheckpoint: (checkpoint) => store.saveChatCheckpoint(checkpoint),
   };

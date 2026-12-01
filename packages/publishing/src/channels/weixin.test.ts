@@ -4,7 +4,42 @@ import { ConnectorError, type ChatClient, type WeixinClient } from "@trendpublis
 import { MemoryTaskStore, TaskNeedsAttentionError, TaskRunner } from "@trendpublish/runtime";
 import type { ChannelAccount, PreparedPublication, PublicationDestination } from "../domain.ts";
 import { FetchPublicationAssetLoader, WeixinChannelAdapter } from "./weixin.ts";
+import { WeixinArticlePreparationAgent } from "./weixin-preparation-agent.ts";
+import { WEIXIN_LAYOUT_SPEC_EXAMPLE } from "./weixin-layout.ts";
 import { MemoryObjectStorage, parseObjectStorageUri } from "@trendpublish/storage";
+
+test("weixin preparation agent exposes only mode-specific tools", () => {
+  const agent = new WeixinArticlePreparationAgent({
+    model: channelModel(),
+    task: new TaskRunner(new MemoryTaskStore()).forJob("tool-catalog"),
+  });
+  const base = {
+    selection: { mode: "adaptive" as const },
+    source: "channel" as const,
+    prompt: "动态排版",
+    templateChecksum: "checksum",
+  };
+  expect(agent.toolNames({ ...base, outputMode: "prompt_only" })).toEqual([
+    "get_weixin_html_spec",
+    "create_layout_asset",
+    "checkpoint_weixin_html",
+    "create_cover_asset",
+    "submit_weixin_article",
+  ]);
+  expect(
+    agent.toolNames({
+      ...base,
+      outputMode: "prompt_with_dsl",
+      dsl: WEIXIN_LAYOUT_SPEC_EXAMPLE,
+    }),
+  ).toEqual([
+    "inspect_weixin_template",
+    "create_layout_asset",
+    "render_weixin_template",
+    "create_cover_asset",
+    "submit_weixin_article",
+  ]);
+});
 
 test("weixin adapter checkpoints uploads and draft creation independently", async () => {
   const calls = { cover: 0, content: 0, draft: 0 };
@@ -61,19 +96,32 @@ test("weixin ReAct creates its required cover inside the publication session", a
         const coverResult = JSON.parse(coverObservation?.content ?? "{}") as {
           result?: { assetId?: string };
         };
+        const specObservation = input.messages.find(
+          (message) => message.role === "tool" && message.toolCallId === "html-spec",
+        );
+        if (!specObservation) {
+          return {
+            content: "",
+            toolCalls: [
+              {
+                id: "html-spec",
+                name: "get_weixin_html_spec",
+                arguments: "{}",
+              },
+            ],
+          };
+        }
         const renderObservation = input.messages.find(
-          (message) => message.role === "tool" && message.toolCallId === "render-layout",
+          (message) => message.role === "tool" && message.toolCallId === "checkpoint-html",
         );
         if (!renderObservation) {
           return {
             content: "",
             toolCalls: [
               {
-                id: "render-layout",
-                name: "render_weixin_layout",
-                arguments: JSON.stringify({
-                  blocks: [{ nodeId: "body", componentId: "paragraph" }],
-                }),
+                id: "checkpoint-html",
+                name: "checkpoint_weixin_html",
+                arguments: JSON.stringify({ contentHtml: "<section><p>正文</p></section>" }),
               },
             ],
           };
@@ -123,7 +171,7 @@ test("weixin ReAct creates its required cover inside the publication session", a
     },
   );
 
-  expect(modelCalls).toBe(3);
+  expect(modelCalls).toBe(4);
   expect(prepared.assets).toHaveLength(1);
   expect(prepared.assets[0]?.metadata?.fallback).toBeUndefined();
   const objectKey = parseObjectStorageUri(prepared.assets[0]!.source.uri);
@@ -246,20 +294,18 @@ function channelModel(): ChatClient {
   return {
     async complete(input) {
       const renderObservation = input.messages.find(
-        (message) => message.role === "tool" && message.toolCallId === "render-layout",
+        (message) => message.role === "tool" && message.toolCallId === "checkpoint-html",
       );
       if (!renderObservation) {
         return {
           content: "",
           toolCalls: [
             {
-              id: "render-layout",
-              name: "render_weixin_layout",
+              id: "checkpoint-html",
+              name: "checkpoint_weixin_html",
               arguments: JSON.stringify({
-                blocks: [
-                  { nodeId: "body", componentId: "paragraph" },
-                  { nodeId: "image-paragraph", componentId: "image" },
-                ],
+                contentHtml:
+                  '<section><p>正文</p><img src="asset://body-image" alt="配图"></section>',
               }),
             },
           ],

@@ -7,5 +7,6 @@ export interface CloudflareD1PreparedStatement {
 
 export interface CloudflareD1Database {
   prepare(query: string): CloudflareD1PreparedStatement;
+  batch(statements: CloudflareD1PreparedStatement[]): Promise<unknown[]>;
   exec(query: string): Promise<{ count: number; duration: number }>;
 }

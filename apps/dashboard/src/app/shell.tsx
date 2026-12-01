@@ -324,6 +324,18 @@ function workspaceHeaderModel({
     };
   }
 
+  if (/^\/publishing\/templates\/sessions\/[^/]+$/.test(pathname)) {
+    return {
+      breadcrumbs: [
+        { label: activeDomain.label, to: activeDomain.items[0]?.to },
+        { label: activeItem.label, to: activeItem.to },
+        { label: "制作会话" },
+      ],
+      title: "模板制作",
+      detail: "左侧持续对话，右侧比较候选并生成真实内容预览。",
+    };
+  }
+
   if (activeItem.to === "/identities" && identityId) {
     const identity = identities.find((item) => item.id === identityId);
     const identityName = identity?.name || "身份详情";

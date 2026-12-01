@@ -94,7 +94,12 @@ export async function createLocalApplicationRuntime(
   const chatbots = new ChatbotApplication(
     asChatStore(state),
     new ChatbotProfileRegistry([
-      createWeixinTemplateChatbotProfile({ workspace: state, connectionManager, connectors }),
+      createWeixinTemplateChatbotProfile({
+        workspace: state,
+        connectionManager,
+        connectors,
+        objectStorage: objects,
+      }),
     ]),
     events,
   );

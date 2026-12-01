@@ -47,7 +47,7 @@ Authorization: Bearer <server.apiKey>
 - `GET /api/chat-sessions/:id/events`：按稳定 `sequence` 续传持久化事件 SSE。
 - `POST /api/chat-sessions/:id/turns`：以 POST SSE 执行一个自由文本或结构化回答 Turn；`clientTurnId` 提供幂等与中断恢复。
 - `POST /api/chat-sessions/:id/artifacts/:artifactId/select`：切换当前不可变候选。
-- `POST /api/chat-sessions/:id/artifacts/:artifactId/preview`：生成真实内容与覆盖样稿双预览，并签发 30 分钟回执。
+- `POST /api/chat-sessions/:id/artifacts/:artifactId/preview`：生成所选真实内容的微信手机端预览，并签发 30 分钟回执。
 - `POST /api/chat-sessions/:id/artifacts/:artifactId/confirm`：校验回执后把候选写入正式业务实体。
 - `DELETE /api/chat-sessions/:id`：删除制作会话；已经确认的正式模板版本不受影响。
 

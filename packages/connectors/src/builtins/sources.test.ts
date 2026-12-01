@@ -1,4 +1,4 @@
-import { equal, rejects } from "../test-assert.ts";
+import { deepStrictEqual, equal, rejects } from "../test-assert.ts";
 import { test } from "vite-plus/test";
 import { ConnectorError } from "../errors.ts";
 import { FetchHttpTransport } from "../http.ts";
@@ -41,4 +41,35 @@ test("source connectors use the shared executor and retain provider error detail
     },
   );
   equal(calls, 1);
+});
+
+test("Firecrawl retains raw HTML for transient style extraction", async () => {
+  const definition = sourceConnectors.find((connector) => connector.id === "firecrawl")!;
+  let requestedFormats: unknown;
+  const clients = createStandaloneConnectorClients(definition, {
+    id: "firecrawl-main",
+    settings: {},
+    credentials: { apiKey: "secret-key" },
+    transport: new FetchHttpTransport(async (_url, init) => {
+      if (typeof init?.body !== "string") throw new Error("Firecrawl 请求体格式无效");
+      requestedFormats = (JSON.parse(init.body) as { formats?: unknown }).formats;
+      return new Response(
+        JSON.stringify({
+          data: {
+            markdown: "# 正文",
+            rawHtml: '<section style="color:#123456">正文</section>',
+            metadata: { title: "历史文章" },
+          },
+        }),
+      );
+    }),
+  });
+
+  const documents = await (clients["source-fetch"] as SourceFetchClient).fetch(
+    "https://mp.weixin.qq.com/s/example",
+  );
+
+  deepStrictEqual(requestedFormats, ["markdown", "rawHtml"]);
+  equal(documents[0]?.content, "# 正文");
+  equal(documents[0]?.rawHtml, '<section style="color:#123456">正文</section>');
 });

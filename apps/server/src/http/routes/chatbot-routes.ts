@@ -2,8 +2,12 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { zValidator } from "@hono/zod-validator";
 import {
+  CHATBOT_PROTOCOL_VERSION,
   ChatSessionStatus,
+  ChatTurnErrorCode,
+  type ChatArtifactPreviewStreamEvent,
   type ChatEvent,
+  type ChatTurnStreamEnvelope,
   type ChatTurnStreamEvent,
   type JsonObject,
 } from "@trendpublish/contracts";
@@ -14,6 +18,7 @@ const id = z.string().trim().min(1).max(300);
 const profileParam = z.object({ profileId: id });
 const sessionParam = z.object({ sessionId: id });
 const artifactParam = z.object({ sessionId: id, artifactId: id });
+const turnParam = z.object({ sessionId: id, turnId: id });
 const createSessionSchema = z.object({ profileId: id, context: z.record(z.unknown()).default({}) });
 const turnSchema = z
   .object({
@@ -108,6 +113,7 @@ const getSession = factory.createHandlers(
 const listTimeline = factory.createHandlers(
   zValidator("param", sessionParam, jsonValidator),
   async (c) => {
+    requireChatbotProtocol(c.req.header("X-Chatbot-Protocol"));
     const runtime = await c.var.deps.getRuntime();
     const sessionId = c.req.valid("param").sessionId;
     if (!(await runtime.chatbots.store.getSession(sessionId))) {
@@ -132,6 +138,7 @@ const listTimeline = factory.createHandlers(
 const streamEvents = factory.createHandlers(
   zValidator("param", sessionParam, jsonValidator),
   async (c) => {
+    requireChatbotProtocol(c.req.header("X-Chatbot-Protocol"));
     const runtime = await c.var.deps.getRuntime();
     const sessionId = c.req.valid("param").sessionId;
     if (!(await runtime.chatbots.store.getSession(sessionId))) {
@@ -153,7 +160,12 @@ const streamEvents = factory.createHandlers(
         const deliver = (event: ChatEvent) => {
           if (event.sequence <= afterSequence || delivered.has(event.sequence)) return;
           delivered.add(event.sequence);
-          write(formatSse(event.sequence, "event", { type: "event", event }));
+          const envelope: ChatTurnStreamEnvelope = {
+            protocolVersion: CHATBOT_PROTOCOL_VERSION,
+            streamSequence: event.sequence,
+            event: { type: "persistent.event", event },
+          };
+          write(formatSse(event.sequence, "event", envelope));
         };
         unsubscribe = runtime.events.subscribe(
           (event) => {
@@ -190,6 +202,7 @@ const executeTurn = factory.createHandlers(
   zValidator("param", sessionParam, jsonValidator),
   zValidator("json", turnSchema, jsonValidator),
   async (c) => {
+    requireChatbotProtocol(c.req.header("X-Chatbot-Protocol"));
     const runtime = await c.var.deps.getRuntime();
     const sessionId = c.req.valid("param").sessionId;
     if (!(await runtime.chatbots.store.getSession(sessionId))) {
@@ -215,16 +228,28 @@ const executeTurn = factory.createHandlers(
       start(controller) {
         const emit = (event: ChatTurnStreamEvent) => {
           if (cancelled) return;
-          controller.enqueue(encoder.encode(formatSse(++sequence, "chat", event)));
+          sequence += 1;
+          const envelope: ChatTurnStreamEnvelope = {
+            protocolVersion: CHATBOT_PROTOCOL_VERSION,
+            streamSequence: sequence,
+            event,
+          };
+          controller.enqueue(encoder.encode(formatSse(sequence, "chat", envelope)));
         };
         void runtime.chatbots
           .executeTurn(sessionId, input, { signal: abort.signal, emit })
           .catch((error) => {
             if (!cancelled) {
               emit({
-                type: "error",
+                type: "stream.error",
                 turnId: input.clientTurnId,
-                message: asHttpError(error, 500).message,
+                error: {
+                  code:
+                    (error as { code?: ChatTurnErrorCode }).code ??
+                    ChatTurnErrorCode.ExecutionFailed,
+                  message: asHttpError(error, 500).message,
+                  retryable: (error as { retryable?: boolean }).retryable ?? true,
+                },
               });
             }
           })
@@ -238,6 +263,16 @@ const executeTurn = factory.createHandlers(
       },
     });
     return eventStream(body);
+  },
+);
+
+const stopTurn = factory.createHandlers(
+  zValidator("param", turnParam, jsonValidator),
+  async (c) => {
+    requireChatbotProtocol(c.req.header("X-Chatbot-Protocol"));
+    const { sessionId, turnId } = c.req.valid("param");
+    const stopped = (await c.var.deps.getRuntime()).chatbots.stopTurn(sessionId, turnId);
+    return c.json({ stopped });
   },
 );
 
@@ -262,6 +297,39 @@ const previewArtifact = factory.createHandlers(
   zValidator("json", previewSchema, jsonValidator),
   async (c) => {
     const { sessionId, artifactId } = c.req.valid("param");
+    if (c.req.header("Accept")?.includes("text/event-stream")) {
+      const runtime = await c.var.deps.getRuntime();
+      const receiptSecret = await c.var.deps.getApiKey();
+      const contentPackageId = c.req.valid("json").contentPackageId;
+      const encoder = new TextEncoder();
+      const abort = new AbortController();
+      let sequence = 0;
+      let cancelled = false;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const emit = (event: ChatArtifactPreviewStreamEvent) => {
+            if (cancelled) return;
+            sequence += 1;
+            controller.enqueue(encoder.encode(formatSse(sequence, "preview", event)));
+          };
+          void runtime.chatbots
+            .previewArtifact(sessionId, artifactId, contentPackageId, receiptSecret, {
+              signal: abort.signal,
+              onProgress: (progress) => emit({ type: "progress", progress }),
+            })
+            .then((artifact) => emit({ type: "completed", artifact }))
+            .catch((error) => emit({ type: "error", message: asHttpError(error, 400).message }))
+            .finally(() => {
+              if (!cancelled) controller.close();
+            });
+        },
+        cancel() {
+          cancelled = true;
+          abort.abort(new Error("预览连接已断开"));
+        },
+      });
+      return eventStream(body);
+    }
     try {
       const artifact = await (
         await c.var.deps.getRuntime()
@@ -331,6 +399,7 @@ export const chatbotRoutes = new Hono<{ Variables: AppVariables }>()
   .get("/api/chat-sessions/:sessionId/timeline", ...listTimeline)
   .get("/api/chat-sessions/:sessionId/events", ...streamEvents)
   .post("/api/chat-sessions/:sessionId/turns", ...executeTurn)
+  .post("/api/chat-sessions/:sessionId/turns/:turnId/stop", ...stopTurn)
   .post("/api/chat-sessions/:sessionId/artifacts/:artifactId/select", ...selectArtifact)
   .post("/api/chat-sessions/:sessionId/artifacts/:artifactId/preview", ...previewArtifact)
   .post("/api/chat-sessions/:sessionId/artifacts/:artifactId/confirm", ...confirmArtifact);
@@ -348,6 +417,11 @@ function eventStream(body: ReadableStream<Uint8Array>): Response {
 
 function formatSse(id: string | number, event: string, data: unknown): string {
   return `id: ${id}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+
+function requireChatbotProtocol(value: string | undefined): void {
+  if (value === String(CHATBOT_PROTOCOL_VERSION)) return;
+  throw new HttpError(`ChatBot Protocol ${CHATBOT_PROTOCOL_VERSION} required`, 426);
 }
 
 function positiveInteger(value: string | undefined, fallback: number): number {

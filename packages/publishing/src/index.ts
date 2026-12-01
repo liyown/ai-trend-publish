@@ -10,6 +10,7 @@ export * from "./domain.ts";
 export * from "./publication-runner.ts";
 export * from "./rendering/article-html-renderer.ts";
 export * from "./channels/weixin.ts";
+export * from "./channels/weixin-preparation-agent.ts";
 export * from "./channels/weixin-profile.ts";
 export * from "./channels/weixin-layout.ts";
 export * from "./channels/weixin-style-extractor.ts";

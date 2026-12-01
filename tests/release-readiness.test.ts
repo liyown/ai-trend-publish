@@ -4,7 +4,12 @@ import { assertEquals } from "@trendpublish/core/test";
 
 test("fresh deployments include modular runtime and ReAct run migrations", async () => {
   const migrations = (await readdir("migrations")).filter((file) => file.endsWith(".sql"));
-  assertEquals(migrations, ["0001_modular_runtime.sql", "0002_react_runs.sql", "0003_chatbot.sql"]);
+  assertEquals(migrations, [
+    "0001_modular_runtime.sql",
+    "0002_react_runs.sql",
+    "0003_chatbot.sql",
+    "0004_chatbot_protocol_v2.sql",
+  ]);
   const schema = (
     await Promise.all(migrations.map((migration) => readFile(`migrations/${migration}`, "utf8")))
   ).join("\n");

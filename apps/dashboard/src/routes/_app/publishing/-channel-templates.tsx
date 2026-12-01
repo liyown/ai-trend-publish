@@ -1,44 +1,76 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, Columns2, History, MessageSquareText, Plus } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
+import { useNavigate } from "@tanstack/react-router";
 import {
-  ChatEventType,
+  ArrowLeft,
+  Braces,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Ellipsis,
+  Eye,
+  FileText,
+  History,
+  ImagePlus,
+  Layers3,
+  Loader2,
+  MessageSquareText,
+  Plus,
+  Save,
+} from "lucide-react";
+import { useReducedMotion } from "motion/react";
+import {
   ChatSessionStatus,
   type ChannelPublicationTemplate,
   type ChatArtifact,
-  type ChatEvent,
-  type ChatQuestionAnswer,
+  type ChatArtifactPreview,
   type ChatSession,
 } from "#platform/api/types.ts";
 import {
   activateChannelTemplateVersion,
   listChannelTemplates,
+  uploadChannelTemplateAsset,
+  type UploadedChannelTemplateAsset,
 } from "#platform/api/channel-templates.ts";
 import {
   confirmChatArtifact,
   createChatSession,
   deleteChatSession,
-  getChatSession,
   getChatbotProfile,
   listChatSessions,
-  listChatTimeline,
   previewChatArtifact,
   selectChatArtifact,
-  streamChatEvents,
-  streamChatTurn,
 } from "#platform/api/chatbots.ts";
 import { listContentPackages } from "#platform/api/articles.ts";
 import { useWorkspaceSnapshot } from "#platform/api/use-workspace-snapshot.ts";
-import { AppDialog } from "#components/product/app-dialog.tsx";
 import { ArtifactWorkspace, ChatbotSurface } from "#components/product/chatbot/chatbot-surface.tsx";
-import { DeleteConfirmationPopover } from "#components/product/delete-confirmation-popover.tsx";
+import {
+  mergeChatArtifacts,
+  useChatSessionController,
+} from "#components/product/chatbot/use-chat-session-controller.ts";
+import { AppDialog, AppDialogFooter } from "#components/product/app-dialog.tsx";
 import { EntityList, EntityRow } from "#components/product/entity-list.tsx";
 import { FormField } from "#components/product/form-field.tsx";
 import { notifications } from "#components/product/notifications.ts";
 import { PageGrid } from "#components/product/page-grid.tsx";
+import { dashboardErrorMessage } from "#platform/api/dashboard-errors.ts";
 import { Badge } from "#components/ui/badge.tsx";
 import { Button } from "#components/ui/button.tsx";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "#components/ui/dialog.tsx";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "#components/ui/dropdown-menu.tsx";
 import { Input } from "#components/ui/input.tsx";
 import { Pagination } from "#components/ui/pagination.tsx";
 import { NativeSelect } from "#components/ui/select.tsx";
@@ -46,12 +78,6 @@ import { Tabs } from "#components/ui/tabs.tsx";
 
 const PAGE_SIZE = 20;
 const PROFILE_ID = "channel-template-authoring/weixin/article";
-
-interface ChatTimelinePage {
-  events: ChatEvent[];
-  hasMore: boolean;
-  nextBeforeSequence?: number;
-}
 
 export function ChannelTemplatesPage({
   channel,
@@ -68,11 +94,25 @@ export function ChannelTemplatesPage({
 }) {
   const { data: workspace } = useWorkspaceSnapshot({ live: false });
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const templates = useQuery({
     queryKey: ["channel-templates", channel, publicationType, page],
     queryFn: () => listChannelTemplates(channel, publicationType, page, PAGE_SIZE),
   });
-  const [editor, setEditor] = useState<ChannelPublicationTemplate | "new" | null>(null);
+  const chatbotProfile = useQuery({
+    queryKey: ["chatbot-profile", PROFILE_ID],
+    queryFn: () => getChatbotProfile(PROFILE_ID),
+  });
+  const sessions = useQuery({
+    queryKey: ["chat-sessions", PROFILE_ID, "recent"],
+    queryFn: () =>
+      listChatSessions({
+        profileId: PROFILE_ID,
+        subjectKind: "channel-template",
+        page: 1,
+        pageSize: 20,
+      }),
+  });
   const profile = workspace?.publicationTypeProfiles.find(
     (item) => item.channel === channel && item.type === publicationType,
   );
@@ -89,6 +129,32 @@ export function ChannelTemplatesPage({
       notifications.success("模板版本已激活", "账号选择激活版本时会使用该版本。");
     },
     onError: (error) => notifications.error("激活模板失败", error),
+  });
+  const openSession = (sessionId: string) =>
+    navigate({
+      to: "/publishing/templates/sessions/$sessionId",
+      params: { sessionId },
+      search: { channel, publicationType, page },
+    });
+  const create = useMutation({
+    mutationFn: (input: { method: "history" | "consultation"; templateId?: string }) =>
+      createChatSession(PROFILE_ID, {
+        method: input.method,
+        ...(input.templateId ? { templateId: input.templateId } : {}),
+      }),
+    onSuccess: async ({ session }) => {
+      await queryClient.invalidateQueries({ queryKey: ["chat-sessions", PROFILE_ID] });
+      await openSession(session.id);
+    },
+    onError: (error) => notifications.error("创建模板对话失败", error),
+  });
+  const remove = useMutation({
+    mutationFn: deleteChatSession,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["chat-sessions", PROFILE_ID] });
+      notifications.success("制作会话已删除");
+    },
+    onError: (error) => notifications.error("删除制作会话失败", error),
   });
 
   return (
@@ -110,10 +176,10 @@ export function ChannelTemplatesPage({
           compact
           summary={`共 ${templates.data?.total ?? 0} 个模板`}
           action={
-            <Button variant="primary" onClick={() => setEditor("new")}>
-              <Plus className="size-4" />
-              制作模板
-            </Button>
+            <TemplateAuthoringMenu
+              disabled={!chatbotProfile.data?.ready || create.isPending}
+              onSelect={(method) => create.mutate({ method })}
+            />
           }
           empty={!templates.data?.items.length}
           emptyTitle="还没有渠道模板"
@@ -138,7 +204,24 @@ export function ChannelTemplatesPage({
                 title={template.name}
                 description={`${template.versions.length} 个不可变版本 · ${active ? `已激活 v${active.version}` : "尚未激活"}`}
                 status={template.enabled ? "ready" : "disabled"}
-                meta={latest ? <Badge>最新 v{latest.version}</Badge> : undefined}
+                meta={
+                  latest ? (
+                    <div className="flex items-center gap-1.5">
+                      <Badge
+                        tone={
+                          templateOutputMode(latest.artifact) === "prompt_with_dsl"
+                            ? "accent"
+                            : "info"
+                        }
+                      >
+                        {templateOutputMode(latest.artifact) === "prompt_with_dsl"
+                          ? "固定 DSL"
+                          : "动态 HTML"}
+                      </Badge>
+                      <Badge>最新 v{latest.version}</Badge>
+                    </div>
+                  ) : undefined
+                }
               >
                 {latest && latest.id !== template.activeVersionId ? (
                   <Button
@@ -156,7 +239,11 @@ export function ChannelTemplatesPage({
                     激活 v{latest.version}
                   </Button>
                 ) : null}
-                <Button variant="ghost" onClick={() => setEditor(template)}>
+                <Button
+                  variant="ghost"
+                  loading={create.isPending && create.variables?.templateId === template.id}
+                  onClick={() => create.mutate({ method: "consultation", templateId: template.id })}
+                >
                   继续优化
                 </Button>
               </EntityRow>
@@ -164,414 +251,290 @@ export function ChannelTemplatesPage({
           })}
         </EntityList>
       )}
-      <TemplateAuthoringDialog
-        open={Boolean(editor)}
-        value={editor}
-        onOpenChange={(open) => !open && setEditor(null)}
-        onSaved={async () => {
-          await queryClient.invalidateQueries({ queryKey: ["channel-templates", channel] });
-          await queryClient.invalidateQueries({ queryKey: ["workspace"] });
-        }}
-      />
+      {chatbotProfile.data && !chatbotProfile.data.ready ? (
+        <p className="border-y border-[var(--danger-border)] py-3 text-sm text-[var(--danger)]">
+          模板制作缺少可用连接：{chatbotProfile.data.missingCapabilities.join("、")}
+          。请先到连接页面完成配置。
+        </p>
+      ) : null}
+      <EntityList
+        title="制作会话"
+        description="打开进行中或历史会话会进入独立制作页面，对话和预览互不挤占。"
+        compact
+        summary={`最近 ${sessions.data?.items.length ?? 0} 个会话`}
+        empty={!sessions.data?.items.length}
+        emptyTitle="还没有制作会话"
+        emptyDescription="从“制作模板”选择参考公众号或风格咨询后，会话会保留在这里。"
+      >
+        {sessions.data?.items.map((item) => {
+          const template = workspace?.channelTemplates.find(
+            (candidate) => candidate.id === item.subject.id,
+          );
+          return (
+            <EntityRow
+              key={item.id}
+              title={template ? `${template.name} · ${item.title}` : item.title}
+              description={`${sessionStatus(item.status)} · ${new Date(item.updatedAt).toLocaleString("zh-CN")}`}
+              status={item.status === ChatSessionStatus.Incompatible ? "warning" : "ready"}
+              meta={item.currentArtifactId ? <Badge>已有候选</Badge> : undefined}
+              onOpen={() => void openSession(item.id)}
+              onDelete={() => remove.mutateAsync(item.id)}
+              deleteDescription="只删除这次制作对话，不影响已经确认保存的模板版本。"
+            >
+              <Button variant="ghost" onClick={() => void openSession(item.id)}>
+                打开
+              </Button>
+            </EntityRow>
+          );
+        })}
+      </EntityList>
     </PageGrid>
   );
 }
 
-function TemplateAuthoringDialog({
-  open,
-  value,
-  onOpenChange,
-  onSaved,
+export function ChannelTemplateAuthoringPage({
+  sessionId,
+  channel,
+  publicationType,
+  onBack,
 }: {
-  open: boolean;
-  value: ChannelPublicationTemplate | "new" | null;
-  onOpenChange(open: boolean): void;
-  onSaved(): Promise<void>;
+  sessionId: string;
+  channel: string;
+  publicationType: string;
+  onBack(): void;
 }) {
   const queryClient = useQueryClient();
   const reduceMotion = useReducedMotion();
-  const [sessionId, setSessionId] = useState<string>();
-  const [liveText, setLiveText] = useState("");
-  const [liveToolCalls, setLiveToolCalls] = useState<
-    Array<{ id: string; callId?: string; name?: string; argumentsText: string }>
-  >([]);
-  const [generating, setGenerating] = useState(false);
-  const [retryTurn, setRetryTurn] = useState<{
-    clientTurnId: string;
-    message?: string;
-    answers?: ChatQuestionAnswer[];
-  }>();
-  const abortRef = useRef<AbortController | undefined>(undefined);
-  const templateId = value && value !== "new" ? value.id : undefined;
-  const profile = useQuery({
-    queryKey: ["chatbot-profile", PROFILE_ID],
-    queryFn: () => getChatbotProfile(PROFILE_ID),
-    enabled: open,
+  const { data: workspace } = useWorkspaceSnapshot({ live: false });
+  const controller = useChatSessionController({
+    sessionId,
+    enabled: true,
+    profileId: PROFILE_ID,
+    reducedMotion: Boolean(reduceMotion),
   });
-  const sessions = useQuery({
-    queryKey: ["chat-sessions", PROFILE_ID, templateId],
-    queryFn: () =>
-      listChatSessions({
-        profileId: PROFILE_ID,
-        subjectKind: "channel-template",
-        subjectId: templateId,
-        page: 1,
-        pageSize: 20,
-      }),
-    enabled: open,
-  });
-  const detail = useQuery({
-    queryKey: ["chat-session", sessionId],
-    queryFn: () => getChatSession(sessionId!),
-    enabled: Boolean(open && sessionId),
-    refetchInterval: (query) =>
-      query.state.data?.session.status === ChatSessionStatus.Generating ? 1_000 : false,
-  });
-  const timeline = useQuery({
-    queryKey: ["chat-timeline", sessionId],
-    queryFn: () => listChatTimeline(sessionId!, { limit: 200 }),
-    enabled: Boolean(open && sessionId),
-  });
-  const loadEarlier = useMutation({
-    mutationFn: () =>
-      listChatTimeline(sessionId!, {
-        beforeSequence: timeline.data?.nextBeforeSequence,
-        limit: 200,
-      }),
-    onSuccess: (page) => {
-      queryClient.setQueryData<ChatTimelinePage>(["chat-timeline", sessionId], (current) => ({
-        events: mergeEventPages(page.events, current?.events ?? []),
-        hasMore: page.hasMore,
-        nextBeforeSequence: page.nextBeforeSequence,
-      }));
-    },
-    onError: (error) => notifications.error("加载更早消息失败", error),
-  });
-  const create = useMutation({
-    mutationFn: (method: "history" | "consultation") =>
-      createChatSession(PROFILE_ID, {
-        method,
-        ...(templateId ? { templateId } : {}),
-      }),
-    onSuccess: async ({ session }) => {
-      setSessionId(session.id);
-      await queryClient.invalidateQueries({ queryKey: ["chat-sessions", PROFILE_ID] });
-    },
-    onError: (error) => notifications.error("创建模板对话失败", error),
-  });
-  const remove = useMutation({
-    mutationFn: deleteChatSession,
-    onSuccess: async (_, deletedId) => {
-      if (deletedId === sessionId) setSessionId(undefined);
-      await queryClient.invalidateQueries({ queryKey: ["chat-sessions", PROFILE_ID] });
-      notifications.success("制作草稿已删除");
-    },
-    onError: (error) => notifications.error("删除制作草稿失败", error),
-  });
-
-  useEffect(() => {
-    if (!open) {
-      abortRef.current?.abort();
-      setSessionId(undefined);
-      setLiveText("");
-      setLiveToolCalls([]);
-      setGenerating(false);
-      setRetryTurn(undefined);
-    }
-  }, [open, value]);
-
-  useEffect(() => {
-    if (!open || !sessionId) return;
-    const controller = new AbortController();
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    let attempt = 0;
-    let lastSequence =
-      queryClient.getQueryData<{ events: ChatEvent[] }>(["chat-timeline", sessionId])?.events.at(-1)
-        ?.sequence ?? 0;
-    const connect = async () => {
-      try {
-        await streamChatEvents(sessionId, {
-          signal: controller.signal,
-          afterSequence: lastSequence,
-          lastEventId: lastSequence ? String(lastSequence) : undefined,
-          onEvent: (event) => {
-            lastSequence = Math.max(lastSequence, event.sequence);
-            queryClient.setQueryData<ChatTimelinePage>(["chat-timeline", sessionId], (current) => ({
-              events: mergeEvents(current?.events ?? [], event),
-              hasMore: current?.hasMore ?? false,
-              nextBeforeSequence: current?.nextBeforeSequence,
-            }));
-            if (
-              event.type === ChatEventType.ArtifactProposed ||
-              event.type === ChatEventType.ArtifactSelected ||
-              event.type === ChatEventType.ArtifactPreviewed ||
-              event.type === ChatEventType.ArtifactConfirmed ||
-              event.type === ChatEventType.TurnInterrupted
-            ) {
-              void queryClient.invalidateQueries({ queryKey: ["chat-session", sessionId] });
-            }
-          },
-        });
-      } catch {
-        if (controller.signal.aborted) return;
-        attempt += 1;
-        retry = setTimeout(() => void connect(), Math.min(1_000 * 2 ** attempt, 15_000));
-      }
-    };
-    void connect();
-    return () => {
-      controller.abort();
-      if (retry) clearTimeout(retry);
-    };
-  }, [open, queryClient, sessionId]);
-
-  const refresh = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["chat-session", sessionId] }),
-      queryClient.invalidateQueries({ queryKey: ["chat-timeline", sessionId] }),
-      queryClient.invalidateQueries({ queryKey: ["chat-sessions", PROFILE_ID] }),
-    ]);
-  };
-  const send = async (
-    input: { message?: string; answers?: ChatQuestionAnswer[] },
-    clientTurnId: string = crypto.randomUUID(),
-  ) => {
-    if (!sessionId || generating || detail.data?.session.status === ChatSessionStatus.Generating)
-      return;
-    const turn = { clientTurnId, ...input };
-    const abort = new AbortController();
-    abortRef.current = abort;
-    setGenerating(true);
-    setLiveText("");
-    setLiveToolCalls([]);
-    try {
-      await streamChatTurn(sessionId, turn, {
-        signal: abort.signal,
-        onEvent: (event) => {
-          if (event.type === "assistant.started") {
-            setLiveToolCalls([]);
-          } else if (event.type === "assistant.delta") {
-            setLiveText((current) => current + event.delta);
-          } else if (event.type === "tool.arguments_delta") {
-            const id = `${event.turnId}:${event.callIndex}`;
-            setLiveToolCalls((current) => {
-              const existing = current.find((item) => item.id === id);
-              return existing
-                ? current.map((item) =>
-                    item.id === id
-                      ? {
-                          ...item,
-                          callId: event.callId ?? item.callId,
-                          name: event.name ?? item.name,
-                          argumentsText:
-                            event.accumulatedArguments.length >= item.argumentsText.length
-                              ? event.accumulatedArguments
-                              : item.argumentsText,
-                        }
-                      : item,
-                  )
-                : [
-                    ...current,
-                    {
-                      id,
-                      callId: event.callId,
-                      name: event.name,
-                      argumentsText: event.accumulatedArguments,
-                    },
-                  ];
-            });
-          } else if (event.type === "event") {
-            if (event.event.type === ChatEventType.AssistantMessage) setLiveText("");
-            if (
-              event.event.type === ChatEventType.Question ||
-              event.event.type === ChatEventType.ArtifactProposed ||
-              event.event.type === ChatEventType.TurnInterrupted
-            ) {
-              setLiveToolCalls([]);
-            }
-            if (event.event.type === ChatEventType.ToolStarted && event.event.tool?.callId) {
-              setLiveToolCalls((current) =>
-                current.filter((item) => item.callId !== event.event.tool!.callId),
-              );
-            }
-            queryClient.setQueryData<ChatTimelinePage>(["chat-timeline", sessionId], (current) => ({
-              events: mergeEvents(current?.events ?? [], event.event),
-              hasMore: current?.hasMore ?? false,
-              nextBeforeSequence: current?.nextBeforeSequence,
-            }));
-          } else if (event.type === "artifact") {
-            setLiveToolCalls([]);
-            queryClient.setQueryData<{ session: ChatSession; artifacts: ChatArtifact[] }>(
-              ["chat-session", sessionId],
-              (current) =>
-                current
-                  ? {
-                      ...current,
-                      artifacts: mergeArtifacts(current.artifacts, event.artifact),
-                    }
-                  : current,
-            );
-          } else if (event.type === "completed") {
-            setGenerating(false);
-            setLiveText("");
-            setLiveToolCalls([]);
-          }
-        },
-      });
-      setRetryTurn(undefined);
-      await refresh();
-    } catch (error) {
-      if (!abort.signal.aborted) {
-        setRetryTurn(turn);
-        notifications.error("ChatBot 回复失败", error);
-        await refresh();
-      }
-    } finally {
-      setGenerating(false);
-      setLiveText("");
-      setLiveToolCalls([]);
-      abortRef.current = undefined;
-    }
+  const { timeline, loadEarlier, session, artifacts, currentArtifact } = controller;
+  const template = workspace?.channelTemplates.find((item) => item.id === session?.subject.id);
+  const resolvedChannel =
+    typeof session?.context.channel === "string" ? session.context.channel : channel;
+  const resolvedPublicationType =
+    typeof session?.context.publicationType === "string"
+      ? session.context.publicationType
+      : publicationType;
+  const onSaved = async () => {
+    await queryClient.invalidateQueries({ queryKey: ["channel-templates", resolvedChannel] });
+    await queryClient.invalidateQueries({ queryKey: ["workspace"] });
   };
 
-  const session = detail.data?.session;
-  const effectiveGenerating = generating || session?.status === ChatSessionStatus.Generating;
-  const artifacts = detail.data?.artifacts ?? [];
-  const currentArtifact =
-    artifacts.find((artifact) => artifact.id === session?.currentArtifactId) ?? artifacts.at(-1);
+  if (controller.detail.error || timeline.error) {
+    return (
+      <section className="grid min-h-80 place-items-center rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-6 text-center">
+        <div>
+          <p className="text-sm font-semibold text-[var(--ink)]">无法打开模板制作会话</p>
+          <p className="mt-1 max-w-[60ch] text-sm text-[var(--muted-strong)]">
+            {dashboardErrorMessage(controller.detail.error ?? timeline.error)}
+          </p>
+          <Button variant="secondary" className="mt-4" onClick={onBack}>
+            <ArrowLeft className="size-4" />
+            返回模板列表
+          </Button>
+        </div>
+      </section>
+    );
+  }
+
+  if (!session || !timeline.data) {
+    return (
+      <div className="grid min-h-[520px] place-items-center rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] text-sm text-[var(--muted-strong)]">
+        正在恢复制作会话
+      </div>
+    );
+  }
 
   return (
-    <AppDialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next && generating) {
-          abortRef.current?.abort();
-          notifications.info("当前回复已停止", "制作会话已保留，可以稍后继续。");
-        }
-        onOpenChange(next);
-      }}
-      title={value === "new" ? "制作微信图文模板" : `继续优化“${value?.name ?? "模板"}”`}
-      description={session ? session.title : "选择一种方式开始；进入后可以自由对话和反复修改候选。"}
-      size="wide"
-      contentClassName={session ? "overflow-hidden p-0" : undefined}
-    >
-      {!sessionId ? (
-        <motion.div
-          initial={{ opacity: reduceMotion ? 1 : 0 }}
-          animate={{ opacity: 1 }}
-          className="grid gap-6"
-        >
-          {!profile.data?.ready && profile.data ? (
-            <div className="border-y border-[var(--danger-border)] py-3 text-sm text-[var(--danger)]">
-              缺少可用连接：{profile.data.missingCapabilities.join("、")}。请先到连接页面完成配置。
-            </div>
-          ) : null}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <AuthoringMethod
-              icon={<History className="size-5" />}
-              title="参考公众号"
-              description="提供公众号名称或代表文章，Agent 会研究历史排版并与你确认提取结果。"
-              disabled={!profile.data?.ready || create.isPending}
-              onClick={() => create.mutate("history")}
-            />
-            <AuthoringMethod
-              icon={<MessageSquareText className="size-5" />}
-              title="咨询排版风格"
-              description="通过自由对话和动态选项确定信息密度、标题、配色和组件节奏。"
-              disabled={!profile.data?.ready || create.isPending}
-              onClick={() => create.mutate("consultation")}
-            />
-          </div>
-          {sessions.data?.items.length ? (
-            <section className="border-t border-[var(--border)] pt-4">
-              <h3 className="text-sm font-semibold text-[var(--ink)]">继续制作</h3>
-              <div className="mt-2 divide-y divide-[var(--border)] border-y border-[var(--border)]">
-                {sessions.data.items.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex min-w-0 items-center gap-3 px-2 py-2.5 text-sm"
-                  >
-                    <button
-                      type="button"
-                      className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
-                      onClick={() => setSessionId(item.id)}
-                    >
-                      <span className="block truncate font-medium text-[var(--ink)]">
-                        {item.title}
-                      </span>
-                      <span className="mt-0.5 block text-xs text-[var(--muted-strong)]">
-                        {sessionStatus(item.status)} ·{" "}
-                        {new Date(item.updatedAt).toLocaleString("zh-CN")}
-                      </span>
-                    </button>
-                    <DeleteConfirmationPopover
-                      name={item.title}
-                      description="只删除这次制作对话，不影响已经确认保存的模板版本。"
-                      onConfirm={() => remove.mutateAsync(item.id)}
-                    />
-                  </div>
-                ))}
-              </div>
-            </section>
-          ) : null}
-        </motion.div>
-      ) : session && timeline.data ? (
-        <div className="relative">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="absolute left-3 top-3 z-10 bg-[var(--surface)]"
-            onClick={() => setSessionId(undefined)}
-          >
+    <section className="grid h-[calc(100dvh-8.75rem)] min-h-[520px] grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)]">
+      <div className="flex min-w-0 items-center justify-between gap-3 border-b border-[var(--border)] px-3 py-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <Button variant="ghost" size="sm" onClick={onBack}>
             <ArrowLeft className="size-4" />
-            会话列表
+            返回模板列表
           </Button>
-          <ChatbotSurface
-            session={session}
-            events={timeline.data.events}
-            artifacts={artifacts}
-            liveText={liveText}
-            liveToolCalls={liveToolCalls}
-            canLoadEarlier={timeline.data.hasMore}
-            loadingEarlier={loadEarlier.isPending}
-            generating={effectiveGenerating}
-            onLoadEarlier={() => loadEarlier.mutate()}
-            onSend={(input) => void send(input)}
-            onStop={generating ? () => abortRef.current?.abort() : undefined}
-            onRetry={
-              retryTurn
-                ? () => {
-                    const { clientTurnId, ...input } = retryTurn;
-                    void send(input, clientTurnId);
-                  }
-                : undefined
-            }
-            onSelectArtifact={(artifactId) => {
-              void selectChatArtifact(session.id, artifactId).then(refresh);
-            }}
-            artifactWorkspace={
-              currentArtifact ? (
-                <TemplateArtifactPanel
-                  session={session}
-                  template={value === "new" ? undefined : (value ?? undefined)}
-                  artifacts={artifacts}
-                  artifact={currentArtifact}
-                  onSelect={(artifactId) =>
-                    void selectChatArtifact(session.id, artifactId).then(refresh)
-                  }
-                  onChanged={refresh}
-                  onSaved={onSaved}
-                />
-              ) : undefined
-            }
-          />
+          <span className="hidden h-4 w-px bg-[var(--border)] sm:block" aria-hidden />
+          <p className="hidden min-w-0 truncate text-sm font-medium text-[var(--ink)] sm:block">
+            {template?.name ? `${template.name} · ${session.title}` : session.title}
+          </p>
         </div>
-      ) : (
-        <div className="grid min-h-72 place-items-center text-sm text-[var(--muted-strong)]">
-          正在恢复对话
-        </div>
-      )}
-    </AppDialog>
+        <Badge tone={controller.generating ? "info" : "neutral"}>
+          {controller.generating ? "正在生成" : sessionStatus(session.status)}
+        </Badge>
+      </div>
+      <div className="min-h-0">
+        <ChatbotSurface
+          session={session}
+          events={timeline.data.events}
+          artifacts={artifacts}
+          className="h-full"
+          viewModel={{ turn: controller.turnState, generating: controller.generating }}
+          canLoadEarlier={timeline.data.hasMore}
+          loadingEarlier={loadEarlier.isPending}
+          onLoadEarlier={() => loadEarlier.mutate()}
+          onSend={(input) => void controller.send(input)}
+          onStop={controller.generating ? controller.stop : undefined}
+          onRetry={controller.retry ? () => void controller.retry?.() : undefined}
+          onSelectArtifact={(artifactId) => {
+            void selectChatArtifact(session.id, artifactId).then(controller.refresh);
+          }}
+          composerTools={
+            <TemplateAssetUpload
+              channel={resolvedChannel}
+              publicationType={resolvedPublicationType}
+              disabled={controller.generating}
+              onUploaded={(asset) =>
+                controller.send({
+                  message: [
+                    "我上传了一个固定模板图片资源。请结合当前要求将它用于下一版固定 DSL 候选。",
+                    "如果尚未确认固定 DSL 模式，请先实际询问是否切换；不要把资源字节写入候选。",
+                    `资源元数据（可直接写入 DSL assets）：${JSON.stringify(asset)}`,
+                  ].join("\n"),
+                })
+              }
+            />
+          }
+          artifactWorkspace={
+            currentArtifact ? (
+              <TemplateArtifactPanel
+                key={currentArtifact.id}
+                session={session}
+                template={template}
+                artifacts={artifacts}
+                artifact={currentArtifact}
+                onSelect={(artifactId) =>
+                  void selectChatArtifact(session.id, artifactId).then(controller.refresh)
+                }
+                onChanged={controller.refresh}
+                onArtifactUpdated={controller.cacheArtifact}
+                onSaved={onSaved}
+              />
+            ) : (
+              <TemplateCandidateEmptyState />
+            )
+          }
+        />
+      </div>
+    </section>
+  );
+}
+
+function TemplateAuthoringMenu({
+  disabled,
+  onSelect,
+}: {
+  disabled?: boolean;
+  onSelect(method: "history" | "consultation"): void;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="primary" disabled={disabled}>
+          <Plus className="size-4" />
+          制作模板
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-72">
+        <DropdownMenuLabel>选择制作方式</DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem className="items-start py-2.5" onSelect={() => onSelect("history")}>
+          <History className="mt-0.5 size-4" />
+          <span className="min-w-0">
+            <strong className="block text-sm font-medium">参考公众号</strong>
+            <span className="mt-0.5 block text-xs leading-5 text-[var(--muted-strong)]">
+              研究公众号和代表文章的历史排版。
+            </span>
+          </span>
+        </DropdownMenuItem>
+        <DropdownMenuItem className="items-start py-2.5" onSelect={() => onSelect("consultation")}>
+          <MessageSquareText className="mt-0.5 size-4" />
+          <span className="min-w-0">
+            <strong className="block text-sm font-medium">咨询排版风格</strong>
+            <span className="mt-0.5 block text-xs leading-5 text-[var(--muted-strong)]">
+              通过自由对话逐步确定视觉方向。
+            </span>
+          </span>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function TemplateCandidateEmptyState() {
+  return (
+    <div className="grid h-full min-h-0 place-items-center bg-[var(--surface-2)] p-6 text-center">
+      <div className="max-w-[38ch]">
+        <Layers3 className="mx-auto size-5 text-[var(--muted)]" />
+        <p className="mt-3 text-sm font-medium text-[var(--ink)]">候选与预览会显示在这里</p>
+        <p className="mt-1 text-xs leading-5 text-[var(--muted-strong)]">
+          在左侧说明排版方向。Agent 提交首个候选后，右侧可以切换版本、生成手机预览并保存模板。
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function TemplateAssetUpload({
+  channel,
+  publicationType,
+  disabled,
+  onUploaded,
+}: {
+  channel: string;
+  publicationType: string;
+  disabled?: boolean;
+  onUploaded(asset: UploadedChannelTemplateAsset): Promise<void>;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const upload = useMutation({
+    mutationFn: (file: File) =>
+      uploadChannelTemplateAsset(file, {
+        channel,
+        publicationType,
+        alt: file.name.replace(/\.[^.]+$/, "").trim() || "模板固定素材",
+      }),
+    onSuccess: ({ asset }) => {
+      notifications.success("固定素材已上传", "资源信息已发送给模板 Agent。");
+      void onUploaded(asset);
+    },
+    onError: (error) => notifications.error("上传固定素材失败", error),
+  });
+
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/gif,image/webp"
+        className="sr-only"
+        tabIndex={-1}
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+          if (file) upload.mutate(file);
+        }}
+      />
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        loading={upload.isPending}
+        disabled={disabled}
+        title="上传背景、纹理或装饰图片，最大 10MB"
+        onClick={() => inputRef.current?.click()}
+      >
+        {!upload.isPending ? <ImagePlus className="size-3.5" /> : null}
+        上传固定素材
+      </Button>
+      <span className="hidden truncate text-[11px] text-[var(--muted-strong)] sm:inline">
+        PNG / JPEG / GIF / WebP，最大 10MB
+      </span>
+    </div>
   );
 }
 
@@ -582,6 +545,7 @@ function TemplateArtifactPanel({
   artifact,
   onSelect,
   onChanged,
+  onArtifactUpdated,
   onSaved,
 }: {
   session: ChatSession;
@@ -590,224 +554,391 @@ function TemplateArtifactPanel({
   artifact: ChatArtifact;
   onSelect(id: string): void;
   onChanged(): Promise<void>;
+  onArtifactUpdated(artifact: ChatArtifact): void;
   onSaved(): Promise<void>;
 }) {
-  const [contentPackageId, setContentPackageId] = useState(
-    artifact.preview?.contentPackageId ?? "",
-  );
-  const [previewTab, setPreviewTab] = useState<"content" | "coverage">("content");
-  const [comparing, setComparing] = useState(false);
+  const [previewDialogOpen, setPreviewDialogOpen] = useState(false);
+  const [previewViewerOpen, setPreviewViewerOpen] = useState(false);
+  const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+  const [contentPackageId, setContentPackageId] = useState("");
+  const [previewStageLabel, setPreviewStageLabel] = useState("正在启动微信排版 Agent");
   const [name, setName] = useState(template?.name ?? "");
   const [description, setDescription] = useState(template?.description ?? "");
+  const [selectedPreviewId, setSelectedPreviewId] = useState(
+    () => previewKey(artifactPreviewHistory(artifact).at(-1)) ?? "",
+  );
   const packages = useQuery({
     queryKey: ["content-packages", "chat-template-preview"],
     queryFn: () => listContentPackages(1, 100),
   });
   const preview = useMutation({
-    mutationFn: () => previewChatArtifact(session.id, artifact.id, contentPackageId),
-    onSuccess: async () => {
-      await onChanged();
-      notifications.success("双预览已生成");
+    mutationFn: (packageId: string) =>
+      previewChatArtifact(session.id, artifact.id, packageId, {
+        onProgress: (progress) => setPreviewStageLabel(progress.label),
+      }),
+    onMutate: (packageId) => {
+      setPreviewDialogOpen(false);
+      setSelectedPreviewId(`pending:${packageId}`);
+      setPreviewStageLabel("正在启动微信排版 Agent");
     },
-    onError: (error) => notifications.error("模板预览失败", error),
+    onSuccess: ({ artifact: updatedArtifact }) => {
+      onArtifactUpdated(updatedArtifact);
+      const latest = artifactPreviewHistory(updatedArtifact).at(-1);
+      if (latest) setSelectedPreviewId(previewKey(latest) ?? "");
+      notifications.success("模板预览已生成", "可以在候选的预览结果中查看。");
+      void onChanged().catch((error) => notifications.error("刷新预览列表失败", error));
+    },
+    onError: (error) => {
+      setSelectedPreviewId(previewKey(artifactPreviewHistory(artifact).at(-1)) ?? "");
+      notifications.error("模板预览失败", error);
+    },
   });
+  const returnedArtifact = preview.data?.artifact;
+  const displayedArtifact = returnedArtifact
+    ? (mergeChatArtifacts([artifact], returnedArtifact)[0] ?? artifact)
+    : artifact;
+  const previewRecords = artifactPreviewHistory(displayedArtifact);
+  const selectedRecord =
+    previewRecords.find((item) => previewKey(item) === selectedPreviewId) ?? previewRecords.at(-1);
+  const selectedPreviewExpired = selectedRecord
+    ? Date.parse(selectedRecord.expiresAt) <= Date.now()
+    : true;
+
+  useEffect(() => {
+    if (preview.isPending) return;
+    const latest = previewRecords.at(-1);
+    if (latest && !previewRecords.some((item) => previewKey(item) === selectedPreviewId)) {
+      setSelectedPreviewId(previewKey(latest) ?? "");
+    }
+  }, [preview.isPending, previewRecords, selectedPreviewId]);
+
   const confirm = useMutation({
     mutationFn: () =>
       confirmChatArtifact(session.id, artifact.id, {
-        receipt: artifact.preview!.receipt,
+        receipt: selectedRecord!.receipt,
         name: template?.name ?? name,
         description: description || undefined,
         templateId: template?.id,
         revision: template?.revision,
       }),
     onSuccess: async () => {
+      setSaveDialogOpen(false);
       await onChanged();
       await onSaved();
       notifications.success("模板版本已保存", "保存不会自动激活，可以继续对话优化。");
     },
     onError: (error) => notifications.error("保存模板版本失败", error),
   });
-  const result = artifact.preview?.result as
+  const result = selectedRecord?.result as
     | {
-        content?: { html?: string };
-        coverage?: { html?: string };
+        content?: TemplatePreviewResult;
         prompt?: string;
-        hasDsl?: boolean;
+        outputMode?: "prompt_only" | "prompt_with_dsl";
+        dynamicExample?: boolean;
+        layout?: {
+          assets?: Array<{ id: string; alt?: string }>;
+          assetSlots?: Array<{ id: string; description?: string; required?: boolean }>;
+          components?: Record<string, { kind?: string }>;
+        };
       }
     | undefined;
-  const html = result?.[previewTab]?.html;
-  const previousArtifact = [...artifacts]
-    .filter((item) => item.ordinal < artifact.ordinal)
-    .sort((left, right) => right.ordinal - left.ordinal)[0];
+  const html = result?.content?.html;
+  const outputMode =
+    artifact.payload.outputMode === "prompt_with_dsl" ? "prompt_with_dsl" : "prompt_only";
 
   return (
     <ArtifactWorkspace artifacts={artifacts} currentArtifactId={artifact.id} onSelect={onSelect}>
-      <div className="grid gap-4">
-        <div className="grid gap-1 text-xs text-[var(--muted-strong)]">
-          <div className="flex items-center justify-between gap-3">
-            <span>
-              {(result?.hasDsl ?? Boolean(artifact.payload.dsl))
-                ? "固定 Prompt + DSL"
-                : "固定 Prompt"}
-            </span>
-            {previousArtifact ? (
-              <Button variant="ghost" size="sm" onClick={() => setComparing((value) => !value)}>
-                <Columns2 className="size-4" />
-                {comparing ? "收起对比" : `对比候选 ${previousArtifact.ordinal}`}
-              </Button>
-            ) : null}
+      <div className="min-w-0">
+        <section className="border-b border-[var(--border)]">
+          <div className="flex min-w-0 items-start justify-between gap-4 px-5 py-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h4 className="text-sm font-semibold text-[var(--ink)]">候选定义</h4>
+                <Badge tone={outputMode === "prompt_with_dsl" ? "accent" : "info"}>
+                  {outputMode === "prompt_with_dsl" ? "固定 DSL" : "动态 HTML"}
+                </Badge>
+              </div>
+              <p className="mt-1 line-clamp-2 max-w-[90ch] text-xs leading-5 text-[var(--muted-strong)]">
+                {typeof artifact.payload.designSummary === "string"
+                  ? artifact.payload.designSummary
+                  : ""}
+              </p>
+            </div>
           </div>
-          <p className="line-clamp-3 leading-5">
-            {typeof artifact.payload.designSummary === "string"
-              ? artifact.payload.designSummary
-              : ""}
-          </p>
-        </div>
-        {comparing && previousArtifact ? (
-          <div className="grid border-y border-[var(--border)] sm:grid-cols-2 sm:divide-x sm:divide-[var(--border)]">
-            {[previousArtifact, artifact].map((item) => (
-              <section key={item.id} className="min-w-0 px-3 py-3 first:pl-0 last:pr-0">
-                <h4 className="text-xs font-semibold text-[var(--ink)]">候选 {item.ordinal}</h4>
-                <p className="mt-1 text-xs leading-5 text-[var(--muted-strong)]">
-                  {typeof item.payload.designSummary === "string" ? item.payload.designSummary : ""}
-                </p>
-                <pre className="mt-2 max-h-28 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-5 text-[var(--muted-strong)]">
-                  {typeof item.payload.prompt === "string" ? item.payload.prompt : ""}
+          <div
+            className={
+              outputMode === "prompt_with_dsl"
+                ? "grid border-t border-[var(--border)] lg:grid-cols-2 lg:divide-x lg:divide-[var(--border)]"
+                : "border-t border-[var(--border)]"
+            }
+          >
+            <section className="min-w-0 px-5 py-3">
+              <h5 className="flex items-center gap-2 text-xs font-semibold text-[var(--ink)]">
+                <FileText className="size-3.5 text-[var(--muted-strong)]" />
+                排版提示词
+              </h5>
+              <pre className="mt-2 h-64 max-w-full overflow-x-hidden overflow-y-auto whitespace-pre-wrap break-words text-xs leading-5 text-[var(--muted-strong)] [overflow-wrap:anywhere]">
+                {typeof artifact.payload.prompt === "string" ? artifact.payload.prompt : ""}
+              </pre>
+            </section>
+            {outputMode === "prompt_with_dsl" ? (
+              <section className="min-w-0 border-t border-[var(--border)] px-5 py-3 lg:border-t-0">
+                <h5 className="flex items-center gap-2 text-xs font-semibold text-[var(--ink)]">
+                  <Braces className="size-3.5 text-[var(--accent)]" />
+                  微信布局 DSL
+                </h5>
+                <pre className="mt-2 max-h-44 max-w-full overflow-x-hidden overflow-y-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-5 text-[var(--muted-strong)]">
+                  {JSON.stringify(artifact.payload.dsl ?? {}, null, 2)}
                 </pre>
               </section>
-            ))}
-          </div>
-        ) : null}
-        {!artifact.preview ? (
-          <div className="grid gap-3 border-y border-[var(--border)] py-4">
-            <FormField label="真实内容包" required helper="候选还会同时编译组件覆盖样稿。">
-              <NativeSelect
-                value={contentPackageId}
-                onChange={(event) => setContentPackageId(event.target.value)}
-              >
-                <option value="">请选择内容包</option>
-                {packages.data?.items.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.contentPackage.document.title}
-                  </option>
-                ))}
-              </NativeSelect>
-            </FormField>
-            <Button
-              variant="primary"
-              disabled={!contentPackageId}
-              loading={preview.isPending}
-              onClick={() => preview.mutate()}
-            >
-              生成双预览
-            </Button>
-          </div>
-        ) : (
-          <>
-            <Tabs
-              value={previewTab}
-              onChange={setPreviewTab}
-              items={[
-                { value: "content", label: "真实内容" },
-                { value: "coverage", label: "覆盖样稿" },
-              ]}
-            />
-            {html ? (
-              <iframe
-                title={previewTab === "content" ? "真实内容模板预览" : "组件覆盖模板预览"}
-                sandbox=""
-                srcDoc={`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:16px">${html}</body></html>`}
-                className="h-[360px] w-full border border-[var(--border)] bg-white"
-              />
             ) : null}
-            {artifact.status !== "confirmed" ? (
-              <div className="grid gap-3 border-t border-[var(--border)] pt-4">
-                {!template ? (
-                  <FormField label="模板名称" required>
-                    <Input value={name} onChange={(event) => setName(event.target.value)} />
-                  </FormField>
-                ) : null}
-                <FormField label="说明">
-                  <Input
-                    value={description}
-                    onChange={(event) => setDescription(event.target.value)}
-                  />
-                </FormField>
+          </div>
+        </section>
+        <section>
+          <div className="flex min-w-0 items-center justify-between gap-4 border-b border-[var(--border)] px-5 py-2.5">
+            <div className="flex min-w-0 items-baseline gap-2">
+              <h4 className="text-sm font-semibold text-[var(--ink)]">预览结果</h4>
+              <p className="truncate text-xs text-[var(--muted-strong)]">
+                {previewRecords.length} 条已完成记录
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {artifact.status !== "confirmed" && selectedRecord ? (
                 <Button
-                  variant="primary"
-                  disabled={!template && !name.trim()}
-                  loading={confirm.isPending}
-                  onClick={() => confirm.mutate()}
+                  variant="ghost"
+                  size="sm"
+                  disabled={selectedPreviewExpired}
+                  title={selectedPreviewExpired ? "最新预览回执已过期，请重新生成预览" : undefined}
+                  onClick={() => setSaveDialogOpen(true)}
                 >
-                  保存为模板版本
+                  <Save className="size-3.5" />
+                  保存模板
                 </Button>
+              ) : null}
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={preview.isPending}
+                disabled={preview.isPending}
+                onClick={() => setPreviewDialogOpen(true)}
+              >
+                {!preview.isPending ? <Eye className="size-3.5" /> : null}
+                {preview.isPending ? "生成中" : "生成预览"}
+              </Button>
+            </div>
+          </div>
+          <div className="border-b border-[var(--border)]">
+            {preview.isPending ? (
+              <div className="flex min-w-0 items-center gap-2.5 px-5 py-2.5 text-sm">
+                <Loader2 className="size-4 shrink-0 animate-spin text-[var(--accent)]" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium text-[var(--ink)]">
+                    {contentPackageTitle(packages.data?.items, preview.variables)}
+                  </p>
+                  <p
+                    className="mt-0.5 text-xs text-[var(--muted-strong)]"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    {previewStageLabel}
+                  </p>
+                </div>
+                <Badge tone="info">生成中</Badge>
               </div>
+            ) : null}
+            {[...previewRecords].reverse().map((item, index) => {
+              const key = previewKey(item)!;
+              const expired = Date.parse(item.expiresAt) <= Date.now();
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className="flex min-w-0 w-full items-center gap-2.5 border-t border-[var(--border)] bg-[var(--surface)] px-5 py-2.5 text-left transition-colors first:border-t-0 hover:bg-[var(--surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus)]"
+                  onClick={() => {
+                    setSelectedPreviewId(key);
+                    setPreviewViewerOpen(true);
+                  }}
+                >
+                  <Eye className="size-4 shrink-0 text-[var(--muted)]" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium text-[var(--ink)]">
+                      {contentPackageTitle(packages.data?.items, item.contentPackageId)}
+                    </span>
+                    <span className="mt-0.5 block text-xs text-[var(--muted-strong)]">
+                      {previewCreatedAt(item, displayedArtifact)} · 手机端文章预览
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-xs text-[var(--muted-strong)]">
+                    {expired ? "回执过期" : index === 0 ? "最新" : "已完成"}
+                  </span>
+                  <ChevronRight className="size-3.5 shrink-0 text-[var(--muted)]" />
+                </button>
+              );
+            })}
+            {!preview.isPending && previewRecords.length === 0 ? (
+              <div className="px-5 py-8 text-center">
+                <Eye className="mx-auto size-5 text-[var(--muted)]" />
+                <p className="mt-2 text-sm font-medium text-[var(--ink)]">还没有预览结果</p>
+                <p className="mt-1 text-xs text-[var(--muted-strong)]">
+                  点击“生成预览”，选择一篇真实内容进行检查。
+                </p>
+              </div>
+            ) : null}
+          </div>
+        </section>
+        <Dialog open={previewViewerOpen} onOpenChange={setPreviewViewerOpen}>
+          <DialogContent
+            showCloseButton={false}
+            className="grid h-[min(780px,calc(100dvh-32px))] w-[min(410px,calc(100vw-24px))] max-w-[410px] grid-rows-[44px_minmax(0,1fr)] gap-0 overflow-hidden rounded-[20px] border border-[var(--border-strong)] bg-white p-0 shadow-[0_18px_52px_rgba(20,20,24,0.20)] sm:max-w-[410px]"
+          >
+            <div className="grid grid-cols-[36px_minmax(0,1fr)_36px] items-center border-b border-[#e7e7e7] px-2 text-[#181818]">
+              <DialogClose asChild>
+                <button
+                  type="button"
+                  aria-label="关闭预览"
+                  className="grid size-8 place-items-center rounded-[var(--radius-sm)] transition-colors hover:bg-[#f4f4f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+                >
+                  <ChevronLeft className="size-5" />
+                </button>
+              </DialogClose>
+              <DialogTitle className="truncate text-center text-sm font-semibold leading-5">
+                公众号文章
+              </DialogTitle>
+              <Ellipsis className="size-5 justify-self-center" aria-hidden="true" />
+              <DialogDescription className="sr-only">
+                {selectedRecord
+                  ? contentPackageTitle(packages.data?.items, selectedRecord.contentPackageId)
+                  : "微信文章手机端预览"}
+              </DialogDescription>
+            </div>
+            {selectedRecord && html ? (
+              <iframe
+                title="微信文章手机端预览"
+                sandbox=""
+                srcDoc={`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"></head><body style="margin:16px;background:#fff">${html}</body></html>`}
+                className="min-h-0 size-full bg-white"
+              />
             ) : (
-              <div className="border-y border-[var(--border)] py-3 text-sm text-[var(--muted-strong)]">
-                该候选已保存。你仍可在左侧继续提出修改，新结果会成为下一个候选。
+              <div className="grid min-h-0 place-items-center px-6 text-center text-sm text-[var(--muted-strong)]">
+                当前预览没有可展示的 HTML
               </div>
             )}
-          </>
-        )}
+          </DialogContent>
+        </Dialog>
+        <AppDialog
+          open={saveDialogOpen}
+          onOpenChange={setSaveDialogOpen}
+          title="保存模板版本"
+          description="保存当前候选，不会自动激活，也不会修改已经存在的模板版本。"
+        >
+          <div className="grid gap-4">
+            {!template ? (
+              <FormField label="模板名称" required>
+                <Input value={name} onChange={(event) => setName(event.target.value)} />
+              </FormField>
+            ) : null}
+            <FormField label="说明">
+              <Input value={description} onChange={(event) => setDescription(event.target.value)} />
+            </FormField>
+          </div>
+          <AppDialogFooter className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setSaveDialogOpen(false)}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              disabled={selectedPreviewExpired || (!template && !name.trim())}
+              loading={confirm.isPending}
+              onClick={() => confirm.mutate()}
+            >
+              保存为模板版本
+            </Button>
+          </AppDialogFooter>
+        </AppDialog>
       </div>
+      <AppDialog
+        open={previewDialogOpen}
+        onOpenChange={setPreviewDialogOpen}
+        title="生成模板预览"
+        description="选择一篇真实内容，生成微信手机端文章预览。"
+      >
+        <FormField label="真实内容包" required>
+          <NativeSelect
+            value={contentPackageId}
+            onChange={(event) => setContentPackageId(event.target.value)}
+          >
+            <option value="">请选择内容包</option>
+            {packages.data?.items.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.contentPackage.document.title}
+              </option>
+            ))}
+          </NativeSelect>
+        </FormField>
+        <AppDialogFooter className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setPreviewDialogOpen(false)}>
+            取消
+          </Button>
+          <Button
+            variant="primary"
+            disabled={!contentPackageId}
+            onClick={() => preview.mutate(contentPackageId)}
+          >
+            生成预览
+          </Button>
+        </AppDialogFooter>
+      </AppDialog>
     </ArtifactWorkspace>
   );
 }
 
-function AuthoringMethod({
-  icon,
-  title,
-  description,
-  disabled,
-  onClick,
-}: {
-  icon: ReactNode;
-  title: string;
-  description: string;
-  disabled?: boolean;
-  onClick(): void;
-}) {
+function artifactPreviewHistory(artifact: ChatArtifact): ChatArtifactPreview[] {
+  const previews = artifact.previews ?? [];
+  if (!artifact.preview || previews.some((item) => item.receipt === artifact.preview?.receipt)) {
+    return previews;
+  }
+  return [...previews, artifact.preview];
+}
+
+function previewKey(preview: ChatArtifactPreview | undefined): string | undefined {
+  return preview?.id ?? (preview ? `legacy:${preview.receipt}` : undefined);
+}
+
+function previewCreatedAt(preview: ChatArtifactPreview, artifact: ChatArtifact): string {
+  return new Date(preview.createdAt ?? artifact.updatedAt).toLocaleString("zh-CN");
+}
+
+function contentPackageTitle(
+  packages: Awaited<ReturnType<typeof listContentPackages>>["items"] | undefined,
+  contentPackageId: string | undefined,
+): string {
+  if (!contentPackageId) return "未知内容包";
   return (
-    <button
-      type="button"
-      disabled={disabled}
-      className="group grid min-h-40 content-between rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5 text-left transition-[border-color,background-color,transform] duration-[var(--motion-base)] hover:-translate-y-0.5 hover:border-[var(--ink)] hover:bg-[var(--surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] disabled:pointer-events-none disabled:opacity-50"
-      onClick={onClick}
-    >
-      <span className="text-[var(--muted-strong)] transition-colors group-hover:text-[var(--ink)]">
-        {icon}
-      </span>
-      <span>
-        <strong className="block text-sm font-semibold text-[var(--ink)]">{title}</strong>
-        <span className="mt-1.5 block text-xs leading-5 text-[var(--muted-strong)]">
-          {description}
-        </span>
-      </span>
-    </button>
+    packages?.find((item) => item.id === contentPackageId)?.contentPackage.document.title ??
+    contentPackageId
   );
 }
 
-function mergeEvents(events: ChatEvent[], event: ChatEvent): ChatEvent[] {
-  return [...events.filter((item) => item.id !== event.id), event].sort(
-    (left, right) => left.sequence - right.sequence,
-  );
+interface TemplatePreviewResult {
+  html?: string;
+  layoutPlan?: { root?: unknown; assetBindings?: Record<string, string> } | null;
+  componentUsage?: Record<string, number>;
+  coverAssetId?: string;
+  assets?: Array<{ id: string; source?: string | null; alt?: string; mimeType?: string }>;
 }
 
-function mergeEventPages(left: ChatEvent[], right: ChatEvent[]): ChatEvent[] {
-  const events = new Map([...left, ...right].map((event) => [event.id, event]));
-  return [...events.values()].sort((a, b) => a.sequence - b.sequence);
-}
-
-function mergeArtifacts(artifacts: ChatArtifact[], artifact: ChatArtifact): ChatArtifact[] {
-  return [...artifacts.filter((item) => item.id !== artifact.id), artifact].sort(
-    (left, right) => left.ordinal - right.ordinal,
-  );
+function templateOutputMode(value: unknown): "prompt_only" | "prompt_with_dsl" {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return (value as { outputMode?: string }).outputMode === "prompt_with_dsl"
+      ? "prompt_with_dsl"
+      : "prompt_only";
+  }
+  return "prompt_only";
 }
 
 function sessionStatus(status: ChatSession["status"]): string {
   if (status === ChatSessionStatus.Completed) return "已保存，可继续优化";
-  if (status === ChatSessionStatus.Interrupted) return "上次回复已中断";
-  if (status === ChatSessionStatus.Generating) return "生成中";
   if (status === ChatSessionStatus.Incompatible) return "版本不可继续";
+  if (status === ChatSessionStatus.Archived) return "已归档";
   return "制作中";
 }

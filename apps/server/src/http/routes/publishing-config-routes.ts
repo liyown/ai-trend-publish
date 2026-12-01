@@ -7,9 +7,11 @@ import {
   type ChannelAccount,
   type JsonObject,
 } from "@trendpublish/contracts";
+import { computeContentAssetChecksum } from "@trendpublish/article";
 import type { SaveConnectionInput } from "@trendpublish/connectors";
 import { createWorkspaceEntity } from "@trendpublish/core/workspace";
 import { WEIXIN_LAYOUT_TEMPLATE_KIND, parseLayoutSelection } from "@trendpublish/publishing";
+import { objectStorageUri } from "@trendpublish/storage";
 import { factory, type AppVariables } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
 import {
@@ -252,6 +254,49 @@ const activateChannelTemplate = factory.createHandlers(
   },
 );
 
+const uploadChannelTemplateAsset = factory.createHandlers(async (c) => {
+  const runtime = await c.var.deps.getRuntime();
+  const form = await c.req.raw.formData();
+  const file = form.get("file");
+  const alt = formText(form.get("alt"));
+  const channel = formText(form.get("channel"));
+  const publicationType = formText(form.get("publicationType"));
+
+  if (!(file instanceof File)) throw new HttpError("请选择要上传的图片", 400);
+  if (!alt) throw new HttpError("固定素材替代文本不能为空", 400);
+  if (alt.length > 500) throw new HttpError("固定素材替代文本不能超过 500 字符", 400);
+  assertTemplateCapability(runtime, channel, publicationType);
+  if (!file.size) throw new HttpError("固定素材图片不能为空", 400);
+  if (file.size > WEIXIN_TEMPLATE_ASSET_MAX_BYTES) {
+    throw new HttpError("固定素材图片不能超过 10MB", 413);
+  }
+
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const image = identifyTemplateImage(bytes);
+  if (!image) throw new HttpError("只支持 PNG、JPEG、GIF 或 WebP 图片", 400);
+  const checksum = await computeContentAssetChecksum(bytes);
+  const key = `template-assets/${checksum}.${image.extension}`;
+  await runtime.objects.put({
+    key,
+    body: bytes,
+    contentType: image.mimeType,
+    metadata: { checksum, source: "channel-template-upload" },
+  });
+
+  return c.json(
+    {
+      asset: {
+        id: `template-asset-${checksum.slice(0, 20)}`,
+        uri: objectStorageUri(key),
+        mimeType: image.mimeType,
+        checksum,
+        alt,
+      },
+    },
+    201,
+  );
+});
+
 export const publishingConfigRoutes = new Hono<{ Variables: AppVariables }>()
   .get("/api/channel-accounts", ...listAccounts)
   .get("/api/channel-accounts/:id", ...getAccount)
@@ -260,7 +305,47 @@ export const publishingConfigRoutes = new Hono<{ Variables: AppVariables }>()
   .patch("/api/channel-accounts/:id", ...updateAccount)
   .delete("/api/channel-accounts/:id", ...deleteAccount)
   .get("/api/channel-templates", ...listChannelTemplates)
+  .post("/api/channel-template-assets", ...uploadChannelTemplateAsset)
   .post("/api/channel-templates/:id/versions/:versionId/activate", ...activateChannelTemplate);
+
+const WEIXIN_TEMPLATE_ASSET_MAX_BYTES = 10 * 1024 * 1024;
+
+function formText(value: FormDataEntryValue | null): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function identifyTemplateImage(bytes: Uint8Array): { mimeType: string; extension: string } | null {
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return { mimeType: "image/png", extension: "png" };
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { mimeType: "image/jpeg", extension: "jpg" };
+  }
+  if (bytes.length >= 6) {
+    const signature = new TextDecoder().decode(bytes.subarray(0, 6));
+    if (signature === "GIF87a" || signature === "GIF89a") {
+      return { mimeType: "image/gif", extension: "gif" };
+    }
+  }
+  if (
+    bytes.length >= 12 &&
+    new TextDecoder().decode(bytes.subarray(0, 4)) === "RIFF" &&
+    new TextDecoder().decode(bytes.subarray(8, 12)) === "WEBP"
+  ) {
+    return { mimeType: "image/webp", extension: "webp" };
+  }
+  return null;
+}
 
 function validateChannelConnector(
   runtime: Awaited<ReturnType<AppVariables["deps"]["getRuntime"]>>,
@@ -339,11 +424,7 @@ async function validateStoredLayouts(
     } catch (error) {
       throw new HttpError(error instanceof Error ? error.message : String(error), 400);
     }
-    if (
-      !layout ||
-      ![PublicationLayoutMode.Template, PublicationLayoutMode.TemplatePrompt].includes(layout.mode)
-    )
-      continue;
+    if (!layout || layout.mode !== PublicationLayoutMode.Template) continue;
     const template = await runtime.workspace.get(WorkspaceKind.ChannelTemplate, layout.templateId!);
     if (
       !template ||

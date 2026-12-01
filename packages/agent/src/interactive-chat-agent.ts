@@ -1,17 +1,20 @@
 import type {
   ChatClient,
   ChatMessage,
+  ChatOutput,
   ChatToolCall,
   ChatToolDefinition,
   ConnectorCallEvent,
 } from "@trendpublish/connectors";
-import type { JsonObject, JsonValue } from "@trendpublish/contracts";
+import { splitAssistantContent, type JsonObject, type JsonValue } from "@trendpublish/contracts";
 
 export interface InteractiveChatTool {
   name: string;
   description: string;
   inputSchema: JsonObject;
   label: string;
+  category?: "action";
+  summarizeInput?(input: JsonObject): JsonValue;
   execute(input: JsonObject, context: { signal: AbortSignal }): Promise<JsonValue>;
   observation?(result: JsonValue): JsonValue;
 }
@@ -20,12 +23,24 @@ export interface InteractiveChatInterrupt<T = unknown> {
   name: string;
   description: string;
   inputSchema: JsonObject;
+  label: string;
+  category: "interaction" | "artifact";
+  summarizeInput?(input: JsonObject): JsonValue;
   parse(input: JsonObject): T | Promise<T>;
 }
 
 export type InteractiveChatAgentEvent =
   | { type: "model"; event: ConnectorCallEvent; turn: number }
-  | { type: "tool.started"; turn: number; call: ChatToolCall; input: JsonObject; label: string }
+  | { type: "message.completed"; turn: number; content: string }
+  | {
+      type: "tool.started";
+      turn: number;
+      call: ChatToolCall;
+      input: JsonObject;
+      inputSummary?: JsonValue;
+      label: string;
+      category: "action" | "interaction" | "artifact";
+    }
   | {
       type: "tool.completed";
       turn: number;
@@ -33,6 +48,8 @@ export type InteractiveChatAgentEvent =
       input: JsonObject;
       observation: JsonValue;
       label: string;
+      category: "action" | "interaction" | "artifact";
+      inputSummary?: JsonValue;
     }
   | {
       type: "tool.failed";
@@ -41,6 +58,8 @@ export type InteractiveChatAgentEvent =
       input?: JsonObject;
       error: string;
       label: string;
+      category: "action" | "interaction" | "artifact";
+      inputSummary?: JsonValue;
     };
 
 export interface InteractiveChatResult<T = unknown> {
@@ -85,26 +104,61 @@ export class InteractiveChatAgent {
         : definitions;
       const streamedToolArguments = new Map<number, string>();
       let modelEventDelivery = Promise.resolve();
-      const output = await this.model.complete(
-        {
-          messages: structuredClone(messages),
-          tools: availableDefinitions,
-          toolChoice: "auto",
-        },
-        {
-          signal: input.signal,
-          onEvent: (event) => {
-            if (event.type === "response.tool_delta") {
-              streamedToolArguments.set(event.index, event.accumulatedArguments);
-            }
-            modelEventDelivery = modelEventDelivery.then(() =>
-              input.onEvent?.({ type: "model", event, turn }),
-            );
+      let modelCompleted = false;
+      await input.onEvent?.({
+        type: "model",
+        turn,
+        event: { type: "response.started" },
+      });
+      let output: ChatOutput;
+      try {
+        output = await this.model.complete(
+          {
+            messages: structuredClone(messages),
+            tools: availableDefinitions,
+            toolChoice: "auto",
           },
-        },
-      );
+          {
+            signal: input.signal,
+            onEvent: (event) => {
+              if (event.type === "response.started") return;
+              if (event.type === "response.completed") modelCompleted = true;
+              if (event.type === "response.tool_delta") {
+                streamedToolArguments.set(event.index, event.accumulatedArguments);
+              }
+              modelEventDelivery = modelEventDelivery.then(() =>
+                input.onEvent?.({ type: "model", event, turn }),
+              );
+            },
+          },
+        );
+      } catch (error) {
+        await modelEventDelivery;
+        if (!modelCompleted) {
+          await input.onEvent?.({
+            type: "model",
+            turn,
+            event: { type: "response.completed", finishReason: "error", accumulatedCharacters: 0 },
+          });
+        }
+        throw error;
+      }
       await modelEventDelivery;
-      const combinedContent = continuedContent + output.content;
+      if (!modelCompleted) {
+        await input.onEvent?.({
+          type: "model",
+          turn,
+          event: {
+            type: "response.completed",
+            model: output.model,
+            finishReason: output.finishReason,
+            usage: output.usage,
+            accumulatedCharacters: output.content.length,
+          },
+        });
+      }
+      const visibleOutput = splitAssistantContent(output.content).message;
+      const combinedContent = continuedContent + visibleOutput;
       visibleContent = combinedContent || visibleContent;
       const calls = output.toolCalls ?? [];
       for (const [index, call] of calls.entries()) {
@@ -127,7 +181,7 @@ export class InteractiveChatAgent {
       }
       messages.push({
         role: "assistant",
-        content: output.content || undefined,
+        content: visibleOutput || undefined,
         toolCalls: structuredClone(calls),
       });
       if (!calls.length) {
@@ -140,6 +194,9 @@ export class InteractiveChatAgent {
           });
           continue;
         }
+        if (combinedContent.trim()) {
+          await input.onEvent?.({ type: "message.completed", turn, content: combinedContent });
+        }
         return {
           content: combinedContent || "当前信息还不足以继续，请补充你希望调整的方向。",
           messages,
@@ -147,28 +204,74 @@ export class InteractiveChatAgent {
       }
 
       continuedContent = "";
+      if (combinedContent.trim()) {
+        await input.onEvent?.({ type: "message.completed", turn, content: combinedContent });
+      }
       for (const call of calls) {
+        const interrupt = interrupts.get(call.name);
+        const tool = tools.get(call.name);
         let parsed: JsonObject;
         try {
           parsed = parseArguments(call);
         } catch (error) {
-          messages.push(toolObservation(call, { ok: false, error: describe(error) }));
+          const description = describe(error);
+          const definition = interrupt ?? tool;
+          if (definition) {
+            await input.onEvent?.({
+              type: "tool.failed",
+              turn,
+              call: structuredClone(call),
+              error: description,
+              label: definition.label,
+              category: interrupt?.category ?? "action",
+            });
+          }
+          messages.push(toolObservation(call, { ok: false, error: description }));
           continue;
         }
-        const interrupt = interrupts.get(call.name);
         if (interrupt) {
+          const inputSummary = interrupt.summarizeInput?.(structuredClone(parsed));
+          await input.onEvent?.({
+            type: "tool.started",
+            turn,
+            call: structuredClone(call),
+            input: structuredClone(parsed),
+            ...(inputSummary === undefined ? {} : { inputSummary }),
+            label: interrupt.label,
+            category: interrupt.category,
+          });
           try {
+            const value = await interrupt.parse(parsed);
+            await input.onEvent?.({
+              type: "tool.completed",
+              turn,
+              call: structuredClone(call),
+              input: structuredClone(parsed),
+              ...(inputSummary === undefined ? {} : { inputSummary }),
+              observation: { accepted: true },
+              label: interrupt.label,
+              category: interrupt.category,
+            });
             return {
               content: combinedContent,
               messages,
-              outcome: { name: call.name, value: await interrupt.parse(parsed) },
+              outcome: { name: call.name, value },
             };
           } catch (error) {
+            await input.onEvent?.({
+              type: "tool.failed",
+              turn,
+              call: structuredClone(call),
+              input: structuredClone(parsed),
+              ...(inputSummary === undefined ? {} : { inputSummary }),
+              error: describe(error),
+              label: interrupt.label,
+              category: interrupt.category,
+            });
             messages.push(toolObservation(call, { ok: false, error: describe(error) }));
             continue;
           }
         }
-        const tool = tools.get(call.name);
         if (!tool) {
           messages.push(toolObservation(call, { ok: false, error: `未知工具：${call.name}` }));
           continue;
@@ -178,7 +281,11 @@ export class InteractiveChatAgent {
           turn,
           call: structuredClone(call),
           input: structuredClone(parsed),
+          ...(tool.summarizeInput
+            ? { inputSummary: tool.summarizeInput(structuredClone(parsed)) }
+            : {}),
           label: tool.label,
+          category: "action",
         });
         try {
           const result = await tool.execute(parsed, { signal: input.signal });
@@ -190,6 +297,10 @@ export class InteractiveChatAgent {
             input: structuredClone(parsed),
             observation: structuredClone(observation),
             label: tool.label,
+            category: "action",
+            ...(tool.summarizeInput
+              ? { inputSummary: tool.summarizeInput(structuredClone(parsed)) }
+              : {}),
           });
           messages.push(toolObservation(call, { ok: true, result: observation }));
         } catch (error) {
@@ -201,6 +312,10 @@ export class InteractiveChatAgent {
             input: structuredClone(parsed),
             error: description,
             label: tool.label,
+            category: "action",
+            ...(tool.summarizeInput
+              ? { inputSummary: tool.summarizeInput(structuredClone(parsed)) }
+              : {}),
           });
           messages.push(toolObservation(call, { ok: false, error: description }));
         }

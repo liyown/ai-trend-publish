@@ -159,6 +159,8 @@ export interface SourceDocument {
   mediaType?: "webpage" | "image" | "video" | "audio" | "document";
   title: string;
   content?: string;
+  /** Original page HTML for in-call analysis. Callers must not persist or expose it as evidence. */
+  rawHtml?: string;
   transcript?: string;
   durationMs?: number;
   url?: string;

@@ -3,11 +3,12 @@ import {
   ChannelTemplateSourceKind,
   PublicationLayoutMode,
   type ChannelPublicationTemplate,
+  type JsonObject,
 } from "@trendpublish/contracts";
 import { fingerprint } from "@trendpublish/runtime";
 import {
-  BUILT_IN_WEIXIN_LAYOUT,
   WEIXIN_LAYOUT_COMPILER_VERSION,
+  WEIXIN_LAYOUT_SPEC_EXAMPLE,
 } from "./channels/weixin-layout.ts";
 import { resolvePublicationLayout } from "./layout-policy.ts";
 
@@ -20,7 +21,7 @@ test("layout priority is destination, account, then channel adaptive", async () 
     revision: 1,
     publisher: {
       toolConnectionIds: [],
-      layouts: { article: { mode: PublicationLayoutMode.Prompt, prompt: "账号节奏" } },
+      layouts: { article: { mode: PublicationLayoutMode.Adaptive } },
     },
   };
   const base = {
@@ -31,19 +32,8 @@ test("layout priority is destination, account, then channel adaptive", async () 
   };
   const options = { getTemplate: async () => null };
   const accountResolved = await resolvePublicationLayout({ destination: base, account, options });
-  expect(accountResolved.selection).toEqual({ mode: "prompt", prompt: "账号节奏" });
+  expect(accountResolved.outputMode).toBe("prompt_only");
   expect(accountResolved.source).toBe("account");
-
-  const planResolved = await resolvePublicationLayout({
-    destination: {
-      ...base,
-      options: { layout: { mode: PublicationLayoutMode.Adaptive } },
-    },
-    account,
-    options,
-  });
-  expect(planResolved.selection.mode).toBe("adaptive");
-  expect(planResolved.source).toBe("content-plan");
 
   const manualResolved = await resolvePublicationLayout({
     destination: {
@@ -56,8 +46,23 @@ test("layout priority is destination, account, then channel adaptive", async () 
   expect(manualResolved.source).toBe("manual");
 });
 
-test("fixed template resolves only the pinned immutable version", async () => {
-  const checksum = await fingerprint(BUILT_IN_WEIXIN_LAYOUT);
+test("fixed template resolves only the pinned immutable v3 artifact", async () => {
+  const artifact: JsonObject = {
+    outputMode: "prompt_with_dsl",
+    prompt: "固定技术简报布局",
+    dsl: WEIXIN_LAYOUT_SPEC_EXAMPLE as unknown as JsonObject,
+    designSummary: "技术简报",
+    provenance: { method: "consultation" },
+    compilerVersion: WEIXIN_LAYOUT_COMPILER_VERSION,
+  };
+  const wrapper = {
+    profileId: "channel-template-authoring/weixin/article",
+    profileVersion: "3",
+    kind: "weixin-html-layout",
+    schemaVersion: "channel-template-artifact.v3",
+    payload: artifact,
+  };
+  const checksum = await fingerprint(wrapper);
   const template: ChannelPublicationTemplate = {
     id: "template",
     revision: 1,
@@ -69,28 +74,20 @@ test("fixed template resolves only the pinned immutable version", async () => {
     publicationType: "article",
     templateKind: "weixin-html-layout",
     activeVersionId: "v2",
-    versions: [
-      {
-        id: "v1",
-        version: 1,
-        schemaVersion: "weixin-html-layout.v1",
-        checksum,
-        compilerVersion: WEIXIN_LAYOUT_COMPILER_VERSION,
-        dsl: BUILT_IN_WEIXIN_LAYOUT as never,
-        source: { kind: ChannelTemplateSourceKind.BuiltIn },
-        createdAt: "2026-01-01T00:00:00.000Z",
-      },
-      {
-        id: "v2",
-        version: 2,
-        schemaVersion: "weixin-html-layout.v1",
-        checksum,
-        compilerVersion: WEIXIN_LAYOUT_COMPILER_VERSION,
-        dsl: BUILT_IN_WEIXIN_LAYOUT as never,
-        source: { kind: ChannelTemplateSourceKind.BuiltIn },
-        createdAt: "2026-01-02T00:00:00.000Z",
-      },
-    ],
+    versions: ["v1", "v2"].map((id, index) => ({
+      id,
+      version: index + 1,
+      schemaVersion: "weixin-html-layout.v2",
+      checksum,
+      compilerVersion: WEIXIN_LAYOUT_COMPILER_VERSION,
+      artifact,
+      artifactSchemaVersion: "channel-template-artifact.v3",
+      profileId: "channel-template-authoring/weixin/article",
+      profileVersion: "3",
+      artifactChecksum: checksum,
+      source: { kind: ChannelTemplateSourceKind.Chatbot },
+      createdAt: `2026-01-0${index + 1}T00:00:00.000Z`,
+    })),
   };
   const resolved = await resolvePublicationLayout({
     destination: {
@@ -117,4 +114,6 @@ test("fixed template resolves only the pinned immutable version", async () => {
   });
   expect(resolved.templateVersion).toBe(1);
   expect(resolved.selection.templateVersionId).toBe("v1");
+  expect(resolved.outputMode).toBe("prompt_with_dsl");
+  expect(resolved.dsl?.schemaVersion).toBe("weixin-html-layout.v2");
 });

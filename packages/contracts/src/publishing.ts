@@ -30,9 +30,7 @@ export type ContentModality = "article" | "image" | "video" | "audio";
 export const PublicationLayoutMode = {
   Inherit: "inherit",
   Adaptive: "adaptive",
-  Prompt: "prompt",
   Template: "template",
-  TemplatePrompt: "template-prompt",
 } as const;
 export type PublicationLayoutMode = ValueOf<typeof PublicationLayoutMode>;
 

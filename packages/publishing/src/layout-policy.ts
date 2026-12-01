@@ -7,21 +7,28 @@ import {
 import { fingerprint } from "@trendpublish/runtime";
 import type { ChannelAccount, PublicationDestination } from "./domain.ts";
 import {
-  BUILT_IN_WEIXIN_LAYOUT,
   WEIXIN_LAYOUT_COMPILER_VERSION,
   WEIXIN_LAYOUT_TEMPLATE_KIND,
-  builtInWeixinTemplateChecksum,
   parseWeixinLayoutDsl,
   type WeixinLayoutDsl,
 } from "./channels/weixin-layout.ts";
 
+export const WEIXIN_ADAPTIVE_LAYOUT_PROMPT = [
+  "根据完整文章语义动态生成微信公众号内联 HTML。",
+  "优先保证手机阅读的层级、留白、分块和图片节奏；可以使用背景、边框、引用与强调，但不要添加文章中不存在的事实。",
+  "所有正文图片必须使用提供的 asset:// URI；普通外链转为文末参考资料。",
+].join("\n");
+
 export interface ResolvedPublicationLayout {
   selection: Exclude<PublicationLayoutSelection, { mode: "inherit" }>;
   source: "manual" | "content-plan" | "account" | "channel";
-  dsl: WeixinLayoutDsl;
+  outputMode: "prompt_only" | "prompt_with_dsl";
+  prompt: string;
+  dsl?: WeixinLayoutDsl;
   templateChecksum: string;
   templateName?: string;
   templateVersion?: number;
+  templateVersionId?: string;
 }
 
 export interface PublicationLayoutResolverOptions {
@@ -51,16 +58,20 @@ export async function resolvePublicationLayout(input: {
   ]);
   const layout = selected?.layout ?? { mode: PublicationLayoutMode.Adaptive };
   const source = selected?.source ?? "channel";
-  if (
-    layout.mode !== PublicationLayoutMode.Template &&
-    layout.mode !== PublicationLayoutMode.TemplatePrompt
-  ) {
+  if (layout.mode === PublicationLayoutMode.Adaptive) {
     return {
       selection: layout,
       source,
-      dsl: structuredClone(BUILT_IN_WEIXIN_LAYOUT),
-      templateChecksum: await builtInWeixinTemplateChecksum(),
+      outputMode: "prompt_only",
+      prompt: WEIXIN_ADAPTIVE_LAYOUT_PROMPT,
+      templateChecksum: await fingerprint({
+        mode: "adaptive",
+        prompt: WEIXIN_ADAPTIVE_LAYOUT_PROMPT,
+      }),
     };
+  }
+  if (layout.mode !== PublicationLayoutMode.Template) {
+    throw new Error("继承排版策略没有解析到账号、内容方案或渠道默认值");
   }
   if (!layout.templateId || !layout.templateVersionId) {
     throw new Error("固定模板必须保存 templateId 和 templateVersionId");
@@ -81,68 +92,67 @@ export async function resolvePublicationLayout(input: {
   if (version.compilerVersion !== WEIXIN_LAYOUT_COMPILER_VERSION) {
     throw new Error("固定模板版本与当前微信编译器不兼容");
   }
-  const actualChecksum = version.artifact
-    ? await fingerprint({
-        profileId: version.profileId,
-        profileVersion: version.profileVersion,
-        kind: template.templateKind,
-        schemaVersion: version.artifactSchemaVersion,
-        payload: version.artifact,
-      })
-    : await fingerprint(version.dsl);
+  if (!version.artifact || !isObject(version.artifact)) {
+    throw new Error("固定模板版本没有新协议 Artifact；请先完成模板迁移");
+  }
+  const actualChecksum = await fingerprint({
+    profileId: version.profileId,
+    profileVersion: version.profileVersion,
+    kind: template.templateKind,
+    schemaVersion: version.artifactSchemaVersion,
+    payload: version.artifact,
+  });
   if (actualChecksum !== version.checksum) throw new Error("固定模板版本完整性校验失败");
-  const artifact = isObject(version.artifact) ? version.artifact : undefined;
-  const dsl = artifact?.dsl ?? version.dsl ?? BUILT_IN_WEIXIN_LAYOUT;
-  const prompt = typeof artifact?.prompt === "string" ? artifact.prompt : layout.prompt;
+  const prompt = requiredText(version.artifact.prompt, "固定模板 Prompt");
+  const outputMode = parseOutputMode(version.artifact.outputMode, version.artifact.dsl);
+  const dsl =
+    outputMode === "prompt_with_dsl" ? parseWeixinLayoutDsl(version.artifact.dsl) : undefined;
   return {
-    selection: { ...structuredClone(layout), ...(prompt ? { prompt } : {}) },
+    selection: structuredClone(layout),
     source,
-    dsl: parseWeixinLayoutDsl(dsl),
+    outputMode,
+    prompt,
+    ...(dsl ? { dsl } : {}),
     templateChecksum: version.checksum,
     templateName: template.name,
     templateVersion: version.version,
+    templateVersionId: version.id,
   };
 }
 
 export function parseLayoutSelection(value: unknown): PublicationLayoutSelection | undefined {
   if (!isObject(value)) return undefined;
-  const mode = value.mode;
-  if (!Object.values(PublicationLayoutMode).includes(mode as PublicationLayoutSelection["mode"])) {
-    throw new Error("未知排版模式");
+  if (
+    !Object.values(PublicationLayoutMode).includes(value.mode as PublicationLayoutSelection["mode"])
+  ) {
+    throw new Error("未知或已停用的排版模式；请完成模板迁移");
   }
   const selection: PublicationLayoutSelection = {
-    mode: mode as PublicationLayoutSelection["mode"],
+    mode: value.mode as PublicationLayoutSelection["mode"],
   };
-  if (value.prompt !== undefined) {
-    if (typeof value.prompt !== "string" || value.prompt.length > 4_000)
-      throw new Error("排版提示词必须是 4000 字以内的文本");
-    selection.prompt = value.prompt.trim();
-  }
-  if (value.templateId !== undefined) {
-    if (typeof value.templateId !== "string" || !value.templateId.trim())
-      throw new Error("模板 ID 不合法");
-    selection.templateId = value.templateId;
-  }
-  if (value.templateVersionId !== undefined) {
-    if (typeof value.templateVersionId !== "string" || !value.templateVersionId.trim())
-      throw new Error("模板版本 ID 不合法");
-    selection.templateVersionId = value.templateVersionId;
-  }
+  if (value.templateId !== undefined)
+    selection.templateId = requiredText(value.templateId, "模板 ID");
+  if (value.templateVersionId !== undefined)
+    selection.templateVersionId = requiredText(value.templateVersionId, "模板版本 ID");
   if (
-    (selection.mode === PublicationLayoutMode.Prompt ||
-      selection.mode === PublicationLayoutMode.TemplatePrompt) &&
-    !selection.prompt
-  ) {
-    throw new Error("该排版模式必须提供排版提示词");
-  }
-  if (
-    (selection.mode === PublicationLayoutMode.Template ||
-      selection.mode === PublicationLayoutMode.TemplatePrompt) &&
+    selection.mode === PublicationLayoutMode.Template &&
     (!selection.templateId || !selection.templateVersionId)
   ) {
     throw new Error("固定模板必须选择具体版本");
   }
   return selection;
+}
+
+function parseOutputMode(value: unknown, dsl: unknown): "prompt_only" | "prompt_with_dsl" {
+  if (value === "prompt_only") {
+    if (dsl !== undefined) throw new Error("动态 HTML 模板不能包含 DSL");
+    return value;
+  }
+  if (value === "prompt_with_dsl") {
+    if (dsl === undefined) throw new Error("固定 DSL 模板缺少 DSL");
+    return value;
+  }
+  throw new Error("模板缺少有效 outputMode；请先完成模板迁移");
 }
 
 function firstConcreteLayout<T extends { layout: PublicationLayoutSelection }>(
@@ -151,6 +161,11 @@ function firstConcreteLayout<T extends { layout: PublicationLayoutSelection }>(
   return candidates.find(
     (candidate) => candidate && candidate.layout.mode !== PublicationLayoutMode.Inherit,
   );
+}
+
+function requiredText(value: unknown, label: string): string {
+  if (typeof value !== "string" || !value.trim()) throw new Error(`${label}不能为空`);
+  return value.trim();
 }
 
 function isObject(value: unknown): value is JsonObject {

@@ -149,8 +149,7 @@ export interface ChannelTemplateVersion {
   schemaVersion: string;
   checksum: string;
   compilerVersion: string;
-  /** Legacy v1 templates store only DSL. V2 stores the complete immutable ChatBot artifact. */
-  dsl?: WorkspaceJson;
+  /** Complete immutable ChatBot artifact. Runtime never reads a standalone legacy DSL. */
   artifact?: WorkspaceJson;
   artifactSchemaVersion?: string;
   profileId?: string;

@@ -1,12 +1,17 @@
 import {
+  CHATBOT_PROTOCOL_VERSION,
   ChatArtifactStatus,
+  ChatEventType,
+  ChatTurnStatus,
   type ChatArtifact,
   type ChatContextCheckpoint,
   type ChatEvent,
   type ChatSession,
   type ChatSessionStatus,
   type ChatTurnRecord,
+  type NewChatEvent,
 } from "@trendpublish/contracts";
+export type { NewChatEvent } from "@trendpublish/contracts";
 
 export interface ChatSessionFilter {
   profileId?: string;
@@ -15,7 +20,49 @@ export interface ChatSessionFilter {
   status?: ChatSessionStatus;
 }
 
-export interface NewChatEvent extends Omit<ChatEvent, "id" | "sequence"> {}
+export interface ChatTurnLifecycleResult {
+  session: ChatSession;
+  turn: ChatTurnRecord;
+  event: ChatEvent;
+}
+
+export function assertChatTurnLifecycle(
+  mode: "start" | "settle",
+  session: ChatSession,
+  turn: ChatTurnRecord,
+  event: NewChatEvent,
+): void {
+  if (turn.sessionId !== session.id || event.sessionId !== session.id || event.turnId !== turn.id) {
+    throw new Error("ChatBot Turn 生命周期引用不一致");
+  }
+  if (mode === "start") {
+    if (
+      turn.status !== ChatTurnStatus.Running ||
+      session.activeTurnId !== turn.id ||
+      event.type !== ChatEventType.TurnStarted ||
+      event.turn.status !== ChatTurnStatus.Running
+    ) {
+      throw new Error("ChatBot Turn 启动转换不合法");
+    }
+    return;
+  }
+  const expectedEvent =
+    turn.status === ChatTurnStatus.Completed
+      ? ChatEventType.TurnCompleted
+      : turn.status === ChatTurnStatus.Interrupted
+        ? ChatEventType.TurnInterrupted
+        : turn.status === ChatTurnStatus.Failed
+          ? ChatEventType.TurnFailed
+          : undefined;
+  if (
+    session.activeTurnId !== undefined ||
+    !expectedEvent ||
+    event.type !== expectedEvent ||
+    event.turn.status !== turn.status
+  ) {
+    throw new Error("ChatBot Turn 结算转换不合法");
+  }
+}
 
 export interface ChatStore {
   createSession(session: ChatSession): Promise<ChatSession>;
@@ -38,6 +85,16 @@ export interface ChatStore {
   getTurn(id: string): Promise<ChatTurnRecord | null>;
   getTurnByClientId(sessionId: string, clientTurnId: string): Promise<ChatTurnRecord | null>;
   updateTurn(turn: ChatTurnRecord): Promise<ChatTurnRecord>;
+  startTurn(
+    session: ChatSession,
+    turn: ChatTurnRecord,
+    event: NewChatEvent,
+  ): Promise<ChatTurnLifecycleResult>;
+  settleTurn(
+    session: ChatSession,
+    turn: ChatTurnRecord,
+    event: NewChatEvent,
+  ): Promise<ChatTurnLifecycleResult>;
   getCheckpoint(sessionId: string): Promise<ChatContextCheckpoint | null>;
   saveCheckpoint(checkpoint: ChatContextCheckpoint): Promise<ChatContextCheckpoint>;
 }
@@ -100,9 +157,10 @@ export class MemoryChatStore implements ChatStore {
     const events = this.events.get(input.sessionId) ?? [];
     const event: ChatEvent = {
       ...structuredClone(input),
+      protocolVersion: CHATBOT_PROTOCOL_VERSION,
       id: `chat-event-${crypto.randomUUID()}`,
       sequence: (events.at(-1)?.sequence ?? 0) + 1,
-    };
+    } as ChatEvent;
     events.push(event);
     this.events.set(input.sessionId, events);
     return Promise.resolve(structuredClone(event));
@@ -184,6 +242,66 @@ export class MemoryChatStore implements ChatStore {
     return Promise.resolve(structuredClone(turn));
   }
 
+  startTurn(
+    session: ChatSession,
+    turn: ChatTurnRecord,
+    input: NewChatEvent,
+  ): Promise<ChatTurnLifecycleResult> {
+    assertChatTurnLifecycle("start", session, turn, input);
+    const current = this.sessions.get(session.id);
+    if (!current || session.revision !== current.revision + 1) {
+      throw new Error("ChatBot 会话已被其他操作更新");
+    }
+    if (current.activeTurnId && current.activeTurnId !== turn.id) {
+      throw new Error("该会话已有正在生成的回复");
+    }
+    const key = turnKey(turn.sessionId, turn.clientTurnId);
+    const existingTurn = this.turns.get(key);
+    if (existingTurn?.status === "running") throw new Error("ChatBot Turn 已在执行");
+    const events = this.events.get(session.id) ?? [];
+    const event = lifecycleEvent(input, (events.at(-1)?.sequence ?? 0) + 1);
+    const savedTurn = {
+      ...structuredClone(turn),
+      firstSequence: event.sequence,
+      lastSequence: event.sequence,
+    };
+    this.sessions.set(session.id, structuredClone(session));
+    this.turns.set(key, savedTurn);
+    events.push(event);
+    this.events.set(session.id, events);
+    return Promise.resolve({
+      session: structuredClone(session),
+      turn: structuredClone(savedTurn),
+      event: structuredClone(event),
+    });
+  }
+
+  settleTurn(
+    session: ChatSession,
+    turn: ChatTurnRecord,
+    input: NewChatEvent,
+  ): Promise<ChatTurnLifecycleResult> {
+    assertChatTurnLifecycle("settle", session, turn, input);
+    const current = this.sessions.get(session.id);
+    if (!current || session.revision !== current.revision + 1 || current.activeTurnId !== turn.id) {
+      throw new Error("ChatBot Turn 生命周期写入冲突");
+    }
+    const key = turnKey(turn.sessionId, turn.clientTurnId);
+    if (!this.turns.has(key)) throw new Error(`ChatBot Turn 不存在：${turn.id}`);
+    const events = this.events.get(session.id) ?? [];
+    const event = lifecycleEvent(input, (events.at(-1)?.sequence ?? 0) + 1);
+    const savedTurn = { ...structuredClone(turn), lastSequence: event.sequence };
+    this.sessions.set(session.id, structuredClone(session));
+    this.turns.set(key, savedTurn);
+    events.push(event);
+    this.events.set(session.id, events);
+    return Promise.resolve({
+      session: structuredClone(session),
+      turn: structuredClone(savedTurn),
+      event: structuredClone(event),
+    });
+  }
+
   getCheckpoint(sessionId: string): Promise<ChatContextCheckpoint | null> {
     return Promise.resolve(structuredClone(this.checkpoints.get(sessionId) ?? null));
   }
@@ -192,6 +310,15 @@ export class MemoryChatStore implements ChatStore {
     this.checkpoints.set(checkpoint.sessionId, structuredClone(checkpoint));
     return Promise.resolve(structuredClone(checkpoint));
   }
+}
+
+function lifecycleEvent(input: NewChatEvent, sequence: number): ChatEvent {
+  return {
+    ...structuredClone(input),
+    protocolVersion: CHATBOT_PROTOCOL_VERSION,
+    id: `chat-event-${crypto.randomUUID()}`,
+    sequence,
+  } as ChatEvent;
 }
 
 function matchesSession(session: ChatSession, filter: ChatSessionFilter): boolean {

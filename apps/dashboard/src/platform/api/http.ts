@@ -20,7 +20,8 @@ async function parseApiError(response: Response): Promise<string> {
 export async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
   const apiKey = sessionAuthStore.read();
   const headers = new Headers(init?.headers);
-  headers.set("Content-Type", "application/json");
+  if (init?.body instanceof FormData) headers.delete("Content-Type");
+  else headers.set("Content-Type", "application/json");
   if (apiKey) headers.set("Authorization", `Bearer ${apiKey}`);
   const response = await fetch(path, { ...init, headers });
   if (!response.ok) {

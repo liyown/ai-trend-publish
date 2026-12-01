@@ -72,15 +72,15 @@ Agent 对外只有最大轮次一项预算。最后一个允许轮次是强制�
 
 每个 `accountId + publicationType + options` 目的地启动独立适配 ReAct 会话。会话只看到共享内容、当前目的地的非敏感设置、对应 Profile 和适配工具。合法输出冻结为 `ChannelVariant`，持有内容包 checksum、目的地指纹、Profile 版本、载荷和资源引用。
 
-微信公众号图文 Profile 使用 `weixin-html-layout` 强类型 DSL。微信发布 ReAct 只根据正文节点 ID 和已登记组件生成布局计划，不直接生成或改写 HTML；`render_weixin_layout` 验证每个正文节点恰好出现一次，再由版本化编译器确定性生成内联 HTML 和 `renderId`。普通外链转换为编号参考资料，宽表格按列数与内容长度降级为纵向信息组。
+微信公众号图文由统一的 `WeixinArticlePreparationAgent` 准备，模板预览与真实发布复用同一组工具和检查点。`prompt_only` 模式让 ReAct 根据完整文章和固定 Prompt 直接生成最终 HTML，`checkpoint_weixin_html` 只检查非空、体积和素材引用，不进行 DSL 或正文完整性校验。`prompt_with_dsl` 模式使用唯一的 `weixin-html-layout.v2`：ReAct 生成递归布局树和素材绑定，`render_weixin_template` 迭代遍历并严格验证每个正文节点完整、唯一且顺序不变，再由 compiler v2 确定性生成内联 HTML。
 
-`submit_weixin_article` 只接受标题、摘要、`renderId` 和封面资源。渲染结果与封面生成结果都是可恢复 Task 检查点；服务重启或目的地重试会复用相同 `renderId`。发布前只将已上传素材的 `asset://` 占位符替换为微信 URL，不再改变结构或样式。账号必须配置可用图片生成连接；缺失时该目的地明确失败，不使用默认封面静默降级。
+`submit_weixin_article` 在两种模式下都只接受标题、摘要、`renderId` 和封面资源。HTML/布局渲染、封面和动态布局素材都是可恢复 Task 检查点；服务重启或目的地重试会复用相同结果。发布前统一上传封面、正文图片、模板固定资源和动态资源，只替换 `asset://` 占位符，不再改变结构或样式。任一必要步骤失败时目的地明确失败，不使用默认模板或默认封面静默降级。
 
 渠道模板按 `channel + publicationType` 隔离。账号保存默认策略，内容方案与手动发布可以覆盖；优先级为“手动发布 > 内容方案 > 发布账号 > 渠道内置自适应”。固定模板始终保存不可变 `templateVersionId`，激活版本变化不会影响已有内容方案。
 
-微信公众号模板制作是首个 ChatBot Profile。用户从“参考公众号”或“风格咨询”进入同一标准多轮对话；Agent 可以搜索代表文章、提取不含正文的排版特征、提出结构化问题，并生成 `channel-template-artifact.v2` 候选。候选必须包含固定 Prompt，可选受限 DSL；两种形态都要通过真实内容和组件覆盖样稿预览后才能确认。历史文章正文只存在于单次抓取与特征提取调用中，不进入消息、事件、候选、日志或数据库。
+微信公众号模板制作是首个 ChatBot Profile。用户从“参考公众号”或“风格咨询”进入同一标准多轮对话；Agent 可以搜索代表文章、提取不含正文的背景、分块、重复容器、留白、边框、阴影和层级特征，提出结构化问题，并生成 `channel-template-artifact.v3` 候选。候选必须包含固定 Prompt；固定 DSL 候选还可以生成资源，或通过 `/api/channel-template-assets` 上传经字节签名验证并按 checksum 冻结的背景、纹理和装饰图片，再声明每篇文章动态填充的素材槽位。ChatBot 只接收对象 URI 和资源元数据，不接收原始图片字节。两种模式都要通过所选真实内容的微信手机端预览后才能确认。
 
-微信编译边界参考 `doocs/md` 的“结构化正文后应用微信内联主题”思路，但不复用其自由主题实现：TrendPublish 的模板是自有强类型 DSL，模型只输出节点布局计划，完整性校验、HTML 生成和微信约束都由确定性编译器负责。
+固定 DSL 的编译边界参考 `doocs/md` 的“结构化正文后应用微信内联主题”思路，但不复用其自由主题实现：TrendPublish 使用自有的结构化样式协议，模型只输出递归布局树和素材绑定，完整性校验、HTML 生成和微信约束由确定性编译器负责。动态 HTML 是另一条明确的执行路径，不经过 DSL，也没有固定模板回退。
 
 相同内容包、Profile 版本、发布类型和内容设置可以在后续按 fingerprint 复用同一渠道变体；账号凭证和发布时字段不进入 fingerprint。
 

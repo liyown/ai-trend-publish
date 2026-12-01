@@ -10,6 +10,7 @@ import {
 } from "@trendpublish/connectors";
 import {
   ChannelId,
+  ChatArtifactPreviewStage,
   ChatEventType,
   ChatSessionStatus,
   ContentPlanTemplateId,
@@ -39,7 +40,7 @@ import {
 } from "@trendpublish/publishing";
 import type { ApplicationRuntime } from "../application/runtime.ts";
 import type { AppVariables, HttpDeps } from "./deps.ts";
-import { MemoryObjectStorage } from "@trendpublish/storage";
+import { MemoryObjectStorage, parseObjectStorageUri } from "@trendpublish/storage";
 import {
   ChatbotApplication,
   ChatbotProfileRegistry,
@@ -852,6 +853,64 @@ test("channel accounts expose paginated public account views", async () => {
   assert(body.items.every((account) => !("credentials" in account)));
 });
 
+test("channel template assets are verified and frozen in object storage", async () => {
+  const deps = buildTestDeps();
+  const png = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01, 0x02, 0x03,
+  ]);
+  const form = new FormData();
+  form.set("file", new File([png], "paper-texture.png", { type: "image/png" }));
+  form.set("alt", "浅灰纸张纹理");
+  form.set("channel", ChannelId.WeixinOfficialAccount);
+  form.set("publicationType", "article");
+
+  const response = await createHttpApp(deps).request("/api/channel-template-assets", {
+    method: "POST",
+    headers: auth,
+    body: form,
+  });
+  const body = (await response.json()) as {
+    asset: {
+      id: string;
+      uri: string;
+      mimeType: string;
+      checksum: string;
+      alt: string;
+    };
+  };
+
+  assertEquals(response.status, 201);
+  assert(body.asset.id.startsWith("template-asset-"));
+  assertEquals(body.asset.mimeType, "image/png");
+  assertEquals(body.asset.alt, "浅灰纸张纹理");
+  assertEquals(body.asset.checksum.length, 64);
+  assertEquals("bytes" in body.asset, false);
+  const key = parseObjectStorageUri(body.asset.uri);
+  assert(key);
+  const stored = await (await deps.getRuntime()).objects.get(key);
+  assert(stored);
+  assertEquals([...stored.body], [...png]);
+  assertEquals(stored.metadata?.source, "channel-template-upload");
+});
+
+test("channel template assets reject files whose bytes are not a supported image", async () => {
+  const form = new FormData();
+  form.set("file", new File(["not an image"], "fake.png", { type: "image/png" }));
+  form.set("alt", "伪造图片");
+  form.set("channel", ChannelId.WeixinOfficialAccount);
+  form.set("publicationType", "article");
+
+  const response = await createHttpApp(buildTestDeps()).request("/api/channel-template-assets", {
+    method: "POST",
+    headers: auth,
+    body: form,
+  });
+  const body = (await response.json()) as { error: string };
+
+  assertEquals(response.status, 400);
+  assert(body.error.includes("PNG、JPEG、GIF 或 WebP"));
+});
+
 test("channel accounts paginate within the selected channel", async () => {
   const deps = buildTestDeps();
   const runtime = await deps.getRuntime();
@@ -1017,6 +1076,7 @@ test("ChatBot HTTP API supports catalog, paginated history, Turn SSE, preview an
     () => new Date("2026-08-05T08:00:00.000Z"),
   );
   const app = createHttpApp(buildTestDeps({ events, chatbots }));
+  const chatbotAuth = { ...auth, "X-Chatbot-Protocol": "2" };
 
   const catalogResponse = await app.request("/api/chatbot-profiles/test%2Fhttp", {
     headers: auth,
@@ -1043,6 +1103,11 @@ test("ChatBot HTTP API supports catalog, paginated history, Turn SSE, preview an
   assertEquals(createResponse.status, 201);
   assertEquals(created.session.status, ChatSessionStatus.Active);
 
+  const protocolMismatch = await app.request(`/api/chat-sessions/${created.session.id}/timeline`, {
+    headers: auth,
+  });
+  assertEquals(protocolMismatch.status, 426);
+
   const listResponse = await app.request(
     "/api/chat-sessions?profileId=test%2Fhttp&subjectKind=template&page=1&pageSize=1",
     { headers: auth },
@@ -1059,19 +1124,23 @@ test("ChatBot HTTP API supports catalog, paginated history, Turn SSE, preview an
 
   const turnResponse = await app.request(`/api/chat-sessions/${created.session.id}/turns`, {
     method: "POST",
-    headers: { ...auth, "Content-Type": "application/json", Accept: "text/event-stream" },
+    headers: {
+      ...chatbotAuth,
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    },
     body: JSON.stringify({ clientTurnId: "http-turn-1", message: "先正常聊聊" }),
   });
   const turnStream = await turnResponse.text();
   assertEquals(turnResponse.status, 200);
   assert(turnResponse.headers.get("Content-Type")?.startsWith("text/event-stream"));
-  assert(turnStream.includes('"type":"assistant.delta"'));
+  assert(turnStream.includes('"type":"model.delta"'));
   assert(turnStream.includes("仅在 SSE 中出现"));
-  assert(turnStream.includes('"type":"completed"'));
+  assert(turnStream.includes('"type":"turn.snapshot"'));
 
   const timelineResponse = await app.request(
     `/api/chat-sessions/${created.session.id}/timeline?limit=20`,
-    { headers: auth },
+    { headers: chatbotAuth },
   );
   const timeline = (await timelineResponse.json()) as {
     events: Array<{ type: string; content?: string; sequence: number }>;
@@ -1079,13 +1148,18 @@ test("ChatBot HTTP API supports catalog, paginated history, Turn SSE, preview an
   assertEquals(timelineResponse.status, 200);
   assertEquals(
     timeline.events.map((event) => event.type),
-    [ChatEventType.UserMessage, ChatEventType.AssistantMessage],
+    [
+      ChatEventType.TurnStarted,
+      ChatEventType.UserMessage,
+      ChatEventType.AssistantMessage,
+      ChatEventType.TurnCompleted,
+    ],
   );
   assert(!JSON.stringify(timeline).includes("仅在 SSE 中出现"));
 
   const eventResponse = await app.request(
     `/api/chat-sessions/${created.session.id}/events?afterSequence=1`,
-    { headers: auth },
+    { headers: chatbotAuth },
   );
   const eventReader = eventResponse.body!.getReader();
   const replayFrame = new TextDecoder().decode((await eventReader.read()).value);
@@ -1095,10 +1169,14 @@ test("ChatBot HTTP API supports catalog, paginated history, Turn SSE, preview an
 
   const artifactResponse = await app.request(`/api/chat-sessions/${created.session.id}/turns`, {
     method: "POST",
-    headers: { ...auth, "Content-Type": "application/json", Accept: "text/event-stream" },
+    headers: {
+      ...chatbotAuth,
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    },
     body: JSON.stringify({ clientTurnId: "http-turn-2", message: "生成候选" }),
   });
-  assert((await artifactResponse.text()).includes('"type":"artifact"'));
+  assert((await artifactResponse.text()).includes('"type":"artifact.snapshot"'));
   const sessionResponse = await app.request(`/api/chat-sessions/${created.session.id}`, {
     headers: auth,
   });
@@ -1118,10 +1196,29 @@ test("ChatBot HTTP API supports catalog, paginated history, Turn SSE, preview an
     },
   );
   const previewed = (await previewResponse.json()) as {
-    artifact: { preview?: { receipt: string } };
+    artifact: { preview?: { receipt: string }; previews?: Array<{ receipt: string }> };
   };
   assertEquals(previewResponse.status, 200);
   assert(previewed.artifact.preview?.receipt);
+  assertEquals(previewed.artifact.previews?.length, 1);
+
+  const streamingPreviewResponse = await app.request(
+    `/api/chat-sessions/${created.session.id}/artifacts/${artifactId}/preview`,
+    {
+      method: "POST",
+      headers: {
+        ...auth,
+        Accept: "text/event-stream",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ contentPackageId: "package-http" }),
+    },
+  );
+  const streamingPreview = await streamingPreviewResponse.text();
+  assertEquals(streamingPreviewResponse.status, 200);
+  assert(streamingPreview.includes('"type":"progress"'));
+  assert(streamingPreview.includes('"stage":"loading_content"'));
+  assert(streamingPreview.includes('"type":"completed"'));
 
   const confirmResponse = await app.request(
     `/api/chat-sessions/${created.session.id}/artifacts/${artifactId}/confirm`,
@@ -1421,6 +1518,8 @@ function httpChatbotProfile(): ChatbotProfile {
     },
     artifactInterrupt: {
       name: "propose_http_artifact",
+      label: "提交测试候选",
+      category: "artifact",
       description: "提交候选",
       inputSchema: { type: "object" },
       parse(value) {
@@ -1431,7 +1530,11 @@ function httpChatbotProfile(): ChatbotProfile {
         };
       },
     },
-    async preview() {
+    async preview({ onProgress }) {
+      onProgress?.({
+        stage: ChatArtifactPreviewStage.LoadingContent,
+        label: "正在读取测试内容",
+      });
       return {
         content: { html: "<p>content</p>" },
         coverage: { html: "<p>coverage</p>" },

@@ -45,14 +45,19 @@ config/trendpublish.config.ts
 .env.local
 .env.*.local
 
-# Temp files
+# Temp & Local Data files
 temp/
-data/temp/
-data/objects/
-apps/server/data/objects/
+data/
+apps/server/data/
 tmp/
 *.tmp
 *.bak
 *.sqlite
+*.sqlite-shm
+*.sqlite-wal
 *.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
 *.db
+*.db-shm
+*.db-wal

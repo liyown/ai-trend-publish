@@ -29,7 +29,7 @@ flowchart LR
 - 作者与大模型只编辑带引用注解的 Markdown `ArticleSource`；系统编译为稳定的 `ArticleDocument` AST。有效引用会被严格校验，无效引用会移除链接并作为普通文本保留。
 - 共享 ReAct Agent 自主决定搜索、抓取、证据核验、写作和增强顺序，并在明确的 turn 与工具预算内提交 `MasterContent`。
 - 每个发布类型拥有版本化领域规则、输出 JSON Schema 和独立 ReAct 会话；单个渠道适配失败不会影响其他渠道。
-- 微信排版由 ReAct 选择强类型 DSL 组件，版本化编译器确定性生成 `renderId` 和专用内联 HTML；固定模板按渠道与发布类型隔离并固定不可变版本。
+- 微信内容准备支持两种独立模式：动态 HTML 由 ReAct 针对完整文章直接生成并冻结，固定 DSL 由 ReAct 生成递归布局树后交给 v2 编译器确定性渲染；两种模式都以 `renderId` 检查点进入同一素材上传与发布链路。
 - 真实发布不是 Agent 工具。Runtime 在渠道稿校验通过后确定性上传资源和调用渠道 API。
 - 外部 API 统一通过 `packages/connectors` 调用。`source-search` 只发现候选 URL，`source-fetch` 负责抓取正文；搜索摘要不会直接成为证据。Connector 只做协议映射和一次请求，不承载业务重试、任务恢复或流程状态。
 - `ContentAsset.checksum` 是资源实际字节的 SHA-256；`ContentPackage.checksum` 保护冻结包载荷，并在发布前再次验证。

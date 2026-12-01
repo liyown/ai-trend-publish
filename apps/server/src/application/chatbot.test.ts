@@ -1,8 +1,11 @@
 import { expect, test } from "vite-plus/test";
 import type { ChatClient } from "@trendpublish/connectors";
 import {
+  ChatArtifactPreviewStage,
   ChatEventType,
   ChatSessionStatus,
+  ChatTurnErrorCode,
+  ChatTurnStatus,
   type ChatTurnStreamEvent,
   type JsonObject,
 } from "@trendpublish/contracts";
@@ -32,10 +35,12 @@ test("standard ChatBot persists complete messages and resumes without storing ra
 
   const events = await store.listEvents(session.id, { limit: 100 });
   expect(events.map((event) => event.type)).toEqual([
+    ChatEventType.TurnStarted,
     ChatEventType.UserMessage,
     ChatEventType.AssistantMessage,
+    ChatEventType.TurnCompleted,
   ]);
-  expect(events[1]?.content).toBe("完整回复");
+  expect(events[2]?.content).toBe("完整回复");
   expect(JSON.stringify(events)).not.toContain("仅实时分片");
   expect(JSON.stringify(streamed)).toContain("仅实时分片");
 
@@ -46,6 +51,89 @@ test("standard ChatBot persists complete messages and resumes without storing ra
     { signal: new AbortController().signal, emit() {} },
   );
   expect((await store.listEvents(session.id, { limit: 100 })).length).toBe(beforeReplay);
+});
+
+test("each visible model message is persisted before its following tool activity", async () => {
+  const store = new MemoryChatStore();
+  const profile = testProfile();
+  let calls = 0;
+  profile.resolveModel = async () => ({
+    async complete() {
+      calls += 1;
+      return calls === 1
+        ? {
+            content: "<think>先检查来源</think>我先读取文章。",
+            toolCalls: [{ id: "read-1", name: "read_source", arguments: "{}" }],
+          }
+        : { content: "文章读取完成。" };
+    },
+  });
+  profile.tools = async () => [
+    {
+      name: "read_source",
+      label: "读取文章",
+      description: "读取文章",
+      inputSchema: { type: "object" },
+      async execute() {
+        return { ok: true };
+      },
+    },
+  ];
+  const app = new ChatbotApplication(
+    store,
+    new ChatbotProfileRegistry([profile]),
+    new RuntimeEventHub(),
+  );
+  const session = await app.createSession("test/chat", { method: "test" });
+
+  await app.executeTurn(
+    session.id,
+    { clientTurnId: "turn-ordered", message: "读取文章" },
+    { signal: new AbortController().signal, emit() {} },
+  );
+
+  const events = await store.listEvents(session.id, { limit: 100 });
+  expect(events.map((event) => event.type)).toEqual([
+    ChatEventType.TurnStarted,
+    ChatEventType.UserMessage,
+    ChatEventType.AssistantMessage,
+    ChatEventType.ToolStarted,
+    ChatEventType.ToolCompleted,
+    ChatEventType.AssistantMessage,
+    ChatEventType.TurnCompleted,
+  ]);
+  expect(events.filter((event) => event.type === ChatEventType.AssistantMessage)).toMatchObject([
+    { content: "我先读取文章。" },
+    { content: "文章读取完成。" },
+  ]);
+  expect(JSON.stringify(events)).not.toContain("先检查来源");
+});
+
+test("ask_user tells every Profile to ask in the current Turn instead of announcing it", async () => {
+  const store = new MemoryChatStore();
+  const profile = testProfile();
+  let description = "";
+  profile.resolveModel = async () => ({
+    async complete(input) {
+      description = input.tools?.find((tool) => tool.name === "ask_user")?.description ?? "";
+      return { content: "完整回复" };
+    },
+  });
+  const app = new ChatbotApplication(
+    store,
+    new ChatbotProfileRegistry([profile]),
+    new RuntimeEventHub(),
+  );
+  const session = await app.createSession("test/chat", { method: "test" });
+
+  await app.executeTurn(
+    session.id,
+    { clientTurnId: "turn-ask-description", message: "需要时问我" },
+    { signal: new AbortController().signal, emit() {} },
+  );
+
+  expect(description).toContain("必须在当前轮实际调用");
+  expect(description).toContain("不能只用文字宣布稍后提问");
 });
 
 test("ask_user pauses one turn and accepts structured answers with free text", async () => {
@@ -71,10 +159,12 @@ test("ask_user pauses one turn and accepts structured answers with free text", a
     (event) => event.type === ChatEventType.Question,
   );
   expect(question?.question?.questions).toHaveLength(1);
-  expect(streamed.filter((event) => event.type === "tool.arguments_delta")).toEqual([
+  expect(streamed.filter((event) => event.type === "tool_call.delta")).toEqual([
     {
-      type: "tool.arguments_delta",
+      type: "tool_call.delta",
       turnId: expect.any(String),
+      modelCallId: expect.any(String),
+      round: 1,
       callIndex: 0,
       callId: "ask-1",
       name: "ask_user",
@@ -82,8 +172,10 @@ test("ask_user pauses one turn and accepts structured answers with free text", a
       accumulatedArguments: "{",
     },
     {
-      type: "tool.arguments_delta",
+      type: "tool_call.delta",
       turnId: expect.any(String),
+      modelCallId: expect.any(String),
+      round: 1,
       callIndex: 0,
       callId: "ask-1",
       name: "ask_user",
@@ -104,6 +196,38 @@ test("ask_user pauses one turn and accepts structured answers with free text", a
   const events = await store.listEvents(session.id, { limit: 100 });
   expect(events.some((event) => event.type === ChatEventType.Answer)).toBe(true);
   expect(events.some((event) => event.content?.includes("克制一些"))).toBe(true);
+});
+
+test("a free-form message closes the previous structured question", async () => {
+  const store = new MemoryChatStore();
+  const app = new ChatbotApplication(
+    store,
+    new ChatbotProfileRegistry([testProfile()]),
+    new RuntimeEventHub(),
+  );
+  const session = await app.createSession("test/chat", { method: "test" });
+  await app.executeTurn(
+    session.id,
+    { clientTurnId: "turn-question", message: "给我选择" },
+    { signal: new AbortController().signal, emit() {} },
+  );
+  await app.executeTurn(
+    session.id,
+    { clientTurnId: "turn-message", message: "先不回答，换个话题" },
+    { signal: new AbortController().signal, emit() {} },
+  );
+
+  await app.executeTurn(
+    session.id,
+    {
+      clientTurnId: "turn-stale-answer",
+      answers: [{ questionId: "density", selectedOptionIds: ["compact"] }],
+    },
+    { signal: new AbortController().signal, emit() {} },
+  );
+  const staleTurn = await store.getTurnByClientId(session.id, "turn-stale-answer");
+  expect(staleTurn?.status).toBe(ChatTurnStatus.Failed);
+  expect(staleTurn?.error?.message).toContain("当前问题已经回答");
 });
 
 test("ask_user returns malformed options to the model for correction", async () => {
@@ -235,6 +359,140 @@ test("a session rejects a concurrent Turn without creating an orphan Turn", asyn
   expect((await store.getTurnByClientId(session.id, "turn-first"))?.status).toBe("completed");
 });
 
+test("ChatStore atomically starts and settles one Turn with contiguous lifecycle sequences", async () => {
+  const store = new MemoryChatStore();
+  const app = new ChatbotApplication(
+    store,
+    new ChatbotProfileRegistry([testProfile()]),
+    new RuntimeEventHub(),
+  );
+  const session = await app.createSession("test/chat", { method: "test" });
+  const now = "2026-08-05T00:00:00.000Z";
+  const turn = {
+    protocolVersion: 2 as const,
+    id: "turn-atomic-1",
+    sessionId: session.id,
+    clientTurnId: "client-atomic-1",
+    status: ChatTurnStatus.Running,
+    heartbeatAt: now,
+    startedAt: now,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const started = await store.startTurn(
+    { ...session, activeTurnId: turn.id, revision: session.revision + 1, updatedAt: now },
+    turn,
+    {
+      sessionId: session.id,
+      turnId: turn.id,
+      type: ChatEventType.TurnStarted,
+      turn: { status: ChatTurnStatus.Running },
+      occurredAt: now,
+    },
+  );
+  expect(() =>
+    store.settleTurn(
+      { ...started.session, activeTurnId: undefined, revision: started.session.revision + 1 },
+      { ...started.turn, status: ChatTurnStatus.Completed },
+      {
+        sessionId: session.id,
+        turnId: turn.id,
+        type: ChatEventType.TurnFailed,
+        turn: { status: ChatTurnStatus.Failed },
+        occurredAt: now,
+      },
+    ),
+  ).toThrow("结算转换不合法");
+  const competing = { ...turn, id: "turn-atomic-2", clientTurnId: "client-atomic-2" };
+  expect(() =>
+    store.startTurn(
+      {
+        ...started.session,
+        activeTurnId: competing.id,
+        revision: started.session.revision + 1,
+      },
+      competing,
+      {
+        sessionId: session.id,
+        turnId: competing.id,
+        type: ChatEventType.TurnStarted,
+        turn: { status: ChatTurnStatus.Running },
+        occurredAt: now,
+      },
+    ),
+  ).toThrow("已有正在生成的回复");
+  const settled = await store.settleTurn(
+    {
+      ...started.session,
+      activeTurnId: undefined,
+      revision: started.session.revision + 1,
+    },
+    {
+      ...started.turn,
+      status: ChatTurnStatus.Completed,
+      outcome: { kind: "message" },
+      heartbeatAt: now,
+      finishedAt: now,
+      updatedAt: now,
+    },
+    {
+      sessionId: session.id,
+      turnId: turn.id,
+      type: ChatEventType.TurnCompleted,
+      turn: { status: ChatTurnStatus.Completed, outcome: { kind: "message" } },
+      occurredAt: now,
+    },
+  );
+
+  expect(settled.session.activeTurnId).toBeUndefined();
+  expect((await store.listEvents(session.id)).map((event) => event.sequence)).toEqual([1, 2]);
+  expect(await store.getTurnByClientId(session.id, competing.clientTurnId)).toBeNull();
+});
+
+test("explicitly stopping a Turn records client_cancelled instead of a connection failure", async () => {
+  const store = new MemoryChatStore();
+  let markStarted!: () => void;
+  const started = new Promise<void>((resolve) => (markStarted = resolve));
+  const profile = testProfile();
+  profile.resolveModel = async () => ({
+    async complete(_input, context) {
+      markStarted();
+      return await new Promise<never>((_resolve, reject) => {
+        const signal = context?.signal;
+        if (!signal) {
+          reject(new Error("缺少 AbortSignal"));
+          return;
+        }
+        const interrupt = () => reject(signal.reason);
+        if (signal.aborted) interrupt();
+        else signal.addEventListener("abort", interrupt, { once: true });
+      });
+    },
+  });
+  const app = new ChatbotApplication(
+    store,
+    new ChatbotProfileRegistry([profile]),
+    new RuntimeEventHub(),
+  );
+  const session = await app.createSession("test/chat", { method: "test" });
+  const execution = app.executeTurn(
+    session.id,
+    { clientTurnId: "turn-stop", message: "停止这条" },
+    { signal: new AbortController().signal, emit() {} },
+  );
+  await started;
+  const activeTurnId = (await store.getSession(session.id))?.activeTurnId;
+
+  expect(activeTurnId).toBeTruthy();
+  expect(app.stopTurn(session.id, activeTurnId!)).toBe(true);
+  await execution;
+
+  const turn = await store.getTurn(activeTurnId!);
+  expect(turn?.status).toBe(ChatTurnStatus.Interrupted);
+  expect(turn?.error?.code).toBe(ChatTurnErrorCode.ClientCancelled);
+  expect((await store.getSession(session.id))?.activeTurnId).toBeUndefined();
+});
+
 test("a restarted runtime recovers an expired running Turn and resumes it idempotently", async () => {
   const store = new MemoryChatStore();
   const profile = testProfile();
@@ -245,9 +503,12 @@ test("a restarted runtime recovers an expired running Turn and resumes it idempo
   const session = await initial.createSession("test/chat", { method: "test" });
   const turn = await store.createTurn({
     id: "chat-turn-before-restart",
+    protocolVersion: 2,
     sessionId: session.id,
     clientTurnId: "turn-before-restart",
     status: "running",
+    heartbeatAt: createdAt,
+    startedAt: createdAt,
     firstSequence: 1,
     lastSequence: 1,
     createdAt,
@@ -262,7 +523,7 @@ test("a restarted runtime recovers an expired running Turn and resumes it idempo
   });
   await store.updateSession({
     ...session,
-    status: ChatSessionStatus.Generating,
+    status: ChatSessionStatus.Active,
     activeTurnId: turn.id,
     revision: session.revision + 1,
     updatedAt: createdAt,
@@ -275,7 +536,7 @@ test("a restarted runtime recovers an expired running Turn and resumes it idempo
     () => new Date("2026-08-05T00:01:00.000Z"),
   );
   const recovered = await restarted.getSession(session.id);
-  expect(recovered?.session.status).toBe(ChatSessionStatus.Interrupted);
+  expect(recovered?.session.status).toBe(ChatSessionStatus.Active);
   expect(recovered?.session.activeTurnId).toBeUndefined();
   expect((await store.getTurn(turn.id))?.status).toBe("interrupted");
 
@@ -307,17 +568,29 @@ test("artifacts are immutable drafts and preview confirmation is idempotent", as
   );
   const [artifact] = await store.listArtifacts(session.id);
   expect(artifact?.payload.prompt).toBe("固定排版要求");
-  const previewed = await app.previewArtifact(session.id, artifact!.id, "package-1", "secret");
+  const previewProgress: string[] = [];
+  const firstPreview = await app.previewArtifact(session.id, artifact!.id, "package-1", "secret", {
+    onProgress: (progress) => previewProgress.push(progress.stage),
+  });
+  expect(previewProgress).toEqual([ChatArtifactPreviewStage.LoadingContent]);
+  const previewed = await app.previewArtifact(session.id, artifact!.id, "package-2", "secret");
+  expect(previewed.previews).toHaveLength(2);
+  const concurrent = await Promise.all([
+    app.previewArtifact(session.id, artifact!.id, "package-3", "secret"),
+    app.previewArtifact(session.id, artifact!.id, "package-4", "secret"),
+  ]);
+  expect(concurrent.at(-1)?.previews).toHaveLength(4);
+  expect((await store.getArtifact(artifact!.id))?.previews).toHaveLength(4);
   const first = await app.confirmArtifact(
     session.id,
     artifact!.id,
-    { receipt: previewed.preview!.receipt, name: "模板" },
+    { receipt: firstPreview.preview!.receipt, name: "模板" },
     "secret",
   );
   const second = await app.confirmArtifact(
     session.id,
     artifact!.id,
-    { receipt: previewed.preview!.receipt, name: "模板" },
+    { receipt: firstPreview.preview!.receipt, name: "模板" },
     "secret",
   );
   expect(first.artifact.confirmation).toEqual(second.artifact.confirmation);
@@ -331,7 +604,7 @@ test("artifacts are immutable drafts and preview confirmation is idempotent", as
     { clientTurnId: "turn-after-confirm", message: "继续优化" },
     { signal: new AbortController().signal, emit() {} },
   );
-  expect((await store.getSession(session.id))?.status).toBe(ChatSessionStatus.Active);
+  expect((await store.getSession(session.id))?.status).toBe(ChatSessionStatus.Completed);
 });
 
 function testProfile(onConfirm: () => void = () => {}): ChatbotProfile {
@@ -420,6 +693,8 @@ function testProfile(onConfirm: () => void = () => {}): ChatbotProfile {
     },
     artifactInterrupt: {
       name: "propose_test_artifact",
+      label: "提交测试候选",
+      category: "artifact",
       description: "提交测试候选",
       inputSchema: { type: "object" },
       parse(value) {
@@ -430,7 +705,11 @@ function testProfile(onConfirm: () => void = () => {}): ChatbotProfile {
         };
       },
     },
-    async preview() {
+    async preview({ onProgress }) {
+      onProgress?.({
+        stage: ChatArtifactPreviewStage.LoadingContent,
+        label: "正在读取测试内容",
+      });
       return { content: { html: "<p>content</p>" }, coverage: { html: "<p>coverage</p>" } };
     },
     async confirm({ session }) {

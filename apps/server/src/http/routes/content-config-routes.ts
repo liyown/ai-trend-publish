@@ -359,10 +359,7 @@ async function validateContentPlan(
     } catch (error) {
       throw new HttpError(error instanceof Error ? error.message : String(error), 400);
     }
-    if (
-      layout &&
-      [PublicationLayoutMode.Template, PublicationLayoutMode.TemplatePrompt].includes(layout.mode)
-    ) {
+    if (layout && layout.mode === PublicationLayoutMode.Template) {
       const template = await runtime.workspace.get(
         WorkspaceKind.ChannelTemplate,
         layout.templateId!,

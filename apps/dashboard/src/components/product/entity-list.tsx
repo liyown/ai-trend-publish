@@ -57,6 +57,7 @@ export function EntityRow({
   description,
   status,
   meta,
+  onOpen,
   onEdit,
   onDelete,
   deleteDescription,
@@ -66,6 +67,7 @@ export function EntityRow({
   description: string;
   status?: "ready" | "disabled" | "warning";
   meta?: React.ReactNode;
+  onOpen?: () => void;
   onEdit?: () => void;
   onDelete?: () => unknown;
   deleteDescription?: string;
@@ -73,20 +75,19 @@ export function EntityRow({
 }) {
   return (
     <div className="grid min-w-0 gap-3 px-4 py-3.5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center sm:px-5">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="truncate text-sm font-semibold text-[var(--ink)]">{title}</h3>
-          {status && status !== "ready" ? (
-            <Badge tone={status === "warning" ? "warning" : "neutral"}>
-              {status === "warning" ? "需处理" : "已停用"}
-            </Badge>
-          ) : null}
-          {meta}
+      {onOpen ? (
+        <button
+          type="button"
+          className="min-w-0 rounded-[var(--radius-xs)] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+          onClick={onOpen}
+        >
+          <EntityRowSummary title={title} description={description} status={status} meta={meta} />
+        </button>
+      ) : (
+        <div className="min-w-0">
+          <EntityRowSummary title={title} description={description} status={status} meta={meta} />
         </div>
-        <p className="mt-1 max-w-[90ch] text-xs leading-5 text-[var(--muted-strong)]">
-          {description}
-        </p>
-      </div>
+      )}
       <div className="flex flex-wrap items-center gap-1.5 lg:justify-end [&_button]:min-h-8 [&_button]:px-2.5 [&_button]:text-xs">
         {children}
         {onEdit ? (
@@ -103,5 +104,34 @@ export function EntityRow({
         ) : null}
       </div>
     </div>
+  );
+}
+
+function EntityRowSummary({
+  title,
+  description,
+  status,
+  meta,
+}: {
+  title: string;
+  description: string;
+  status?: "ready" | "disabled" | "warning";
+  meta?: React.ReactNode;
+}) {
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="truncate text-sm font-semibold text-[var(--ink)]">{title}</h3>
+        {status && status !== "ready" ? (
+          <Badge tone={status === "warning" ? "warning" : "neutral"}>
+            {status === "warning" ? "需处理" : "已停用"}
+          </Badge>
+        ) : null}
+        {meta}
+      </div>
+      <p className="mt-1 max-w-[90ch] text-xs leading-5 text-[var(--muted-strong)]">
+        {description}
+      </p>
+    </>
   );
 }

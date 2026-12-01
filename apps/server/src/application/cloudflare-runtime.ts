@@ -73,7 +73,12 @@ export async function createCloudflareApplicationRuntime(options: {
   const chatbots = new ChatbotApplication(
     new D1ChatStore(db),
     new ChatbotProfileRegistry([
-      createWeixinTemplateChatbotProfile({ workspace, connectionManager, connectors }),
+      createWeixinTemplateChatbotProfile({
+        workspace,
+        connectionManager,
+        connectors,
+        objectStorage: objects,
+      }),
     ]),
     events,
   );

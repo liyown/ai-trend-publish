@@ -21,7 +21,7 @@ export const WEIXIN_ARTICLE_PROFILE: PublicationTypeProfile<WeixinArticleVariant
   definition: {
     channel: ChannelId.WeixinOfficialAccount,
     type: "article",
-    version: "2",
+    version: "3",
     name: "微信公众号图文",
     description: "微信公众号 HTML 图文草稿，包含标题、摘要、封面和正文图片。",
     supportedModalities: ["article", "image"],
@@ -45,7 +45,7 @@ export const WEIXIN_ARTICLE_PROFILE: PublicationTypeProfile<WeixinArticleVariant
     },
   },
   instructions:
-    "生成微信公众号图文。先根据真实文章节点和已解析的排版策略调用 render_weixin_layout；不得改写、遗漏或重复正文节点。最终只提交渲染结果 renderId、标题、摘要和已确认封面资源，不得直接生成或提交 HTML。",
+    "生成微信公众号图文。动态 HTML 模式直接冻结完整 HTML；固定 DSL 模式生成递归布局树并严格保持正文完整、唯一和原序。两种模式最终都只提交 renderId、标题、摘要和已确认封面资源。",
   outputSchema: {
     type: "object",
     additionalProperties: false,

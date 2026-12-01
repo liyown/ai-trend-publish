@@ -1,12 +1,16 @@
 import type {
   ChatArtifact,
+  ChatArtifactPreviewProgress,
+  ChatArtifactPreviewStreamEvent,
   ChatEvent,
   ChatQuestionAnswer,
   ChatSession,
   ChatTurnStreamEvent,
+  ChatTurnStreamEnvelope,
   ChatbotProfileCatalog,
   JsonObject,
 } from "./types.ts";
+import { CHATBOT_PROTOCOL_VERSION } from "./types.ts";
 import type { PageResult } from "./content-plans.ts";
 import { apiJson, mutation } from "./http.ts";
 import { sessionAuthStore } from "../storage/session-auth-store.ts";
@@ -51,6 +55,7 @@ export const listChatTimeline = (
   if (input.afterSequence !== undefined) query.set("afterSequence", String(input.afterSequence));
   return apiJson<{ events: ChatEvent[]; hasMore: boolean; nextBeforeSequence?: number }>(
     `/api/chat-sessions/${encodeURIComponent(sessionId)}/timeline?${query}`,
+    { headers: chatbotProtocolHeaders() },
   );
 };
 
@@ -63,16 +68,44 @@ export const selectChatArtifact = (sessionId: string, artifactId: string) =>
     "POST",
   );
 
-export const previewChatArtifact = (
+export async function previewChatArtifact(
   sessionId: string,
   artifactId: string,
   contentPackageId: string,
-) =>
-  mutation<{ artifact: ChatArtifact }>(
-    `/api/chat-sessions/${encodeURIComponent(sessionId)}/artifacts/${encodeURIComponent(artifactId)}/preview`,
-    "POST",
-    { contentPackageId },
-  );
+  options: { signal?: AbortSignal; onProgress?(progress: ChatArtifactPreviewProgress): void } = {},
+): Promise<{ artifact: ChatArtifact }> {
+  const path = `/api/chat-sessions/${encodeURIComponent(sessionId)}/artifacts/${encodeURIComponent(artifactId)}/preview`;
+  const response = await fetch(path, {
+    method: "POST",
+    signal: options.signal,
+    headers: {
+      Authorization: `Bearer ${sessionAuthStore.read()}`,
+      Accept: "text/event-stream",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ contentPackageId }),
+  });
+  if (!response.ok) {
+    throw new DashboardApiError({
+      message: (await response.text()) || `${response.status}`,
+      status: response.status,
+      statusText: response.statusText,
+      path,
+    });
+  }
+  if (!isEventStreamContentType(response.headers.get("content-type")) || !response.body) {
+    throw new DashboardEventStreamError("模板预览接口没有返回实时进度流", true);
+  }
+  let artifact: ChatArtifact | undefined;
+  await consumeSse(response.body, (data) => {
+    const event = JSON.parse(data) as ChatArtifactPreviewStreamEvent;
+    if (event.type === "progress") options.onProgress?.(event.progress);
+    else if (event.type === "completed") artifact = event.artifact;
+    else throw new DashboardEventStreamError(event.message, true);
+  });
+  if (!artifact) throw new DashboardEventStreamError("模板预览连接结束但没有返回结果", true);
+  return { artifact };
+}
 
 export const confirmChatArtifact = (
   sessionId: string,
@@ -107,6 +140,7 @@ export async function streamChatEvents(
   const headers = new Headers({
     Authorization: `Bearer ${sessionAuthStore.read()}`,
     Accept: "text/event-stream",
+    "X-Chatbot-Protocol": String(CHATBOT_PROTOCOL_VERSION),
   });
   if (options.lastEventId) headers.set("Last-Event-ID", options.lastEventId);
   const response = await fetch(path, { signal: options.signal, headers });
@@ -117,8 +151,8 @@ export async function streamChatEvents(
     throw new DashboardEventStreamError("ChatBot 活动流返回了无效响应", false);
   }
   await consumeSse(response.body, (data) => {
-    const value = JSON.parse(data) as { type?: string; event?: ChatEvent };
-    if (value.type === "event" && value.event) options.onEvent(value.event);
+    const envelope = parseEnvelope(data);
+    if (envelope.event.type === "persistent.event") options.onEvent(envelope.event.event);
   });
 }
 
@@ -143,6 +177,7 @@ export async function streamChatTurn(
       Authorization: `Bearer ${apiKey}`,
       Accept: "text/event-stream",
       "Content-Type": "application/json",
+      "X-Chatbot-Protocol": String(CHATBOT_PROTOCOL_VERSION),
     },
     body: JSON.stringify(input),
   });
@@ -160,64 +195,32 @@ export async function streamChatTurn(
   }
   if (!response.body) throw new DashboardEventStreamError("浏览器没有提供 ChatBot 响应流", false);
   await consumeSse(response.body, async (data) => {
-    const event = JSON.parse(data) as ChatTurnStreamEvent;
-    if (event.type === "error") throw new DashboardEventStreamError(event.message, true);
-    await presentTurnEvent(event, options.onEvent);
+    const { event } = parseEnvelope(data);
+    if (event.type === "stream.error") {
+      await options.onEvent(event);
+      throw new DashboardEventStreamError(event.error.message, event.error.retryable);
+    }
+    await options.onEvent(event);
   });
 }
 
-const STREAM_DELTA_CHUNK_SIZE = 48;
+export const stopChatTurn = (sessionId: string, turnId: string) =>
+  apiJson<{ stopped: boolean }>(
+    `/api/chat-sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}/stop`,
+    { method: "POST", headers: chatbotProtocolHeaders() },
+  );
 
-async function presentTurnEvent(
-  event: ChatTurnStreamEvent,
-  emit: (event: ChatTurnStreamEvent) => void | Promise<void>,
-): Promise<void> {
-  if (event.type !== "assistant.delta" && event.type !== "tool.arguments_delta") {
-    await emit(event);
-    return;
+function parseEnvelope(data: string): ChatTurnStreamEnvelope {
+  const envelope = JSON.parse(data) as ChatTurnStreamEnvelope;
+  if (envelope.protocolVersion !== CHATBOT_PROTOCOL_VERSION) {
+    throw new DashboardEventStreamError(
+      `ChatBot 实时协议不兼容：需要 v${String(CHATBOT_PROTOCOL_VERSION)}`,
+      false,
+    );
   }
-  const chunks = splitStreamDelta(event.delta);
-  if (chunks.length === 1) {
-    await emit(event);
-    return;
-  }
-  let consumed = 0;
-  for (const [index, chunk] of chunks.entries()) {
-    consumed += chunk.length;
-    if (event.type === "assistant.delta") {
-      await emit({
-        ...event,
-        delta: chunk,
-        accumulatedCharacters: event.accumulatedCharacters - event.delta.length + consumed,
-      });
-    } else {
-      await emit({
-        ...event,
-        delta: chunk,
-        accumulatedArguments:
-          event.accumulatedArguments.slice(
-            0,
-            event.accumulatedArguments.length - event.delta.length,
-          ) + event.delta.slice(0, consumed),
-      });
-    }
-    if (index < chunks.length - 1) await yieldForStreamingPaint();
-  }
+  return envelope;
 }
 
-export function splitStreamDelta(value: string): string[] {
-  if (value.length <= STREAM_DELTA_CHUNK_SIZE) return [value];
-  const chunks: string[] = [];
-  for (let start = 0; start < value.length; ) {
-    let end = Math.min(start + STREAM_DELTA_CHUNK_SIZE, value.length);
-    const lastCodeUnit = value.charCodeAt(end - 1);
-    if (end < value.length && lastCodeUnit >= 0xd800 && lastCodeUnit <= 0xdbff) end -= 1;
-    chunks.push(value.slice(start, end));
-    start = end;
-  }
-  return chunks;
-}
-
-function yieldForStreamingPaint(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 12));
+function chatbotProtocolHeaders(): HeadersInit {
+  return { "X-Chatbot-Protocol": String(CHATBOT_PROTOCOL_VERSION) };
 }

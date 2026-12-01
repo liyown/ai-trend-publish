@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import type { ChatClient } from "@trendpublish/connectors";
-import { InteractiveChatAgent } from "./interactive-chat-agent.ts";
+import { InteractiveChatAgent, type InteractiveChatAgentEvent } from "./interactive-chat-agent.ts";
 
 test("interactive agent flushes ordered model events and final tool arguments before interrupt", async () => {
   const argumentsText = JSON.stringify({ questions: [{ id: "style", label: "风格" }] });
@@ -22,6 +22,7 @@ test("interactive agent flushes ordered model events and final tool arguments be
     },
   };
   const delivered: string[] = [];
+  const lifecycle: string[] = [];
   let deliveredBeforeParse = 0;
 
   await new InteractiveChatAgent(model).runTurn({
@@ -30,6 +31,8 @@ test("interactive agent flushes ordered model events and final tool arguments be
     interrupts: [
       {
         name: "ask_user",
+        label: "提问",
+        category: "interaction",
         description: "提问",
         inputSchema: { type: "object" },
         parse(value) {
@@ -40,14 +43,152 @@ test("interactive agent flushes ordered model events and final tool arguments be
     ],
     signal: new AbortController().signal,
     async onEvent(event) {
-      if (event.type !== "model" || event.event.type !== "response.tool_delta") return;
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      delivered.push(event.event.accumulatedArguments);
+      if (event.type === "model" && event.event.type === "response.tool_delta") {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        delivered.push(event.event.accumulatedArguments);
+      } else if (event.type !== "model") {
+        lifecycle.push(event.type);
+      }
     },
   });
 
   expect(delivered).toEqual(["{", argumentsText]);
   expect(deliveredBeforeParse).toBe(2);
+  expect(lifecycle).toEqual(["tool.started", "tool.completed"]);
+});
+
+test("interactive agent records malformed known tool arguments as a failed lifecycle", async () => {
+  let calls = 0;
+  const events: InteractiveChatAgentEvent[] = [];
+  const model: ChatClient = {
+    async complete() {
+      calls += 1;
+      return calls === 1
+        ? {
+            content: "",
+            toolCalls: [{ id: "ask-broken", name: "ask_user", arguments: '{"questions":' }],
+          }
+        : { content: "参数无法解析，已改为直接回复。", finishReason: "stop" };
+    },
+  };
+
+  const result = await new InteractiveChatAgent(model).runTurn({
+    messages: [{ role: "user", content: "继续" }],
+    tools: [],
+    interrupts: [
+      {
+        name: "ask_user",
+        label: "向用户提问",
+        category: "interaction",
+        description: "提问",
+        inputSchema: { type: "object" },
+        parse(value) {
+          return value;
+        },
+      },
+    ],
+    signal: new AbortController().signal,
+    onEvent(event) {
+      events.push(event);
+    },
+  });
+
+  expect(result.content).toBe("参数无法解析，已改为直接回复。");
+  expect(events.filter((event) => event.type !== "model").map((event) => event.type)).toEqual([
+    "tool.failed",
+    "message.completed",
+  ]);
+});
+
+test("interactive agent emits visible messages in model and tool chronology", async () => {
+  let calls = 0;
+  const lifecycle: string[] = [];
+  const messages: string[] = [];
+  const model: ChatClient = {
+    async complete() {
+      calls += 1;
+      return calls === 1
+        ? {
+            content: "<think>分析来源</think>我先读取文章。",
+            toolCalls: [{ id: "read-1", name: "read_source", arguments: "{}" }],
+          }
+        : { content: "已经完成分析。" };
+    },
+  };
+
+  await new InteractiveChatAgent(model).runTurn({
+    messages: [{ role: "user", content: "分析文章" }],
+    tools: [
+      {
+        name: "read_source",
+        label: "读取文章",
+        description: "读取文章",
+        inputSchema: { type: "object" },
+        async execute() {
+          return { ok: true };
+        },
+      },
+    ],
+    interrupts: [],
+    signal: new AbortController().signal,
+    onEvent(event) {
+      if (event.type === "model") return;
+      lifecycle.push(event.type);
+      if (event.type === "message.completed") messages.push(event.content);
+    },
+  });
+
+  expect(lifecycle).toEqual([
+    "message.completed",
+    "tool.started",
+    "tool.completed",
+    "message.completed",
+  ]);
+  expect(messages).toEqual(["我先读取文章。", "已经完成分析。"]);
+});
+
+test("interactive agent records interrupt schema repair with the standard tool lifecycle", async () => {
+  let calls = 0;
+  const lifecycle: string[] = [];
+  const model: ChatClient = {
+    async complete() {
+      calls += 1;
+      return {
+        content: "",
+        toolCalls: [
+          {
+            id: `ask-${calls}`,
+            name: "ask_user",
+            arguments: JSON.stringify({ optionId: calls === 1 ? "" : "compact" }),
+          },
+        ],
+      };
+    },
+  };
+
+  await new InteractiveChatAgent(model).runTurn({
+    messages: [{ role: "user", content: "选择风格" }],
+    tools: [],
+    interrupts: [
+      {
+        name: "ask_user",
+        label: "向用户提问",
+        category: "interaction",
+        description: "提问",
+        inputSchema: { type: "object" },
+        parse(value) {
+          if (!value.optionId) throw new Error("选项 ID不能为空");
+          return value;
+        },
+      },
+    ],
+    signal: new AbortController().signal,
+    onEvent(event) {
+      if (event.type !== "model") lifecycle.push(event.type);
+    },
+  });
+
+  expect(lifecycle).toEqual(["tool.started", "tool.failed", "tool.started", "tool.completed"]);
 });
 
 test("interactive agent automatically continues a response truncated by length", async () => {
@@ -78,6 +219,7 @@ test("interactive agent automatically continues a response truncated by length",
 
 test("interactive agent ends a normally completed conversational response", async () => {
   let calls = 0;
+  const lifecycle: string[] = [];
   const model: ChatClient = {
     async complete() {
       calls += 1;
@@ -90,10 +232,14 @@ test("interactive agent ends a normally completed conversational response", asyn
     tools: [],
     interrupts: [],
     signal: new AbortController().signal,
+    onEvent(event) {
+      if (event.type === "model") lifecycle.push(event.event.type);
+    },
   });
 
   expect(calls).toBe(1);
   expect(result.content).toBe("这是一条完整回复。");
+  expect(lifecycle).toEqual(["response.started", "response.completed"]);
 });
 
 test("interactive agent returns the best accumulated response when the turn budget is exhausted", async () => {

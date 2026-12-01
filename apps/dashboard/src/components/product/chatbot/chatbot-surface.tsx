@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Bot,
+  Brain,
   Check,
   ChevronDown,
   CircleAlert,
@@ -24,45 +25,55 @@ import {
   type ChatSession,
 } from "#platform/api/types.ts";
 import { Button, IconButton } from "#components/ui/button.tsx";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "#components/ui/select.tsx";
 import { Textarea } from "#components/ui/textarea.tsx";
 import { cn } from "#lib/utils.ts";
+import {
+  findPendingQuestions,
+  splitAssistantContent,
+  type ChatTurnViewState,
+} from "./chat-turn-state.ts";
 
 export function ChatbotSurface({
   session,
   events,
   artifacts,
-  liveText,
-  liveToolCalls,
+  viewModel,
   canLoadEarlier,
   loadingEarlier,
-  generating,
   onLoadEarlier,
   onSend,
   onStop,
   onRetry,
   onSelectArtifact,
   artifactWorkspace,
+  composerTools,
+  className,
 }: {
   session: ChatSession;
   events: ChatEvent[];
   artifacts: ChatArtifact[];
-  liveText: string;
-  liveToolCalls: Array<{
-    id: string;
-    callId?: string;
-    name?: string;
-    argumentsText: string;
-  }>;
+  viewModel: { turn: ChatTurnViewState; generating: boolean };
   canLoadEarlier?: boolean;
   loadingEarlier?: boolean;
-  generating: boolean;
   onLoadEarlier?(): void;
   onSend(input: { message?: string; answers?: ChatQuestionAnswer[] }): void;
   onStop?(): void;
   onRetry?(): void;
   onSelectArtifact(artifactId: string): void;
   artifactWorkspace?: ReactNode;
+  composerTools?: ReactNode;
+  className?: string;
 }) {
+  const { generating, turn } = viewModel;
+  const liveText = turn.liveText;
+  const liveToolCalls = turn.liveToolCalls;
   const reduceMotion = useReducedMotion();
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinnedToBottom = useRef(true);
@@ -71,7 +82,7 @@ export function ChatbotSurface({
   const [mobilePane, setMobilePane] = useState<"chat" | "artifact">("chat");
   const entries = useMemo(() => timelineEntries(events), [events]);
   const pendingQuestions = useMemo(() => findPendingQuestions(events), [events]);
-  const showWorkspace = Boolean(artifacts.length > 0 && artifactWorkspace);
+  const showWorkspace = Boolean(artifactWorkspace);
 
   useEffect(() => {
     if (!pinnedToBottom.current) return;
@@ -94,7 +105,8 @@ export function ChatbotSurface({
       className={cn(
         "grid min-h-0 h-[min(680px,calc(100dvh-150px))] overflow-hidden",
         showWorkspace &&
-          "grid-rows-[auto_minmax(0,1fr)] lg:grid-cols-[minmax(0,1.12fr)_minmax(360px,0.88fr)] lg:grid-rows-1",
+          "grid-rows-[auto_minmax(0,1fr)] lg:grid-cols-[minmax(300px,1fr)_minmax(0,2fr)] lg:grid-rows-1",
+        className,
       )}
     >
       {showWorkspace ? (
@@ -125,20 +137,20 @@ export function ChatbotSurface({
       ) : null}
       <section
         className={cn(
-          "min-h-0 grid-rows-[minmax(0,1fr)_auto] bg-[var(--surface)]",
+          "min-h-0 min-w-0 grid-rows-[minmax(0,1fr)_auto] overflow-hidden bg-[var(--surface)]",
           showWorkspace && mobilePane === "artifact" ? "hidden lg:grid" : "grid",
         )}
       >
         <div
           ref={scrollRef}
-          className="scrollbar-stable min-h-0 overflow-y-auto overscroll-contain px-5 py-5"
+          className="scrollbar-stable min-h-0 min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-5"
           onScroll={(event) => {
             const element = event.currentTarget;
             pinnedToBottom.current =
               element.scrollHeight - element.scrollTop - element.clientHeight < 72;
           }}
         >
-          <div className="mx-auto grid w-full max-w-[760px] gap-5" aria-live="polite">
+          <div className="mx-auto grid min-w-0 w-full max-w-[760px] gap-5" aria-live="polite">
             {canLoadEarlier && onLoadEarlier ? (
               <Button
                 variant="ghost"
@@ -172,7 +184,7 @@ export function ChatbotSurface({
               />
             ))}
             {liveText || liveToolCalls.length || generating ? (
-              <div className="flex items-start gap-3">
+              <div className="flex min-w-0 w-full items-start gap-3">
                 <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-[var(--surface-2)] text-[var(--muted-strong)]">
                   {liveText ? (
                     <Bot className="size-3.5" />
@@ -180,26 +192,27 @@ export function ChatbotSurface({
                     <Loader2 className="size-3.5 animate-spin" />
                   )}
                 </span>
-                <div className="min-w-0 flex-1 pt-1 text-sm leading-6 text-[var(--ink)]">
-                  <div className="whitespace-pre-wrap">
-                    {liveText || (liveToolCalls.length ? "正在准备工具调用" : "正在整理回复")}
-                  </div>
+                <div className="min-w-0 max-w-full flex-1 overflow-hidden pt-1 text-sm leading-6 text-[var(--ink)] [overflow-wrap:anywhere]">
+                  <LiveModelContent
+                    content={liveText}
+                    fallback={liveToolCalls.length ? "正在准备工具调用" : "正在整理回复"}
+                  />
                   {liveToolCalls.map((call) => (
                     <div
-                      key={call.id}
-                      className="mt-3 border-l-2 border-[var(--border-strong)] pl-3 text-xs text-[var(--muted-strong)]"
+                      key={call.key}
+                      className="mt-3 min-w-0 max-w-full overflow-hidden border-l-2 border-[var(--border-strong)] pl-3 text-xs text-[var(--muted-strong)]"
                     >
                       <div className="flex items-center gap-2">
                         <Wrench className="size-3.5" />
-                        <span className="font-medium text-[var(--ink)]">
+                        <span className="min-w-0 truncate font-medium text-[var(--ink)]">
                           {call.name ?? "工具调用"}
                         </span>
-                        <span className="ml-auto tabular-nums">
+                        <span className="ml-auto shrink-0 tabular-nums">
                           {call.argumentsText.length} 字符
                         </span>
                       </div>
                       {call.argumentsText ? (
-                        <pre className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-5">
+                        <pre className="mt-1 min-w-0 max-w-full max-h-28 overflow-x-hidden overflow-y-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-5">
                           {call.argumentsText}
                         </pre>
                       ) : null}
@@ -236,6 +249,7 @@ export function ChatbotSurface({
           onSubmit={submit}
           onStop={onStop}
           onRetry={onRetry}
+          tools={composerTools}
         />
       </section>
       <AnimatePresence initial={false}>
@@ -245,7 +259,7 @@ export function ChatbotSurface({
             animate={{ opacity: 1, x: 0 }}
             transition={{ duration: reduceMotion ? 0 : 0.24, ease: [0.16, 1, 0.3, 1] }}
             className={cn(
-              "min-h-0 overflow-hidden bg-[var(--surface-2)] lg:border-l lg:border-[var(--border)]",
+              "min-h-0 min-w-0 overflow-hidden bg-[var(--surface)] lg:border-l lg:border-[var(--border)]",
               mobilePane === "chat" && "hidden lg:block",
             )}
           >
@@ -269,6 +283,7 @@ export function ChatComposer({
   onSubmit,
   onStop,
   onRetry,
+  tools,
 }: {
   value: string;
   pendingAnswers: number;
@@ -277,19 +292,25 @@ export function ChatComposer({
   onSubmit(): void;
   onStop?(): void;
   onRetry?(): void;
+  tools?: ReactNode;
 }) {
   return (
-    <div className="border-t border-[var(--border)] bg-[var(--surface)] px-5 py-3">
-      <div className="mx-auto grid max-w-[760px] gap-2">
-        {onRetry && !generating ? (
-          <button
-            type="button"
-            className="flex w-fit items-center gap-1.5 text-xs text-[var(--muted-strong)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
-            onClick={onRetry}
-          >
-            <RotateCcw className="size-3.5" />
-            重试上次回复
-          </button>
+    <div className="min-w-0 border-t border-[var(--border)] bg-[var(--surface)] px-4 py-3">
+      <div className="mx-auto grid min-w-0 w-full max-w-[760px] gap-2">
+        {tools || (onRetry && !generating) ? (
+          <div className="flex min-w-0 items-center justify-between gap-3">
+            <div className="min-w-0">{tools}</div>
+            {onRetry && !generating ? (
+              <button
+                type="button"
+                className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--muted-strong)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+                onClick={onRetry}
+              >
+                <RotateCcw className="size-3.5" />
+                重试上次回复
+              </button>
+            ) : null}
+          </div>
         ) : null}
         <div className="flex items-end gap-2">
           <Textarea
@@ -446,8 +467,8 @@ export function ToolActivityBlock({ event }: { event: ChatEvent }) {
   const failed = event.type === ChatEventType.ToolFailed;
   const running = event.type === ChatEventType.ToolStarted;
   return (
-    <details className="group text-xs text-[var(--muted-strong)]">
-      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-[var(--radius-sm)] px-2 hover:bg-[var(--surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]">
+    <details className="group min-w-0 max-w-full overflow-hidden text-xs text-[var(--muted-strong)]">
+      <summary className="flex min-h-8 min-w-0 cursor-pointer list-none items-center gap-2 rounded-[var(--radius-sm)] px-2 hover:bg-[var(--surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]">
         {failed ? (
           <CircleAlert className="size-3.5 text-[var(--danger)]" />
         ) : running ? (
@@ -455,13 +476,15 @@ export function ToolActivityBlock({ event }: { event: ChatEvent }) {
         ) : (
           <Wrench className="size-3.5" />
         )}
-        <span>{event.tool?.label ?? event.tool?.name ?? "工具调用"}</span>
-        <span className="ml-auto">{failed ? "失败" : running ? "执行中" : "完成"}</span>
-        <ChevronDown className="size-3 transition-transform group-open:rotate-180" />
+        <span className="min-w-0 truncate">
+          {event.tool?.label ?? event.tool?.name ?? "工具调用"}
+        </span>
+        <span className="ml-auto shrink-0">{failed ? "失败" : running ? "执行中" : "完成"}</span>
+        <ChevronDown className="size-3 shrink-0 transition-transform group-open:rotate-180" />
       </summary>
-      <pre className="mt-1 max-h-40 overflow-auto border-y border-[var(--border)] px-2 py-2 text-[11px] leading-5 whitespace-pre-wrap">
+      <pre className="mt-1 min-w-0 max-w-full max-h-40 overflow-x-hidden overflow-y-auto border-y border-[var(--border)] px-2 py-2 text-[11px] leading-5 whitespace-pre-wrap break-all">
         {JSON.stringify(
-          event.tool?.error ?? event.tool?.observation ?? event.tool?.input ?? {},
+          event.tool?.error ?? event.tool?.observation ?? event.tool?.inputSummary ?? {},
           null,
           2,
         )}
@@ -482,33 +505,39 @@ export function ArtifactWorkspace({
   children: ReactNode;
 }) {
   return (
-    <div className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)]">
-      <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3">
-        <div>
-          <h3 className="text-sm font-semibold text-[var(--ink)]">模板候选</h3>
-          <p className="mt-0.5 text-xs text-[var(--muted-strong)]">
-            共 {artifacts.length} 个不可变候选
+    <div className="grid h-full min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)] bg-[var(--surface)]">
+      <div className="flex min-w-0 items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-2.5">
+        <div className="flex min-w-0 items-baseline gap-2">
+          <h3 className="shrink-0 text-sm font-semibold text-[var(--ink)]">候选版本</h3>
+          <p className="truncate text-xs text-[var(--muted-strong)]">
+            {artifacts.length} 个不可变候选
           </p>
         </div>
-        <select
-          aria-label="选择模板候选"
-          className="min-h-8 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] px-2 text-xs"
-          value={currentArtifactId ?? artifacts.at(-1)?.id ?? ""}
-          onChange={(event) => onSelect(event.target.value)}
-        >
-          {artifacts.map((artifact) => (
-            <option key={artifact.id} value={artifact.id}>
-              候选 {artifact.ordinal} ·{" "}
-              {artifact.status === "confirmed"
-                ? "已保存"
-                : artifact.status === "previewed"
-                  ? "已预览"
-                  : "待预览"}
-            </option>
-          ))}
-        </select>
+        <Select value={currentArtifactId ?? artifacts.at(-1)?.id ?? ""} onValueChange={onSelect}>
+          <SelectTrigger
+            size="sm"
+            aria-label="选择模板候选"
+            className="w-[168px] max-w-[45vw] text-xs"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper" align="end">
+            {artifacts.map((artifact) => (
+              <SelectItem key={artifact.id} value={artifact.id} className="text-xs">
+                候选 {artifact.ordinal} ·{" "}
+                {artifact.status === "confirmed"
+                  ? "已保存"
+                  : artifact.status === "previewed"
+                    ? "已预览"
+                    : "待预览"}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
-      <div className="scrollbar-stable min-h-0 overflow-y-auto p-4">{children}</div>
+      <div className="scrollbar-stable min-h-0 min-w-0 overflow-x-hidden overflow-y-auto">
+        {children}
+      </div>
     </div>
   );
 }
@@ -549,21 +578,48 @@ function TimelineEntry({
   }
   const user =
     entry.event.type === ChatEventType.UserMessage || entry.event.type === ChatEventType.Answer;
+  const content = entry.event.content ?? formatAnswers(entry.event.answers);
+  const assistant = user ? undefined : splitAssistantContent(content);
   return (
-    <div className={cn("flex items-start gap-3", user && "flex-row-reverse")}>
+    <div className={cn("flex min-w-0 w-full items-start gap-3", user && "flex-row-reverse")}>
       <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-[var(--surface-2)] text-[var(--muted-strong)]">
         {user ? <UserRound className="size-3.5" /> : <Bot className="size-3.5" />}
       </span>
       <div
         className={cn(
-          "max-w-[82%] text-sm leading-6 whitespace-pre-wrap",
+          "min-w-0 max-w-[82%] break-words text-sm leading-6 whitespace-pre-wrap [overflow-wrap:anywhere]",
           user
             ? "rounded-[var(--radius-sm)] bg-[var(--ink)] px-3 py-2 text-white"
             : "min-w-0 flex-1 pt-1 text-[var(--ink)]",
         )}
       >
-        {entry.event.content ?? formatAnswers(entry.event.answers)}
+        {assistant?.thinking ? <ThinkingBlock content={assistant.thinking} /> : null}
+        {assistant ? assistant.message : content}
       </div>
+    </div>
+  );
+}
+
+function LiveModelContent({ content, fallback }: { content: string; fallback: string }) {
+  const parsed = splitAssistantContent(content);
+  return (
+    <div className="grid min-w-0 max-w-full gap-2.5 overflow-hidden [overflow-wrap:anywhere]">
+      {parsed.thinking ? <ThinkingBlock content={parsed.thinking} live /> : null}
+      <div className="min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+        {parsed.message || (!parsed.thinking ? fallback : null)}
+      </div>
+    </div>
+  );
+}
+
+function ThinkingBlock({ content, live = false }: { content: string; live?: boolean }) {
+  return (
+    <div className="min-w-0 max-w-full overflow-hidden border-y border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-xs leading-5 text-[var(--muted-strong)]">
+      <div className="mb-1 flex items-center gap-1.5 font-medium text-[var(--ink)]">
+        {live ? <Loader2 className="size-3.5 animate-spin" /> : <Brain className="size-3.5" />}
+        <span>思考</span>
+      </div>
+      <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{content}</div>
     </div>
   );
 }
@@ -601,15 +657,6 @@ function timelineEntries(events: ChatEvent[]): TimelineEntryValue[] {
     }
     return [];
   });
-}
-
-function findPendingQuestions(events: ChatEvent[]) {
-  const question = [...events].reverse().find((event) => event.type === ChatEventType.Question);
-  if (!question?.question) return undefined;
-  const answered = events.some(
-    (event) => event.type === ChatEventType.Answer && event.sequence > question.sequence,
-  );
-  return answered ? undefined : { eventId: question.id, questions: question.question.questions };
 }
 
 function formatAnswers(answers: ChatQuestionAnswer[] | undefined): string {

@@ -197,7 +197,7 @@ class BuiltInSourceClient implements SourceSearchClient, SourceFetchClient {
             Authorization: `Bearer ${credentials.apiKey}`,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ url: value, formats: ["markdown"] }),
+          body: JSON.stringify({ url: value, formats: ["markdown", "rawHtml"] }),
         },
         signal,
       );
@@ -320,21 +320,34 @@ function normalizeFetchedDocuments(
         title: url,
         url,
         content: raw,
+        ...(looksLikeHtml(raw) ? { rawHtml: raw } : {}),
         sourceName: provider,
       },
     ];
   }
   const data = raw as Record<string, any>;
   const firecrawl = data.data?.markdown
-    ? [{ title: data.data.metadata?.title, url, content: data.data.markdown }]
+    ? [
+        {
+          title: data.data.metadata?.title,
+          url,
+          content: data.data.markdown,
+          rawHtml: data.data.rawHtml ?? data.data.html,
+        },
+      ]
     : [];
   return firecrawl.map((item: Record<string, any>, index: number) => ({
     id: `${provider}-${index}-${crypto.randomUUID()}`,
     title: String(item.title ?? url),
     url: item.url ?? url,
     content: String(item.content ?? ""),
+    ...(typeof item.rawHtml === "string" && item.rawHtml.trim() ? { rawHtml: item.rawHtml } : {}),
     sourceName: provider,
   }));
+}
+
+function looksLikeHtml(value: string): boolean {
+  return /<(?:!doctype|html|head|body|article|main|section|div|p|h[1-6])(?:\s|>)/i.test(value);
 }
 
 function normalizeCandidates(provider: ProviderId, query: string, raw: unknown): SourceCandidate[] {

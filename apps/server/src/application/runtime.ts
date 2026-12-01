@@ -34,15 +34,7 @@ import {
   type TaskStore,
 } from "#runtime";
 import type { ObjectStorage } from "#storage";
-import {
-  SQLiteStateStore,
-  asChatStore,
-  asConnectionStore,
-  asCredentialStore,
-  asJobStore,
-  asTaskStore,
-  asRunStore,
-} from "../platform/local/sqlite-state-store.ts";
+import { createSqliteDatabase } from "#db";
 import {
   ChatbotApplication,
   ChatbotProfileRegistry,
@@ -70,13 +62,17 @@ export async function createLocalApplicationRuntime(
   databasePath: string,
   objects: ObjectStorage,
 ): Promise<ApplicationRuntime> {
-  const state = new SQLiteStateStore(databasePath);
-  await state.ensureSchema();
-  const connections = asConnectionStore(state);
-  const credentials = asCredentialStore(state);
-  const storedJobs = asJobStore(state);
-  const runStore = asRunStore(state);
-  const tasks = asTaskStore(state);
+  const database = createSqliteDatabase(databasePath);
+  await database.ensureSchema();
+  const {
+    workspace,
+    connections,
+    credentials,
+    jobs: storedJobs,
+    runs: runStore,
+    tasks,
+    chats,
+  } = database;
   const registry = createBuiltInConnectorRegistry();
   const events = new RuntimeEventHub();
   const runs = new RunManager(runStore, storedJobs, events);
@@ -89,10 +85,10 @@ export async function createLocalApplicationRuntime(
   });
   const connectionManager = new ConnectorManager(connectors, registry, connections, credentials);
   const chatbots = new ChatbotApplication(
-    asChatStore(state),
+    chats,
     new ChatbotProfileRegistry([
       createWeixinTemplateChatbotProfile({
-        workspace: state,
+        workspace,
         connectionManager,
         connectors,
         objectStorage: objects,
@@ -109,18 +105,18 @@ export async function createLocalApplicationRuntime(
           resolveClient: (connectionId) => connectors.get(connectionId, WeixinCapability),
           assetLoader: new FetchPublicationAssetLoader({ objects }),
           objectStorage: objects,
-          resolveTemplate: (id) => state.get(WorkspaceKind.ChannelTemplate, id),
+          resolveTemplate: (id) => workspace.get(WorkspaceKind.ChannelTemplate, id),
         }),
       ],
     },
   ]);
   const planResolver = new WorkspaceContentPlanResolver({
-    workspace: state,
+    workspace,
     connectors,
     connectionManager,
   });
   const articles = new ArticleApplication({
-    workspace: state,
+    workspace,
     jobs,
     tasks,
     planResolver,
@@ -128,12 +124,12 @@ export async function createLocalApplicationRuntime(
     runs,
   });
   const publishing = new PublishingApplication({
-    workspace: state,
+    workspace,
     jobs,
     tasks,
     publishing: new PublicationRunner(channels, {
       resolveModel: async (contentPackage) => {
-        const plan = await state.get(WorkspaceKind.ContentPlan, contentPackage.origin.planId);
+        const plan = await workspace.get(WorkspaceKind.ContentPlan, contentPackage.origin.planId);
         const connectionId = plan?.agent?.modelConnectionId ?? plan?.connections.chat;
         if (!connectionId) throw new Error("内容包对应的内容方案没有生成模型连接");
         return await connectors.get(connectionId, ChatCapability);
@@ -164,7 +160,7 @@ export async function createLocalApplicationRuntime(
     runs,
   });
   const automations = new AutomationApplication({
-    workspace: state,
+    workspace,
     jobs,
     articles,
     publishing,
@@ -172,7 +168,7 @@ export async function createLocalApplicationRuntime(
   });
   const background = new InProcessBackgroundTasks();
   const runtime: ApplicationRuntime = {
-    workspace: state,
+    workspace,
     jobs,
     tasks,
     events,

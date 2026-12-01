@@ -7,6 +7,8 @@
     "dev:api": "pnpm --filter @trendpublish/server dev",
     "dev:dashboard": "pnpm --filter @trendpublish/dashboard dev",
     "doctor": "pnpm --filter @trendpublish/server doctor",
+    "db:generate": "pnpm --filter @trendpublish/server db:generate",
+    "db:studio": "pnpm --filter @trendpublish/server db:studio",
     "relay": "pnpm --filter @trendpublish/server relay",
     "relay:systemd": "pnpm --filter @trendpublish/server relay:systemd",
     "relay:install": "pnpm --filter @trendpublish/server relay:install",

@@ -1,7 +1,7 @@
 import { access } from "node:fs/promises";
 import { resolve } from "node:path";
 import { initializeAppConfig } from "#shared/config";
-import { SQLiteStateStore } from "#db/local-state";
+import { createSqliteDatabase } from "#db";
 
 export async function main(): Promise<void> {
   const config = initializeAppConfig();
@@ -12,8 +12,9 @@ export async function main(): Promise<void> {
     detail: config.server.apiKey.trim() ? "configured" : "missing",
   });
   try {
-    const store = new SQLiteStateStore(resolve(config.database.sqlitePath));
-    await store.ensureSchema();
+    const database = createSqliteDatabase(resolve(config.database.sqlitePath));
+    await database.ensureSchema();
+    database.close();
     checks.push({ name: "database", ok: true, detail: resolve(config.database.sqlitePath) });
   } catch (error) {
     checks.push({

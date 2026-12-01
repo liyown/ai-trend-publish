@@ -7,3 +7,6 @@ catalog:
   vite: ^8.4.0
   vitest: ^5.1.2
   zod: ^3.25.76
+
+onlyBuiltDependencies:
+  - better-sqlite3

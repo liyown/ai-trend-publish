@@ -16,7 +16,7 @@
     "#chatbot": "./src/domain/chatbot/index.ts",
     "#automation": "./src/domain/automation/index.ts",
     "#workspace": "./src/domain/workspace/index.ts",
-    "#db/local-state": "./src/platform/local/sqlite-state-store.ts",
+    "#db": "./src/db/index.ts",
     "#shared/config": "./src/shared/config.ts",
     "#shared/logging": "./src/shared/logging.ts",
     "#shared/node": "./src/shared/node.ts",
@@ -34,6 +34,8 @@
     "start": "tsx src/index.ts",
     "relay": "tsx src/relay/server.ts",
     "doctor": "tsx src/ops/doctor.ts",
+    "db:generate": "drizzle-kit generate",
+    "db:studio": "drizzle-kit studio",
     "relay:systemd": "tsx src/ops/print-relay-systemd.ts",
     "relay:install": "tsx src/ops/install-relay-systemd.ts"
   },
@@ -42,6 +44,8 @@
     "@hono/node-server": "^2.0.4",
     "@hono/zod-validator": "^0.8.0",
     "@trendpublish/contracts": "workspace:*",
+    "better-sqlite3": "^13.2.0",
+    "drizzle-orm": "^0.45.4",
     "hono": "^4.12.25",
     "marked": "^4.2.3",
     "parse5": "^8.0.1",
@@ -50,6 +54,8 @@
     "zod-to-json-schema": "^3.25.2"
   },
   "devDependencies": {
-    "@types/node": "^24.13.2"
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^24.13.2",
+    "drizzle-kit": "^0.31.11"
   }
 }

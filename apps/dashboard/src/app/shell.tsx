@@ -18,6 +18,8 @@ import {
   type NavDomain,
   type NavItem,
 } from "./navigation.ts";
+import { OnboardingWizard } from "./onboarding/onboarding-wizard.tsx";
+import { useOnboarding } from "./onboarding/use-onboarding.ts";
 
 const SIDEBAR_COLLAPSED_KEY = "trendpublish.sidebar.collapsed";
 
@@ -33,6 +35,7 @@ export function WorkspaceShell() {
   const pathname = location.pathname;
   const { domain: activeDomain, item: activeItem } = activeNavigation(pathname);
   const snapshot = useWorkspaceSnapshot();
+  const onboarding = useOnboarding();
   const queryClient = useQueryClient();
   const header = workspaceHeaderModel({
     activeDomain,
@@ -147,6 +150,7 @@ export function WorkspaceShell() {
         </main>
       </div>
       <CommandMenu open={commandOpen} onOpenChange={setCommandOpen} />
+      {onboarding.showWizard ? <OnboardingWizard /> : null}
     </div>
   );
 }

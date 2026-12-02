@@ -14,6 +14,7 @@ import {
 } from "./http/routes/dashboard-assets.ts";
 import { isUnsafeDashboardAssetPath } from "./http/routes/dashboard-routing.ts";
 import { Logger } from "#shared/logging";
+import { startEntitlementSync } from "./relay/entitlement-sync.ts";
 
 const logger = new Logger("server");
 
@@ -177,6 +178,7 @@ export default async function startServer(port = 8000): Promise<void> {
   const deps = buildLocalDeps();
   const runtime = await deps.getRuntime();
   runtime.scheduler.start();
+  startEntitlementSync(runtime.connectionManager);
   const app = createHttpApp(deps);
   serveFetch({ port }, (req) => app.fetch(req));
   logger.info(`服务监听在 http://0.0.0.0:${port}`);

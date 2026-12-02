@@ -73,6 +73,27 @@ export async function exchangeCode(
   return data;
 }
 
+export async function refreshTokens(
+  options: { issuer: string; refreshToken: string; clientId?: string },
+  fetchImpl: typeof fetch = fetch,
+): Promise<TokenResponse> {
+  const body = new URLSearchParams({
+    grant_type: "refresh_token",
+    refresh_token: options.refreshToken,
+    client_id: options.clientId ?? CLI_CLIENT_ID,
+  });
+  const response = await fetchImpl(`${options.issuer}/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body,
+  });
+  const data = (await response.json()) as TokenResponse & { error?: string };
+  if (!response.ok || !data.access_token) {
+    throw new Error(`刷新令牌失败：${data.error ?? `HTTP ${response.status}`}`);
+  }
+  return data;
+}
+
 export interface EntitlementResponse {
   token: string;
   expires_at: string;

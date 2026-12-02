@@ -1,0 +1,100 @@
+import type { ConnectorManager } from "#connectors";
+import { Logger } from "#shared/logging";
+import { readRelayCredential, writeRelayCredential, type RelayCredential } from "./credential.ts";
+import { fetchEntitlement, refreshTokens } from "./oauth.ts";
+
+const logger = new Logger("relay-entitlement");
+
+/** Refresh the entitlement when less than this remains (entitlement lives ~7 days offline). */
+const REFRESH_THRESHOLD_MS = 24 * 60 * 60 * 1000;
+const WEIXIN_RELAY_CONNECTOR = "weixin-relay";
+
+/** Returns a fresh credential, refreshing via the refresh-token grant only when near expiry. */
+export async function refreshEntitlementCredential(
+  issuer: string,
+  credential: RelayCredential,
+  fetchImpl: typeof fetch = fetch,
+  nowMs: number = Date.now(),
+): Promise<RelayCredential> {
+  const expiresMs = Date.parse(credential.expiresAt);
+  if (Number.isFinite(expiresMs) && expiresMs - nowMs > REFRESH_THRESHOLD_MS) return credential;
+  if (!credential.refreshToken) return credential;
+  const tokens = await refreshTokens({ issuer, refreshToken: credential.refreshToken }, fetchImpl);
+  const entitlement = await fetchEntitlement(
+    { issuer, accessToken: tokens.access_token },
+    fetchImpl,
+  );
+  return {
+    token: entitlement.token,
+    refreshToken: tokens.refresh_token ?? credential.refreshToken,
+    expiresAt: entitlement.expires_at,
+    product: entitlement.product,
+  };
+}
+
+/** Pushes the entitlement token into every weixin-relay connection's relayToken credential. */
+export async function syncRelayConnections(
+  connections: ConnectorManager,
+  token: string,
+): Promise<number> {
+  const all = await connections.list();
+  let updated = 0;
+  for (const connection of all.filter((item) => item.connectorId === WEIXIN_RELAY_CONNECTOR)) {
+    await connections.save({
+      id: connection.id,
+      revision: connection.revision,
+      connectorId: connection.connectorId,
+      name: connection.name,
+      enabled: connection.enabled,
+      settings: connection.settings,
+      credentials: { relayToken: token },
+      metadata: connection.metadata,
+    });
+    updated += 1;
+  }
+  return updated;
+}
+
+export interface EntitlementSyncResult {
+  refreshed: boolean;
+  synced: number;
+}
+
+/** Reads the stored relay credential, refreshes if needed, persists it, and syncs connections. */
+export async function runEntitlementSync(options: {
+  issuer: string;
+  connections: ConnectorManager;
+  fetchImpl?: typeof fetch;
+  nowMs?: number;
+}): Promise<EntitlementSyncResult | null> {
+  const credential = readRelayCredential();
+  if (!credential) return null;
+  const refreshed = await refreshEntitlementCredential(
+    options.issuer,
+    credential,
+    options.fetchImpl,
+    options.nowMs,
+  );
+  const didRefresh = refreshed.token !== credential.token;
+  if (didRefresh) writeRelayCredential(refreshed);
+  const synced = await syncRelayConnections(options.connections, refreshed.token);
+  return { refreshed: didRefresh, synced };
+}
+
+/** Runs a sync now and on an interval (hosted mode only). Returns a stop function. */
+export function startEntitlementSync(
+  connections: ConnectorManager,
+  intervalMs = 6 * 60 * 60 * 1000,
+): () => void {
+  const issuer = process.env.TRENDPUBLISH_BECOMEOPC_ISSUER?.trim();
+  if (!issuer) return () => undefined;
+  const sync = (): void => {
+    void runEntitlementSync({ issuer, connections }).catch((error) => {
+      logger.warn("entitlement 同步失败:", error instanceof Error ? error.message : String(error));
+    });
+  };
+  sync();
+  const timer = setInterval(sync, intervalMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
+}

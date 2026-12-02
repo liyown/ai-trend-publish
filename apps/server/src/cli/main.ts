@@ -18,7 +18,7 @@ import {
   DEFAULT_ISSUER,
   exchangeCode,
   fetchEntitlement,
-} from "./oauth.ts";
+} from "../relay/oauth.ts";
 import {
   daemonDelete,
   daemonLogs,

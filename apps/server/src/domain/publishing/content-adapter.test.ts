@@ -124,6 +124,49 @@ test("adapts content to WritingStyle while preserving frozen evidence citations"
   expect(JSON.stringify(result.document)).toContain('"evidenceId":"e-1"');
 });
 
+test("injects writing style samples as few-shot voice anchors", async () => {
+  let sawSamples = false;
+  let sawDirective = false;
+  const model: ChatClient = {
+    async complete(input) {
+      const user = input.messages.find((message) => message.role === "user");
+      sawSamples =
+        typeof user?.content === "string" &&
+        user.content.includes("voiceSamples") &&
+        user.content.includes("样文锚点文本");
+      sawDirective = input.messages.some(
+        (message) => message.role === "system" && message.content.includes("voiceSamples"),
+      );
+      return {
+        content: "",
+        toolCalls: [
+          {
+            id: "adapt-samples",
+            name: "submit_adapted_content",
+            arguments: JSON.stringify({
+              title: "构建快了 40%！",
+              digest: "速览",
+              bodyMarkdown: "新管线降耗 40%。[来源](evidence://e-1)",
+            }),
+          },
+        ],
+      };
+    },
+  };
+
+  await adaptContentForWritingStyle({
+    contentPackage: samplePackage(),
+    writingStyle: { ...style, samples: [{ title: "旧文", text: "样文锚点文本" }] },
+    model,
+    signal: new AbortController().signal,
+    traceId: "job-adapt",
+    taskId: "adapt",
+  });
+
+  expect(sawSamples).toBe(true);
+  expect(sawDirective).toBe(true);
+});
+
 test("retries with compiler feedback when first adaptation drops or hallucinates citations", async () => {
   let calls = 0;
   let receivedErrorFeedback = false;

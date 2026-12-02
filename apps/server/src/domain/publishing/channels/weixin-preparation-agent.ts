@@ -312,8 +312,10 @@ function buildSystemPrompt(layout: ResolvedPublicationLayout): string {
   const mode =
     layout.outputMode === "prompt_only"
       ? [
-          "当前是动态 HTML 模式。先读取 HTML 规范，再根据完整文章与固定 Prompt 直接生成完整 contentHtml，并调用 checkpoint_weixin_html。",
-          "该模式允许你自由重排和组织 HTML 样式；系统不会用 DSL 替你兜底，但会校验正文段落覆盖，必须保留源文章正文内容。",
+          "当前是动态 HTML 模式。先读取 HTML 规范（含 qualityRules 与 wechatCss），再根据完整文章与固定 Prompt 直接生成完整 contentHtml，并调用 checkpoint_weixin_html。",
+          "该模式允许你自由重排和组织 HTML 样式；系统不会用 DSL 替你兜底，但会校验正文段落覆盖与真机质量护栏，必须保留源文章正文内容。",
+          "默认审美：白底深色正文、克制耐看，像真人编辑排版而非 AI 模板。禁止整页米黄底、通篇圆角卡片、「关键数字」KPI 卡片、正文重复大标题、[来源] 徽标。",
+          "微信兼容：文字容器只用纯色背景，切勿把浅色文字叠在 background-image 上（微信会过滤背景图导致真机隐身）。",
         ]
       : [
           "当前是固定 DSL 模式。先读取模板，再生成递归布局树和素材绑定并调用 render_weixin_template。",
@@ -363,7 +365,19 @@ function weixinHtmlSpec(): JsonValue {
       ],
       styleMode: "inline",
       assetUri: "asset://<encoded assetId>",
-      note: "系统检查非空、参数可读取、体积、素材引用和正文段落覆盖，不改写或补全 HTML。",
+      qualityRules: [
+        "默认干净耐看：白底深色正文（如 #333），不要整页米黄底/灰底，不要通篇圆角白卡片堆叠。",
+        "公众号已原生显示标题，正文禁止再用 h1 或头图卡片重复大标题；小节用 h2/h3。",
+        "禁止把内部引用渲染成 [来源] 徽标或灰框，禁止出现 evidence:// 链接；引用要么去除，要么在文末用一段自然文字交代。",
+        "禁止模板化 AI 排版：不要「关键数字/摘要」KPI 指标卡片、不要满屏分栏卡片、不要无意义的装饰色块。",
+        "段落以文字为主，行高 1.6-1.9、正文字号 15-17px、段间距自然；重点用 strong，少用色块。",
+      ],
+      wechatCss: [
+        "微信会过滤 background 简写中的背景图：文字容器只用纯色 background-color，不要把浅色文字叠在 background-image 上（真机会隐身）。",
+        "背景图只用于独立的 img/figure 或纯装饰容器，且深色底上的浅字必须改用纯色深底保证对比。",
+        "只用内联 style，禁止 <style>、<link>、@import、class 选择器与外部字体。",
+      ],
+      note: "系统检查非空、体积、素材引用、正文段落覆盖与真机质量护栏（内部引用外泄/重复大标题/浅字叠背景图/禁止标签），不改写或补全 HTML。",
     },
     submit: {
       fields: ["renderId", "title", "digest", "coverAssetId"],

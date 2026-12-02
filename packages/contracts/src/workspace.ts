@@ -121,6 +121,12 @@ export interface WritingStyleRules {
   guidance?: string;
 }
 
+/** A reference excerpt used as a few-shot voice anchor during controlled adaptation. */
+export interface WritingStyleSample {
+  title?: string;
+  text: string;
+}
+
 export interface WritingStyle extends WorkspaceEntity {
   name: string;
   description?: string;
@@ -130,6 +136,8 @@ export interface WritingStyle extends WorkspaceEntity {
   /** True for system built-in presets; custom user styles omit this or set false. */
   builtIn?: boolean;
   rules: WritingStyleRules;
+  /** Reference excerpts (e.g. the author's own past articles) injected as few-shot anchors. */
+  samples?: WritingStyleSample[];
 }
 
 export interface ChannelAccount extends WorkspaceEntity {

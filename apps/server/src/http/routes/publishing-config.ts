@@ -5,6 +5,7 @@ import {
   ChannelId,
   channelTemplateQuerySchema,
   channelTemplateVersionParam,
+  extractWritingStyleSchema,
   objectIdParam,
   PublicationLayoutMode,
   saveChannelAccountSchema,
@@ -18,10 +19,11 @@ import {
   type WritingStyleSelection,
 } from "@trendpublish/contracts";
 import { computeContentAssetChecksum } from "#article";
-import type { SaveConnectionInput } from "#connectors";
+import { ChatCapability, type SaveConnectionInput } from "#connectors";
 import { createWorkspaceEntity } from "#workspace";
 import {
   WEIXIN_LAYOUT_TEMPLATE_KIND,
+  extractWritingStyle,
   findBuiltInWritingStyle,
   listAllWritingStyles,
   parseLayoutSelection,
@@ -331,6 +333,7 @@ const createWritingStyle = factory.createHandlers(
       enabled: body.enabled,
       ...(body.channel ? { channel: body.channel } : {}),
       rules: body.rules,
+      ...(body.samples?.length ? { samples: body.samples } : {}),
     }) as WritingStyle;
     await runtime.workspace.save(WorkspaceKind.WritingStyle, writingStyle);
     return c.json({ writingStyle }, 201);
@@ -358,9 +361,29 @@ const updateWritingStyle = factory.createHandlers(
         enabled: body.enabled,
         ...(body.channel ? { channel: body.channel } : {}),
         rules: body.rules,
+        ...(body.samples?.length ? { samples: body.samples } : {}),
       },
     );
     return c.json({ writingStyle });
+  },
+);
+
+const extractStyle = factory.createHandlers(
+  zValidator("json", extractWritingStyleSchema, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const body = c.req.valid("json");
+    const available = await runtime.connectionManager.listByCapability("chat");
+    const connection = available[0];
+    if (!connection) throw new HttpError("没有可用的生成模型连接，无法提炼文风", 400);
+    const model = await runtime.connectors.get(connection.id, ChatCapability);
+    const extracted = await extractWritingStyle({
+      samples: body.samples,
+      model,
+      signal: c.req.raw.signal,
+      traceId: c.var.requestId,
+    });
+    return c.json({ writingStyle: extracted });
   },
 );
 
@@ -408,6 +431,7 @@ export const publishingConfigRoutes = new Hono<{ Variables: AppVariables }>()
   .post("/api/channel-template-assets", ...uploadChannelTemplateAsset)
   .post("/api/channel-templates/:id/versions/:versionId/activate", ...activateChannelTemplate)
   .get("/api/writing-styles", ...listWritingStyles)
+  .post("/api/writing-styles/extract", ...extractStyle)
   .post("/api/writing-styles", ...createWritingStyle)
   .patch("/api/writing-styles/:id", ...updateWritingStyle)
   .delete("/api/writing-styles/:id", ...deleteWritingStyle);

@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Plus } from "lucide-react";
+import { Copy, Plus, Sparkles, Trash2 } from "lucide-react";
 import {
   createWritingStyle,
   deleteWritingStyle,
+  extractWritingStyle,
   listWritingStyles,
   updateWritingStyle,
 } from "#platform/api/writing-styles.ts";
@@ -13,6 +14,7 @@ import type {
   SaveWritingStylePayload,
   WritingStyle,
   WritingStyleRules,
+  WritingStyleSample,
 } from "#platform/api/types.ts";
 import { AppDialog, AppDialogFooter } from "#components/product/app-dialog.tsx";
 import { EntityList, EntityRow } from "#components/product/entity-list.tsx";
@@ -138,6 +140,7 @@ function WritingStylesPage() {
         enabled: style.enabled,
         ...(style.channel ? { channel: style.channel } : {}),
         rules: { ...style.rules },
+        samples: style.samples ? style.samples.map((sample) => ({ ...sample })) : [],
       },
     });
   };
@@ -151,6 +154,7 @@ function WritingStylesPage() {
         enabled: true,
         ...(style.channel ? { channel: style.channel } : {}),
         rules: { ...style.rules },
+        samples: style.samples ? style.samples.map((sample) => ({ ...sample })) : [],
       },
     });
   };
@@ -262,6 +266,28 @@ function WritingStyleDialog({
   const [form, setForm] = useState<SaveWritingStylePayload>(initial);
   const updateRules = (patch: Partial<WritingStyleRules>) =>
     setForm((current) => ({ ...current, rules: { ...current.rules, ...patch } }));
+  const samples = form.samples ?? [];
+  const setSamples = (next: WritingStyleSample[]) =>
+    setForm((current) => ({ ...current, samples: next }));
+  const hasSamples = samples.some((sample) => sample.text.trim());
+  const extract = useMutation({
+    mutationFn: () =>
+      extractWritingStyle({
+        samples: samples.filter((sample) => sample.text.trim()),
+        ...(form.channel ? { channel: form.channel } : {}),
+      }),
+    onSuccess: ({ writingStyle }) => {
+      setForm((current) => ({
+        ...current,
+        name: writingStyle.name,
+        description: writingStyle.description,
+        rules: { ...writingStyle.rules },
+        samples: writingStyle.samples.map((sample) => ({ ...sample })),
+      }));
+      notifications.success("文风已提炼", "已根据样文填充规则与代表样本，可继续微调后保存。");
+    },
+    onError: (error) => notifications.error("提炼文风失败", error),
+  });
   const valid = Boolean(form.name.trim() && form.rules.titlePattern.trim());
   return (
     <AppDialog
@@ -395,6 +421,62 @@ function WritingStyleDialog({
             placeholder="可选：补充开头写法、小标题风格或段落长度要求"
           />
         </FormField>
+        <FormField label="参考样文（few-shot 锚点）" className="sm:col-span-2">
+          <div className="grid gap-2">
+            {samples.map((sample, index) => (
+              <div key={index} className="grid gap-1 rounded-md border border-border p-2">
+                <Textarea
+                  rows={4}
+                  value={sample.text}
+                  onChange={(event) =>
+                    setSamples(
+                      samples.map((item, i) =>
+                        i === index ? { ...item, text: event.target.value } : item,
+                      ),
+                    )
+                  }
+                  placeholder="粘贴一篇你写过的文章，或喜欢的作者原文（只学表达，不搬事实）"
+                />
+                <div className="flex justify-end">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setSamples(samples.filter((_, i) => i !== index))}
+                  >
+                    <Trash2 className="size-3.5" />
+                    移除
+                  </Button>
+                </div>
+              </div>
+            ))}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={samples.length >= 5}
+                onClick={() => setSamples([...samples, { text: "" }])}
+              >
+                <Plus className="size-3.5" />
+                添加样文
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                loading={extract.isPending}
+                disabled={!hasSamples}
+                onClick={() => extract.mutate()}
+              >
+                <Sparkles className="size-3.5" />
+                从样文提炼文风
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              粘贴 2-3
+              篇代表文章后点「提炼文风」，系统会归纳语域/句长/结构等规则并挑选代表原段；改写时作为
+              few-shot 锚点，比抽象提示词更能消除 AI 味。
+            </p>
+          </div>
+        </FormField>
       </div>
       <FormError error={error} />
       <AppDialogFooter className="flex justify-end gap-2">
@@ -413,6 +495,12 @@ function WritingStyleDialog({
                 titlePattern: form.rules.titlePattern.trim(),
                 guidance: form.rules.guidance?.trim() || undefined,
               },
+              samples: samples
+                .filter((sample) => sample.text.trim())
+                .map((sample) => ({
+                  ...(sample.title?.trim() ? { title: sample.title.trim() } : {}),
+                  text: sample.text.trim(),
+                })),
             })
           }
         >

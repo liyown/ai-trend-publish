@@ -266,6 +266,40 @@ test("prompt-only checkpoint ignores inline citation markers and allows card-sty
   expect(rendered.html).toBe(html);
 });
 
+test("prompt-only checkpoint enforces real-device quality guardrails", async () => {
+  const contentPackage = createWeixinLayoutCoveragePackage();
+  const base =
+    '<section style="background:#fff">' +
+    "<h2>一份覆盖长标题、引用、列表、代码、宽表格与多图场景的微信公众号排版样稿</h2>" +
+    "<p>这是一段较长导语，用来观察中文正文的行高、段间距与重点层级。</p>" +
+    "<blockquote>好的排版不改变内容，只让结构更容易理解。</blockquote>" +
+    "<pre>const layout = await render();</pre>" +
+    "<table><thead><tr><th>项目</th><th>说明</th><th>状态</th><th>备注</th></tr></thead>" +
+    "<tbody><tr><td>布局</td><td>宽表格移动端降级</td><td>完成</td><td>内容较长用于触发阈值</td></tr></tbody></table>" +
+    '<img src="asset://coverage-asset-1"></section>';
+  const input = {
+    contentPackage,
+    destinationId: "dynamic-html",
+    strategy: { mode: "adaptive" as const },
+    templateChecksum: "dynamic-template",
+  };
+  await checkpointWeixinHtml({ ...input, contentHtml: base });
+
+  const cases: Array<[string, RegExp]> = [
+    [base + '<a href="evidence://ev-1">引用</a>', /evidence:\/\//],
+    [base + '<span style="font-size:10px">来源</span>', /来源/],
+    [base + "<h1>重复的大标题</h1>", /重复大标题/],
+    [
+      base +
+        '<section style="background-image:url(asset://coverage-asset-1);color:#ffffff"><p>浅字</p></section>',
+      /隐身/,
+    ],
+  ];
+  for (const [contentHtml, pattern] of cases) {
+    await expect(checkpointWeixinHtml({ ...input, contentHtml })).rejects.toThrow(pattern);
+  }
+});
+
 test("ordinary external links become references while Weixin links remain", async () => {
   const linked = structuredClone(createWeixinLayoutCoveragePackage()) as ContentPackage;
   linked.document.root.children = [

@@ -60,6 +60,11 @@ export const writingStyleSelectionSchema = z
     }
   });
 
+export const writingStyleSampleSchema = z.object({
+  title: z.string().trim().max(200).optional(),
+  text: z.string().trim().min(1).max(8_000),
+});
+
 export const saveWritingStyleSchema = z.object({
   revision: revision.optional(),
   name: z.string().trim().min(1).max(120),
@@ -75,6 +80,12 @@ export const saveWritingStyleSchema = z.object({
     titlePattern: z.string().trim().min(1).max(200),
     guidance: z.string().trim().max(2_000).optional(),
   }),
+  samples: z.array(writingStyleSampleSchema).max(5).optional(),
+});
+
+export const extractWritingStyleSchema = z.object({
+  samples: z.array(writingStyleSampleSchema).min(1).max(5),
+  channel: idParam.optional(),
 });
 
 const destinationSelectionSchema = z.object({

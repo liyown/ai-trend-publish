@@ -129,6 +129,8 @@ export async function checkpointWeixinHtml(input: {
   if (bytes > WEIXIN_HTML_MAX_BYTES) throw new Error("微信 HTML 超过 2MB 体积边界");
   // 动态 HTML 允许自由重排样式，但必须保留源文章正文；防止模型整段丢弃/替换正文。
   assertWeixinHtmlBodyCoverage(input.contentPackage, input.contentHtml);
+  // 真机质量护栏：拦截微信 CSS 兼容硬伤与模板化 AI 排版（内部引用徽标、重复大标题、浅字叠背景图）。
+  assertWeixinHtmlQuality(input.contentHtml);
   const contentAssetIds = extractAssetIds(input.contentHtml);
   const checksum = await fingerprint({
     packageChecksum: input.contentPackage.checksum,
@@ -638,6 +640,67 @@ function assertCompiledHtml(html: string): void {
   if (/\son[a-z]+\s*=/i.test(html) || /(?:href|src)\s*=\s*["']\s*javascript:/i.test(html))
     throw new Error("编译结果包含不安全属性");
   if (/<link\b|@import/i.test(html)) throw new Error("编译结果包含外部样式资源");
+}
+
+/**
+ * 动态 HTML 真机质量护栏。拦截四类在微信手机端才暴露的翻车：
+ * 内部证据链接/徽标外泄、正文重复大标题、浅色文字叠背景图（微信过滤背景图简写后隐身）、禁止标签。
+ */
+function assertWeixinHtmlQuality(html: string): void {
+  assertCompiledHtml(html);
+  if (/evidence:\/\//i.test(html)) {
+    throw new Error("微信 HTML 不得包含内部证据链接 evidence://，请去除引用标记后重新生成");
+  }
+  if (/>\s*来源\s*</.test(html) || /\[来源\]/.test(html)) {
+    throw new Error("微信 HTML 不得把 [来源] 渲染成正文徽标；引用请去除或在文末自然交代");
+  }
+  if (/<h1\b/i.test(html)) {
+    throw new Error("微信正文不要重复大标题（公众号已原生显示标题），小节请改用 h2/h3");
+  }
+  if (hasLightTextOnBackgroundImage(html)) {
+    throw new Error("微信会过滤背景图简写，浅色文字叠背景图会在真机隐身；文字容器请改用纯色深底");
+  }
+}
+
+/** 检测「浅色文字 + 背景图」组合：微信常过滤 background-image，导致浅字落在浅底上隐身。 */
+function hasLightTextOnBackgroundImage(html: string): boolean {
+  for (const match of html.matchAll(/style\s*=\s*"([^"]*)"/gi)) {
+    const style = match[1] ?? "";
+    const hasBackgroundImage =
+      /background-image\s*:/i.test(style) || /background\s*:[^;]*url\(/i.test(style);
+    if (!hasBackgroundImage) continue;
+    const color = /(?:^|;)\s*color\s*:\s*([^;]+)/i.exec(style)?.[1]?.trim();
+    if (color && isLightColor(color)) return true;
+  }
+  return false;
+}
+
+function isLightColor(value: string): boolean {
+  const color = value.toLowerCase().trim();
+  if (color === "white" || color === "#fff" || color === "#ffffff") return true;
+  const hex = /^#([0-9a-f]{6}|[0-9a-f]{3})$/.exec(color)?.[1];
+  if (hex) {
+    const full =
+      hex.length === 3
+        ? hex
+            .split("")
+            .map((c) => c + c)
+            .join("")
+        : hex;
+    const r = Number.parseInt(full.slice(0, 2), 16);
+    const g = Number.parseInt(full.slice(2, 4), 16);
+    const b = Number.parseInt(full.slice(4, 6), 16);
+    return relativeLuminance(r, g, b) > 0.75;
+  }
+  const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/.exec(color);
+  if (rgb) {
+    return relativeLuminance(Number(rgb[1]), Number(rgb[2]), Number(rgb[3])) > 0.75;
+  }
+  return false;
+}
+
+function relativeLuminance(r: number, g: number, b: number): number {
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
 }
 
 /** 动态 HTML 正文覆盖下限：允许少量重排/拆分，但整段丢弃正文必须被拦截。 */

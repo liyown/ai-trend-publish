@@ -75,6 +75,10 @@ export async function adaptContentForWritingStyle(
           description: input.writingStyle.description,
           rules: input.writingStyle.rules,
         },
+        voiceSamples: (input.writingStyle.samples ?? []).map((sample) => ({
+          title: sample.title,
+          text: sample.text,
+        })),
         original: {
           title: input.contentPackage.source.title,
           digest: input.contentPackage.source.digest,
@@ -180,6 +184,11 @@ function buildSystemPrompt(style: WritingStyle, requireCitation: boolean): strin
       : "3. 不得编造任何 [来源](evidence://...) 证据引用。",
     "4. 输出纯 Markdown 正文，禁止原始 HTML 标签与远程图片链接。",
     "5. 禁止模板化 AI 腔（如“总而言之”“综上所述”“值得注意的是”“不仅如此”）。",
+    ...(style.samples?.length
+      ? [
+          "6. voiceSamples 是目标作者的真实样文：模仿其句式节奏、转折习惯、用词偏好与语气，让成稿读起来像同一作者写的；但只学表达形式，不得照搬样文里的事实或数据。",
+        ]
+      : []),
     `目标写作风格「${style.name}」规则：`,
     ...rules,
     "完成后调用 submit_adapted_content 提交结果。",

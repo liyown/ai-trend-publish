@@ -133,9 +133,8 @@ export function ConnectionsPage({
           {definitions.map((definition) => (
             <button
               key={definition.id}
-              className="grid w-full gap-1 py-4 text-left hover:text-[var(--accent)]"
+              className="grid w-full gap-1 rounded-[var(--radius-sm)] px-2 py-3.5 text-left transition-colors duration-[var(--duration-fast)] hover:bg-[var(--overlay)]"
               onClick={() => {
-                setChoose(false);
                 setEditor({
                   definition,
                   suggestedName: suggestConnectionName(
@@ -160,7 +159,14 @@ export function ConnectionsPage({
           ))}
         </div>
       </AppDialog>
-      <ConnectionDialog editor={editor} onOpenChange={(open) => !open && setEditor(null)} />
+      <ConnectionDialog
+        editor={editor}
+        onOpenChange={(open) => !open && setEditor(null)}
+        onSaved={() => {
+          setEditor(null);
+          setChoose(false);
+        }}
+      />
     </PageGrid>
   );
 }
@@ -168,9 +174,11 @@ export function ConnectionsPage({
 function ConnectionDialog({
   editor,
   onOpenChange,
+  onSaved,
 }: {
   editor: Editor | null;
   onOpenChange(open: boolean): void;
+  onSaved(): void;
 }) {
   const [name, setName] = useState("");
   const [enabled, setEnabled] = useState(true);
@@ -370,7 +378,7 @@ function ConnectionDialog({
             }
           }}
         >
-          <FlaskConical className="size-4" />
+          {!test.isPending && <FlaskConical className="size-4" />}
           测试连接
         </Button>
         <div className="flex gap-2">
@@ -384,7 +392,7 @@ function ConnectionDialog({
                 { id: editor.connection?.id, body: payload() },
                 {
                   onSuccess: () => {
-                    onOpenChange(false);
+                    onSaved();
                     notifications.success("连接已保存", `“${name.trim()}”可以用于 Agent。`);
                   },
                   onError: (error) => notifications.error("保存连接失败", error),

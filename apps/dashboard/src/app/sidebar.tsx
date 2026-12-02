@@ -1,6 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { PanelLeftClose, PanelLeftOpen, Search, X } from "lucide-react";
+import { X } from "lucide-react";
 import { motion } from "motion/react";
+import { BrandMark } from "#components/ui/brand-mark.tsx";
 import { IconButton } from "#components/ui/button.tsx";
 import { cn } from "#lib/utils.ts";
 import { navDomains, type NavItem } from "./navigation.ts";
@@ -10,83 +11,76 @@ export function ProductSidebar({
   collapsed,
   open,
   onClose,
-  onCommand,
   onSelect,
-  onToggleCollapsed,
 }: {
   activeItem: NavItem;
   collapsed: boolean;
   open: boolean;
   onClose(): void;
-  onCommand(): void;
   onSelect(): void;
-  onToggleCollapsed(): void;
 }) {
   const navigate = useNavigate();
   return (
     <aside
       aria-label="工作台导航"
       className={cn(
-        "fixed inset-y-0 left-0 z-40 w-[288px] max-w-[calc(100vw-20px)] -translate-x-full overflow-hidden border-r border-[var(--border)] bg-[var(--surface)] shadow-xl transition-[transform,width]",
-        "lg:inset-y-2 lg:left-2 lg:translate-x-0 lg:rounded-[var(--radius-lg)] lg:border lg:border-[color-mix(in_srgb,var(--border)_82%,transparent)] lg:shadow-[var(--shadow-card)]",
-        collapsed ? "lg:w-[72px]" : "lg:w-[220px]",
+        "fixed inset-y-0 left-0 z-40 flex w-[268px] max-w-[calc(100vw-20px)] flex-none -translate-x-full flex-col overflow-hidden border-r border-[var(--border)] bg-[var(--surface-chrome)] shadow-xl transition-[transform,width] duration-[var(--duration-base)] ease-[var(--ease-out)]",
+        "lg:static lg:z-auto lg:h-full lg:translate-x-0 lg:rounded-[var(--radius-lg)] lg:border lg:border-[var(--border)] lg:shadow-[var(--shadow-sm)]",
+        collapsed ? "lg:w-[72px]" : "lg:w-[228px]",
         open && "translate-x-0",
       )}
     >
       <div className="flex h-full min-h-0 flex-col">
         <div
           className={cn(
-            "flex h-[60px] shrink-0 items-center gap-2 border-b border-[color-mix(in_srgb,var(--border)_60%,transparent)] px-4",
+            "flex h-[56px] shrink-0 items-center gap-2 border-b border-[color-mix(in_srgb,var(--border)_75%,transparent)] px-3",
             collapsed && "lg:justify-center lg:px-2",
           )}
         >
           <button
+            type="button"
             className={cn(
-              "flex min-w-0 flex-1 items-center gap-3 text-left",
-              collapsed && "lg:flex-none",
+              "flex min-w-0 flex-1 items-center gap-2.5 rounded-[var(--radius-sm)] px-1.5 py-1 text-left transition-colors duration-[var(--duration-fast)] hover:bg-[var(--overlay)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]",
+              collapsed && "lg:flex-none lg:px-1",
             )}
             onClick={() => {
               onSelect();
               void navigate({ to: "/workspace" });
             }}
           >
-            <span className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-black">
-              TP
-            </span>
+            <BrandMark className="size-8 shrink-0" />
             <span className={cn("min-w-0", collapsed && "lg:hidden")}>
-              <span className="block text-[10px] font-semibold uppercase text-[var(--muted)]">
+              <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--muted)]">
                 TrendPublish
               </span>
-              <span className="mt-0.5 block truncate text-sm font-semibold">内容工作台</span>
+              <span className="mt-0.5 block truncate text-sm font-semibold leading-tight tracking-[var(--tracking-heading)] text-[var(--ink)]">
+                内容工作台
+              </span>
             </span>
           </button>
           <IconButton
-            label="搜索"
-            variant="ghost"
-            className={cn("size-9 min-h-0", collapsed && "lg:hidden")}
-            onClick={onCommand}
-          >
-            <Search className="size-4" />
-          </IconButton>
-          <IconButton
             label="关闭导航"
             variant="ghost"
-            className="size-9 min-h-0 lg:hidden"
+            className="size-8 min-h-0 lg:hidden"
             onClick={onClose}
           >
             <X className="size-4" />
           </IconButton>
         </div>
+
         <nav
           aria-label="工作台入口"
-          className={cn("min-h-0 flex-1 overflow-y-auto px-3 py-3", collapsed && "lg:px-2")}
+          className={cn(
+            "scrollbar-stable min-h-0 flex-1 overflow-y-auto px-2.5 py-3",
+            collapsed && "lg:px-2",
+          )}
         >
-          <div className="grid gap-3">
+          <div className="grid gap-3.5">
             {navDomains.map((domain) => (
-              <section key={domain.id} className="grid gap-1">
+              <section key={domain.id} className="grid gap-0.5">
                 <div
                   className={cn(
-                    "px-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]",
+                    "mb-1 px-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--muted)]",
                     collapsed && "lg:sr-only",
                   )}
                 >
@@ -100,27 +94,26 @@ export function ProductSidebar({
                       key={item.to}
                       to={item.to}
                       onClick={onSelect}
+                      aria-current={active ? "page" : undefined}
                       title={collapsed ? item.label : undefined}
                       className={cn(
-                        "relative flex min-h-10 items-center gap-2 rounded-[10px] px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]",
-                        collapsed && "lg:size-10 lg:justify-center lg:px-0",
+                        "relative flex h-[34px] items-center gap-2.5 rounded-[var(--radius-sm)] px-2 text-sm transition-colors duration-[var(--duration-fast)] ease-[var(--ease-out)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]",
+                        collapsed && "lg:mx-auto lg:size-9 lg:justify-center lg:px-0",
                         active
-                          ? "font-semibold text-[var(--ink)]"
-                          : "text-[var(--muted-strong)] hover:text-[var(--ink)]",
+                          ? "font-medium text-[var(--ink)]"
+                          : "text-[var(--muted-strong)] hover:bg-[var(--overlay)] hover:text-[var(--ink)]",
                       )}
                     >
-                      {/* 滑动指示器背景 */}
                       {active && !collapsed && (
                         <motion.span
                           layoutId="nav-active-bg"
                           aria-hidden
-                          className="absolute inset-0 rounded-[10px] border-l border-[var(--accent)] bg-[var(--surface-3)]"
-                          transition={{ type: "spring", stiffness: 380, damping: 32 }}
+                          className="absolute inset-0 rounded-[var(--radius-sm)] bg-[var(--surface-3)]"
+                          transition={{ type: "spring", stiffness: 420, damping: 34 }}
                         />
                       )}
-                      {/* collapsed 状态下用简单背景 */}
                       {active && collapsed && (
-                        <span className="absolute inset-0 rounded-[10px] bg-[var(--surface-3)]" />
+                        <span className="absolute inset-0 rounded-[var(--radius-sm)] bg-[var(--surface-3)]" />
                       )}
                       <Icon className="relative z-[1] size-4 shrink-0" />
                       <span className={cn("relative z-[1] truncate", collapsed && "lg:hidden")}>
@@ -133,26 +126,6 @@ export function ProductSidebar({
             ))}
           </div>
         </nav>
-        <div className="border-t border-[color-mix(in_srgb,var(--border)_60%,transparent)] p-3">
-          <IconButton
-            label={collapsed ? "展开侧栏" : "收起侧栏"}
-            variant="ghost"
-            className={cn(
-              "hidden min-h-0 lg:inline-flex",
-              collapsed ? "size-10" : "h-10 w-full justify-start px-2",
-            )}
-            onClick={onToggleCollapsed}
-          >
-            {collapsed ? (
-              <PanelLeftOpen className="size-5" />
-            ) : (
-              <>
-                <PanelLeftClose className="size-5" />
-                <span>收起侧栏</span>
-              </>
-            )}
-          </IconButton>
-        </div>
       </div>
     </aside>
   );

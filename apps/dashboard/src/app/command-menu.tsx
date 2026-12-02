@@ -36,6 +36,7 @@ export function CommandMenu({
     <AppDialog
       open={open}
       onOpenChange={onOpenChange}
+      variant="dialog"
       title="快速跳转"
       description="搜索页面和配置入口。"
     >

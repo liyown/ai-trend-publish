@@ -7,6 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "#components/ui/dialog.tsx";
+import { RiseSheet } from "#components/ui/rise-sheet.tsx";
 import { cn } from "#lib/utils.ts";
 
 interface AppDialogProps {
@@ -15,6 +16,8 @@ interface AppDialogProps {
   title: string;
   description?: string;
   size?: "default" | "medium" | "wide";
+  /** sheet：默认 iOS 层叠上浮面板；dialog：居中浮层（如 ⌘K 命令面板）。 */
+  variant?: "sheet" | "dialog";
   children: ReactNode;
   contentClassName?: string;
 }
@@ -27,16 +30,36 @@ export function AppDialog({
   title,
   description,
   size = "default",
+  variant = "sheet",
   children,
   contentClassName,
 }: AppDialogProps) {
   const [footerRoot, setFooterRoot] = useState<HTMLDivElement | null>(null);
 
+  if (variant === "sheet") {
+    const sheetSize = size === "wide" ? "lg" : size === "medium" ? "md" : "sm";
+    return (
+      <RiseSheet
+        open={open}
+        onClose={() => onOpenChange(false)}
+        title={title}
+        description={description}
+        size={sheetSize}
+        contentClassName={contentClassName}
+        footerRef={setFooterRoot}
+      >
+        <AppDialogFooterRootContext.Provider value={footerRoot}>
+          {children}
+        </AppDialogFooterRootContext.Provider>
+      </RiseSheet>
+    );
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className={cn(
-          "grid max-h-[min(800px,calc(100dvh-24px))] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden rounded-[var(--radius)] border-[var(--border)] bg-[var(--surface)] p-0 shadow-[0_4px_12px_rgba(20,20,24,0.16)]",
+          "grid max-h-[min(800px,calc(100dvh-24px))] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden rounded-[var(--radius)] border-[var(--border)] bg-[var(--surface)] p-0 shadow-[0_12px_32px_rgba(17,24,39,0.14)]",
           size === "wide"
             ? "sm:max-w-[min(1080px,calc(100vw-32px))]"
             : size === "medium"
@@ -46,7 +69,7 @@ export function AppDialog({
       >
         <AppDialogFooterRootContext.Provider value={footerRoot}>
           <DialogHeader className="grid min-w-0 gap-1 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3.5 pr-14 text-left">
-            <DialogTitle className="min-w-0 break-words text-base font-semibold leading-6 text-[var(--ink)]">
+            <DialogTitle className="min-w-0 break-words text-base font-semibold leading-6 tracking-[var(--tracking-heading)] text-[var(--ink)]">
               {title}
             </DialogTitle>
             {description ? (
@@ -79,7 +102,7 @@ export function AppDialogFooter({ className, ...props }: ComponentProps<"div">) 
     <div
       data-slot="app-dialog-footer"
       className={cn(
-        "border-t border-[var(--border)] bg-[var(--surface)] px-5 py-3 [&_button]:min-h-8 [&_button]:px-2.5 [&_button]:text-xs",
+        "border-t border-[var(--border)] bg-[var(--surface)] px-6 py-3 [&_button]:min-h-8 [&_button]:px-3 [&_button]:text-xs",
         className,
       )}
       {...props}

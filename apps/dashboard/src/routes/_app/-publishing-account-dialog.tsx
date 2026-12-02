@@ -504,7 +504,7 @@ export function AccountDialog({
                 );
               }}
             >
-              <FlaskConical className="size-4" />
+              {!test.isPending && <FlaskConical className="size-4" />}
               测试连接
             </Button>
           ) : null}

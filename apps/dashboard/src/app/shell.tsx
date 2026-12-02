@@ -1,16 +1,28 @@
-import { Suspense, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import { AlertTriangle, ChevronRight, Command, LogOut, Menu, RefreshCw } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  ChevronRight,
+  Command,
+  LogOut,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  RefreshCw,
+} from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "./auth.tsx";
 import { CommandMenu } from "./command-menu.tsx";
 import { ProductSidebar } from "./sidebar.tsx";
+import { notifications } from "#components/product/notifications.ts";
 import { PublishingChannelHeader } from "#components/product/publishing-channel-header.tsx";
 import { Button, IconButton } from "#components/ui/button.tsx";
+import { SheetHost } from "#components/ui/sheet-host.tsx";
 import { Skeleton } from "#components/ui/skeleton.tsx";
 import { cn } from "../lib/utils.ts";
 import type { ContentIdentity } from "#platform/api/types.ts";
-import { useWorkspaceSnapshot, workspaceRootKey } from "#platform/api/use-workspace-snapshot.ts";
+import { useWorkspaceSnapshot } from "#platform/api/use-workspace-snapshot.ts";
 import { formatErrorMessage, isUnauthorizedError } from "#platform/api/errors.ts";
 import {
   activeNavigation,
@@ -22,12 +34,16 @@ import { OnboardingWizard } from "./onboarding/onboarding-wizard.tsx";
 import { useOnboarding } from "./onboarding/use-onboarding.ts";
 
 const SIDEBAR_COLLAPSED_KEY = "trendpublish.sidebar.collapsed";
+const MIN_REFRESH_SPIN_MS = 420;
 
 export function WorkspaceShell() {
   const { logout } = useAuth();
   const [navOpen, setNavOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(readSidebarCollapsed);
+  const [refreshing, setRefreshing] = useState(false);
+  const [justRefreshed, setJustRefreshed] = useState(false);
+  const refreshedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const navigate = useNavigate();
   const location = useRouterState({
     select: (state) => state.location,
@@ -53,6 +69,12 @@ export function WorkspaceShell() {
   const showPublishingChannels =
     pathname.startsWith("/publishing") && publishingChannels.length > 0;
 
+  useEffect(() => {
+    return () => {
+      if (refreshedTimerRef.current) clearTimeout(refreshedTimerRef.current);
+    };
+  }, []);
+
   const selectPublishingChannel = (channel: string) => {
     if (activeItem.to === "/publishing/styles") {
       void navigate({ to: "/publishing/styles", search: { channel, page: 1 } });
@@ -75,10 +97,25 @@ export function WorkspaceShell() {
     void navigate({ to: "/publishing", search: { channel, page: 1 } });
   };
 
-  const refreshWorkspace = () =>
-    void queryClient.invalidateQueries({
-      queryKey: workspaceRootKey(),
-    });
+  const refreshWorkspace = useCallback(async () => {
+    if (refreshing) return;
+    if (refreshedTimerRef.current) clearTimeout(refreshedTimerRef.current);
+    setJustRefreshed(false);
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        queryClient.invalidateQueries(),
+        new Promise((resolve) => setTimeout(resolve, MIN_REFRESH_SPIN_MS)),
+      ]);
+      setJustRefreshed(true);
+      notifications.success("数据已刷新");
+      refreshedTimerRef.current = setTimeout(() => setJustRefreshed(false), 1200);
+    } catch (error) {
+      notifications.error("刷新失败", error);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [queryClient, refreshing]);
 
   const toggleCollapsed = () => {
     setCollapsed((current) => {
@@ -89,15 +126,13 @@ export function WorkspaceShell() {
   };
 
   return (
-    <div className="min-h-dvh text-[var(--ink)]">
+    <div className="flex h-dvh min-h-0 flex-col overflow-hidden text-[var(--ink)] lg:flex-row lg:gap-3 lg:p-3">
       <ProductSidebar
         activeItem={activeItem}
         collapsed={collapsed}
         open={navOpen}
         onClose={() => setNavOpen(false)}
-        onCommand={() => setCommandOpen(true)}
         onSelect={() => setNavOpen(false)}
-        onToggleCollapsed={toggleCollapsed}
       />
 
       {navOpen && (
@@ -109,17 +144,16 @@ export function WorkspaceShell() {
         />
       )}
 
-      <div
-        className={cn(
-          "flex min-h-dvh flex-col transition-[padding] duration-[var(--motion-base)] ease-[var(--ease-standard)]",
-          collapsed ? "lg:pl-[80px]" : "lg:pl-[228px]",
-        )}
-      >
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-2 lg:gap-3 lg:p-0">
         <WorkspaceTopBar
           header={header}
+          collapsed={collapsed}
+          refreshing={refreshing}
+          justRefreshed={justRefreshed}
           onOpenNavigation={() => setNavOpen(true)}
+          onToggleCollapsed={toggleCollapsed}
           onOpenCommand={() => setCommandOpen(true)}
-          onRefresh={refreshWorkspace}
+          onRefresh={() => void refreshWorkspace()}
           onLogout={logout}
           channelNavigation={
             showPublishingChannels ? (
@@ -131,23 +165,30 @@ export function WorkspaceShell() {
             ) : undefined
           }
         />
-        <main className="flex-1 min-w-0 w-full px-2 pb-2">
-          <div className="grid gap-2">
-            {snapshotError && (
-              <WorkspaceStatusBanner
-                error={snapshotError}
-                unauthorized={unauthorized}
-                onRefresh={refreshWorkspace}
-                onLogout={logout}
-              />
-            )}
-            <div className="motion-page">
-              <Suspense fallback={<DashboardContentFallback activeItem={activeItem} />}>
-                <Outlet />
-              </Suspense>
-            </div>
-          </div>
-        </main>
+
+        <section
+          aria-label="主工作区内容"
+          className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-sm)]"
+        >
+          <SheetHost outletClassName="p-3 sm:p-5">
+            <main className="mx-auto grid w-full min-w-0 gap-3">
+              {snapshotError && (
+                <WorkspaceStatusBanner
+                  error={snapshotError}
+                  unauthorized={unauthorized}
+                  refreshing={refreshing}
+                  onRefresh={() => void refreshWorkspace()}
+                  onLogout={logout}
+                />
+              )}
+              <div className="motion-page">
+                <Suspense fallback={<DashboardContentFallback activeItem={activeItem} />}>
+                  <Outlet />
+                </Suspense>
+              </div>
+            </main>
+          </SheetHost>
+        </section>
       </div>
       <CommandMenu open={commandOpen} onOpenChange={setCommandOpen} />
       {onboarding.showWizard ? <OnboardingWizard /> : null}
@@ -176,74 +217,96 @@ function DashboardContentFallback({ activeItem }: { activeItem: NavItem }) {
 
 function WorkspaceTopBar({
   header,
+  collapsed,
+  refreshing,
+  justRefreshed,
   onOpenNavigation,
+  onToggleCollapsed,
   onOpenCommand,
   onRefresh,
   onLogout,
   channelNavigation,
 }: {
   header: WorkspaceHeaderModel;
+  collapsed: boolean;
+  refreshing: boolean;
+  justRefreshed: boolean;
   onOpenNavigation: () => void;
+  onToggleCollapsed: () => void;
   onOpenCommand: () => void;
   onRefresh: () => void;
   onLogout: () => void;
   channelNavigation?: ReactNode;
 }) {
   return (
-    <header
-      className={cn(
-        "sticky top-2 z-20 mx-2 mt-2 mb-2 rounded-[var(--radius-lg)] border border-[color-mix(in_srgb,var(--border)_82%,transparent)] shadow-[var(--shadow-soft)]",
-        channelNavigation
-          ? "overflow-hidden bg-[var(--surface)]"
-          : "bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] backdrop-blur-xl",
-      )}
-    >
-      <div className="flex min-h-[60px] items-center justify-between gap-4 px-4 sm:px-5">
-        <div className="flex min-w-0 items-center gap-3">
+    <header className="flex-none overflow-hidden rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-sm)]">
+      <div className="flex min-h-[54px] items-center justify-between gap-3 px-3 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2.5">
           <IconButton
             label="打开导航"
             variant="ghost"
-            className="min-h-0 size-10 lg:hidden"
+            className="size-8 min-h-0 lg:hidden"
             onClick={onOpenNavigation}
           >
-            <Menu className="size-5" />
+            <Menu className="size-4" />
           </IconButton>
+          <IconButton
+            label={collapsed ? "展开侧栏" : "收起侧栏"}
+            variant="ghost"
+            className="hidden size-8 min-h-0 lg:inline-flex"
+            onClick={onToggleCollapsed}
+          >
+            {collapsed ? (
+              <PanelLeftOpen className="size-4" />
+            ) : (
+              <PanelLeftClose className="size-4" />
+            )}
+          </IconButton>
+          <span className="hidden h-4 w-px shrink-0 bg-[var(--border)] lg:block" aria-hidden />
           <div className="min-w-0">
             <WorkspaceBreadcrumbs breadcrumbs={header.breadcrumbs} />
-            <div className="mt-0.5 flex min-w-0 items-baseline gap-3">
-              <h1 className="truncate text-base font-semibold text-[var(--ink)]">{header.title}</h1>
-              <p className="hidden truncate text-sm text-[var(--muted-strong)] md:block">
+            <div className="mt-0.5 flex min-w-0 items-baseline gap-2.5">
+              <h1 className="truncate text-[15px] font-semibold leading-5 tracking-[var(--tracking-heading)] text-[var(--ink)]">
+                {header.title}
+              </h1>
+              <p className="hidden truncate text-xs text-[var(--muted)] md:block">
                 {header.detail}
               </p>
             </div>
           </div>
         </div>
 
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <Button
             size="sm"
             variant="secondary"
-            className="hidden min-w-[136px] justify-start md:inline-flex"
+            className="hidden min-w-[144px] justify-start bg-[var(--surface-2)] text-[var(--muted-strong)] shadow-none hover:bg-[var(--surface-3)] md:inline-flex"
             onClick={onOpenCommand}
           >
-            <Command className="size-4" />
+            <Command className="size-3.5" />
             快速跳转
-            <span className="ml-auto rounded border border-[color-mix(in_srgb,var(--border)_74%,transparent)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
+            <span className="ml-auto rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] leading-none text-[var(--muted)]">
               ⌘K
             </span>
           </Button>
           <IconButton
-            label="刷新数据"
-            variant="secondary"
-            className="min-h-0 size-9"
+            label={refreshing ? "正在刷新数据" : "刷新数据"}
+            variant="ghost"
+            className="size-8 min-h-0"
+            disabled={refreshing}
+            aria-busy={refreshing || undefined}
             onClick={onRefresh}
           >
-            <RefreshCw className="size-4" />
+            {justRefreshed && !refreshing ? (
+              <Check className="size-4 text-[var(--success)]" />
+            ) : (
+              <RefreshCw className={cn("size-4", refreshing && "animate-spin text-[var(--ink)]")} />
+            )}
           </IconButton>
           <IconButton
             label="退出工作台"
             variant="ghost"
-            className="min-h-0 size-9"
+            className="size-8 min-h-0"
             onClick={onLogout}
           >
             <LogOut className="size-4" />
@@ -375,11 +438,13 @@ function identityIdFromPath(pathname: string) {
 function WorkspaceStatusBanner({
   error,
   unauthorized,
+  refreshing,
   onRefresh,
   onLogout,
 }: {
   error: unknown;
   unauthorized: boolean;
+  refreshing: boolean;
   onRefresh: () => void;
   onLogout: () => void;
 }) {
@@ -404,8 +469,8 @@ function WorkspaceStatusBanner({
           </div>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2 sm:justify-end">
-          <Button type="button" variant="secondary" onClick={onRefresh}>
-            <RefreshCw className="size-4" />
+          <Button type="button" variant="secondary" loading={refreshing} onClick={onRefresh}>
+            {!refreshing && <RefreshCw className="size-4" />}
             重试
           </Button>
           {unauthorized && (

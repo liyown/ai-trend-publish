@@ -2,52 +2,73 @@
 
 @theme {
   --font-sans:
-    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
 }
 
 :root {
   color-scheme: light;
-  --paper: #f5f6f8;
-  --ink: #101114;
-  --ink-2: #2b2c31;
-  --muted: #66666d;
-  --muted-strong: #3f4046;
+  --paper: #f2f3f5;
+  --ink: #111827;
+  --ink-2: #242933;
+  --muted: #667085;
+  --muted-strong: #434c5a;
   --surface: #ffffff;
+  --surface-chrome: #f8f9fb;
   --surface-2: #f6f7f9;
-  --surface-3: #eceff3;
-  --border: #dfe3e8;
-  --border-strong: #111111;
+  --surface-3: #eaecef;
+  --border: #e4e7eb;
+  --border-strong: #d3d7de;
+  --overlay: rgba(17, 24, 39, 0.055);
+  --grid-size: 32px;
+  --grid-line: rgba(17, 24, 39, 0.035);
+  --canvas-top: #f2ece7;
+  --canvas-mid: #f6f5f4;
+  --canvas-bottom: #fcfcfd;
   --accent: #e85f35;
   --accent-strong: #cc4f29;
   --accent-ink: #ffffff;
   --accent-bg: #fff1eb;
   --accent-border: #ffd1bf;
-  --success: #147d4d;
-  --success-bg: #ecf8f1;
+  --success: #15803d;
+  --success-bg: #eaf7ef;
   --success-border: #bfe6ce;
-  --warning: #8a5a00;
-  --warning-bg: #fff7df;
+  --warning: #a15c00;
+  --warning-bg: #fdf4e5;
   --warning-border: #eed286;
-  --danger: #c92a2a;
+  --danger: #c53030;
   --danger-strong: #a92323;
-  --danger-bg: #fff1f1;
+  --danger-bg: #fdecec;
   --danger-border: #efc2c2;
   --info: #0a66c2;
   --info-bg: #edf6ff;
   --info-border: #c6ddf8;
-  --focus: rgba(17, 17, 17, 0.22);
+  --focus: rgba(17, 24, 39, 0.2);
+  --tracking-heading: -0.012em;
   --radius-xs: 4px;
-  --radius-sm: 8px;
+  --radius-sm: 6px;
   --radius: 12px;
   --radius-lg: 14px;
-  --shadow-soft: 0 1px 1px rgba(20, 20, 24, 0.04), 0 8px 24px rgba(20, 20, 24, 0.06);
-  --shadow-card: 0 1px 1px rgba(20, 20, 24, 0.04), 0 12px 34px rgba(20, 20, 24, 0.07);
-  --shadow-raised: 0 24px 72px rgba(20, 20, 24, 0.18);
-  --motion-fast: 180ms;
-  --motion-base: 240ms;
-  --motion-slow: 300ms;
-  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --shadow-xs: 0 1px 2px rgba(17, 24, 39, 0.05);
+  --shadow-sm: 0 1px 2px rgba(17, 24, 39, 0.06), 0 2px 6px rgba(17, 24, 39, 0.04);
+  --shadow-md: 0 4px 12px rgba(17, 24, 39, 0.08);
+  --shadow-soft: 0 1px 2px rgba(17, 24, 39, 0.05), 0 4px 12px rgba(17, 24, 39, 0.04);
+  --shadow-card: 0 1px 2px rgba(17, 24, 39, 0.05), 0 8px 24px rgba(17, 24, 39, 0.06);
+  --shadow-raised: 0 24px 72px rgba(17, 24, 39, 0.18);
+  --duration-fast: 120ms;
+  --duration-base: 160ms;
+  --duration-exit: 240ms;
+  --duration-sheet: 500ms;
+  --motion-fast: 120ms;
+  --motion-base: 160ms;
+  --motion-slow: 280ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-standard: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-emphasis: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-sheet-restore: cubic-bezier(0.4, 0, 0.2, 1);
+  --z-sheet: 60;
 }
 
 * {
@@ -359,17 +380,45 @@ body {
   min-width: 320px;
   min-height: 100vh;
   background-color: var(--paper);
-  /* 噪点底纹 + 顶部 accent 色晕光 */
+  /* 细网格线 + 柔和顶部暖灰渐变，托起三浮岛层次 */
   background-image:
-    radial-gradient(rgba(17, 17, 17, 0.14) 1px, transparent 1px),
-    radial-gradient(ellipse 85% 50% at 50% -5%, rgba(232, 95, 53, 0.13) 0%, transparent 65%);
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(180deg, var(--canvas-top) 0%, var(--canvas-mid) 52%, var(--canvas-bottom) 100%);
   background-size:
-    16px 16px,
+    var(--grid-size) var(--grid-size),
+    var(--grid-size) var(--grid-size),
     100% 100%;
+  background-repeat: repeat, repeat, no-repeat;
   color: var(--ink);
   font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
   letter-spacing: 0;
-  text-rendering: geometricPrecision;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: var(--border-strong);
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+  background-clip: content-box;
 }
 
 button,
@@ -812,6 +861,145 @@ input[type="radio"] {
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
+}
+
+/* ---------- Apple / iOS 层叠面板（RiseSheet + SheetHost） ---------- */
+.sheet-host-portal {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-sheet);
+  pointer-events: none;
+}
+
+.sheet-surface-outlet {
+  transform-origin: 50% 0;
+  transition:
+    transform var(--duration-exit) var(--ease-sheet-restore),
+    opacity var(--duration-exit) var(--ease-sheet-restore);
+}
+
+.sheet-surface-receded {
+  transform: translateY(14px) scale(0.992);
+  opacity: 0.48;
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition:
+    transform var(--duration-sheet) var(--ease-sheet),
+    opacity var(--duration-sheet) var(--ease-sheet);
+}
+
+.rise-sheet-layer {
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--z-sheet) + var(--layer-index, 0) * 2);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  overflow: hidden;
+  /* clip 禁止程序滚动，避免 focus() 抵消上浮位移 */
+  overflow: clip;
+  border-radius: var(--radius-lg);
+  pointer-events: none;
+}
+
+.rise-sheet-layer-fixed {
+  position: fixed;
+  border-radius: 0;
+  background: rgba(15, 23, 42, 0.24);
+}
+
+.rise-sheet-dismiss {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+}
+
+.rise-sheet-panel {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 92%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: var(--surface);
+  box-shadow: 0 -18px 44px rgba(17, 24, 39, 0.16);
+  outline: none;
+  pointer-events: auto;
+  transform-origin: 50% 0;
+  will-change: transform;
+  animation: rise-sheet-in var(--duration-sheet) var(--ease-sheet) backwards;
+  transition: transform var(--sheet-exit, var(--duration-exit)) var(--ease-sheet-restore);
+}
+
+.rise-sheet-panel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  background: rgba(15, 23, 42, 0.3);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--sheet-exit, var(--duration-exit)) var(--ease-sheet-restore);
+}
+
+.rise-sheet-sm {
+  height: 86%;
+  max-width: min(760px, 100%);
+}
+
+.rise-sheet-md {
+  height: 91%;
+  max-width: min(920px, 100%);
+}
+
+.rise-sheet-lg {
+  height: 94%;
+  max-width: 100%;
+}
+
+.rise-sheet-behind {
+  transform: translateY(calc(var(--sheet-depth, 1) * -6%))
+    scale(calc(1 - var(--sheet-depth, 1) * 0.06));
+}
+
+.rise-sheet-behind,
+.rise-sheet-behind::after {
+  transition-duration: var(--duration-sheet);
+  transition-timing-function: var(--ease-sheet);
+}
+
+.rise-sheet-behind::after {
+  opacity: 1;
+}
+
+.rise-sheet-closing .rise-sheet-panel {
+  animation: rise-sheet-out var(--sheet-exit, var(--duration-exit)) ease-in both;
+}
+
+.rise-sheet-grip {
+  flex: none;
+  width: 36px;
+  height: 4px;
+  margin: 8px auto 0;
+  border-radius: 999px;
+  background: var(--border-strong);
+}
+
+@keyframes rise-sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes rise-sheet-out {
+  to {
+    transform: translateY(100%);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

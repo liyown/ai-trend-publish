@@ -33,6 +33,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
+    "cli": "tsx src/cli/main.ts",
     "relay": "tsx src/relay/server.ts",
     "doctor": "tsx src/ops/doctor.ts",
     "db:generate": "drizzle-kit generate",
@@ -52,6 +53,7 @@
     "jose": "^6.2.19",
     "marked": "^4.2.3",
     "parse5": "^8.0.1",
+    "pm2": "^7.1.2",
     "undici": "^7.24.8",
     "zod": "catalog:",
     "zod-to-json-schema": "^3.25.2"

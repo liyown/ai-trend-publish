@@ -233,6 +233,10 @@ export async function runCommand(argv: string[]): Promise<number> {
         refreshToken: tokens.refresh_token,
         expiresAt: entitlement.expires_at,
         product: entitlement.product,
+        plan: entitlement.plan,
+        status: entitlement.status,
+        periodEnd: entitlement.period_end,
+        trialEnd: entitlement.trial_end,
       });
       if (viaRunningServer) {
         await notifyRunningServerRelaySync(CLI_PORT);

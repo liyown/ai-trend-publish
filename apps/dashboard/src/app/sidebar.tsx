@@ -1,9 +1,15 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { X } from "lucide-react";
+import { ChevronRight, Sparkles, X } from "lucide-react";
 import { motion } from "motion/react";
+import { Badge } from "#components/ui/badge.tsx";
 import { BrandMark } from "#components/ui/brand-mark.tsx";
 import { IconButton } from "#components/ui/button.tsx";
 import { cn } from "#lib/utils.ts";
+import {
+  describeBecomeOpcStatus,
+  formatBecomeOpcPlan,
+  useBecomeOpcStatus,
+} from "#platform/api/becomeopc.ts";
 import { navDomains, type NavItem } from "./navigation.ts";
 
 export function ProductSidebar({
@@ -20,6 +26,8 @@ export function ProductSidebar({
   onSelect(): void;
 }) {
   const navigate = useNavigate();
+  const { data: becomeOpc } = useBecomeOpcStatus();
+  const becomeOpcStatus = describeBecomeOpcStatus(becomeOpc);
   return (
     <aside
       aria-label="工作台导航"
@@ -126,6 +134,69 @@ export function ProductSidebar({
             ))}
           </div>
         </nav>
+
+        <div
+          className={cn(
+            "shrink-0 border-t border-[color-mix(in_srgb,var(--border)_75%,transparent)] p-2.5",
+            collapsed && "lg:p-2",
+          )}
+        >
+          <Link
+            to="/connections"
+            search={{ page: 1 }}
+            onClick={onSelect}
+            title={collapsed ? `BecomeOPC 订阅（${becomeOpcStatus.label}）` : undefined}
+            className={cn(
+              "group relative flex items-center gap-2.5 rounded-[var(--radius-sm)] border transition-colors duration-[var(--duration-fast)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]",
+              becomeOpc?.entitled
+                ? "border-[var(--border)] bg-[var(--surface-2)] hover:bg-[var(--surface-3)]"
+                : "border-[var(--accent-border)] bg-[var(--accent-bg)] hover:bg-[color-mix(in_srgb,var(--accent-bg)_80%,var(--surface))]",
+              collapsed ? "lg:mx-auto lg:size-9 lg:justify-center lg:px-0" : "px-2.5 py-2",
+            )}
+          >
+            <span className="relative flex size-6 shrink-0 items-center justify-center rounded-[6px] bg-[var(--surface)] text-[var(--accent)] shadow-[var(--shadow-xs)]">
+              <Sparkles className="size-3.5" aria-hidden />
+              {collapsed ? (
+                <span
+                  aria-hidden
+                  className={cn(
+                    "absolute -top-0.5 -right-0.5 size-2 rounded-full ring-2 ring-[var(--surface-chrome)]",
+                    becomeOpc?.entitled
+                      ? "bg-[var(--success)]"
+                      : becomeOpc?.expired
+                        ? "bg-[var(--danger)]"
+                        : "bg-[var(--accent)]",
+                  )}
+                />
+              ) : null}
+            </span>
+            <span className={cn("min-w-0 flex-1", collapsed && "lg:hidden")}>
+              <span className="flex items-center gap-1.5">
+                <span className="truncate text-xs font-semibold text-[var(--ink)]">BecomeOPC</span>
+                <Badge
+                  tone={becomeOpc?.connected ? becomeOpcStatus.tone : "accent"}
+                  className="min-h-4 px-1 text-[10px]"
+                >
+                  {becomeOpc?.connected ? becomeOpcStatus.label : "去订阅"}
+                </Badge>
+              </span>
+              <span className="mt-0.5 block truncate text-[11px] text-[var(--muted-strong)]">
+                {becomeOpc?.entitled
+                  ? `${formatBecomeOpcPlan(becomeOpc.plan)} · 托管 Relay`
+                  : becomeOpc?.expired
+                    ? "订阅已过期 · 点击续费"
+                    : "订阅托管微信 Relay"}
+              </span>
+            </span>
+            <ChevronRight
+              className={cn(
+                "size-3.5 shrink-0 text-[var(--muted)] transition-transform duration-[var(--duration-fast)] group-hover:translate-x-0.5",
+                collapsed && "lg:hidden",
+              )}
+              aria-hidden
+            />
+          </Link>
+        </div>
       </div>
     </aside>
   );

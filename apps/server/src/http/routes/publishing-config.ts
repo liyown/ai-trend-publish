@@ -28,6 +28,29 @@ import {
   listAllWritingStyles,
   parseLayoutSelection,
 } from "#publishing";
+import { inspectRelayCredential, readRelayCredential } from "../../relay/credential.ts";
+import { resolveManagedRelayUrl } from "../../relay/oauth.ts";
+
+function normalizeRelayUrl(value: unknown): string {
+  return typeof value === "string" ? value.trim().replace(/\/+$/, "").toLowerCase() : "";
+}
+
+function withManagedRelayToken(
+  connectorId: string,
+  settings: JsonObject,
+  credentials: JsonObject | undefined,
+): JsonObject | undefined {
+  if (connectorId !== "weixin-relay") return credentials;
+  const providedToken =
+    typeof credentials?.relayToken === "string" ? credentials.relayToken.trim() : "";
+  if (providedToken) return credentials;
+  if (normalizeRelayUrl(settings.relayUrl) !== normalizeRelayUrl(resolveManagedRelayUrl())) {
+    return credentials;
+  }
+  const stored = readRelayCredential();
+  if (!stored || !inspectRelayCredential(stored).entitled) return credentials;
+  return { ...credentials, relayToken: stored.token };
+}
 import { objectStorageUri } from "#storage";
 import { factory, type AppVariables } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
@@ -82,7 +105,7 @@ const createAccount = factory.createHandlers(
       name: body.name,
       enabled: body.enabled,
       settings: body.settings,
-      credentials: body.credentials,
+      credentials: withManagedRelayToken(body.connectorId, body.settings, body.credentials),
       clearCredentials: body.clearCredentials,
       metadata: managedMetadata(id),
     });
@@ -136,7 +159,7 @@ const updateAccount = factory.createHandlers(
       name: body.name,
       enabled: body.enabled,
       settings: body.settings,
-      credentials: body.credentials,
+      credentials: withManagedRelayToken(body.connectorId, body.settings, body.credentials),
       clearCredentials: body.clearCredentials,
       metadata: managedMetadata(id),
     });
@@ -214,6 +237,7 @@ const testAccount = factory.createHandlers(
     return c.json({
       test: await runtime.connectionManager.check({
         ...body,
+        credentials: withManagedRelayToken(body.connectorId, body.settings, body.credentials),
         id: connectionId,
         enabled: true,
       } as SaveConnectionInput),

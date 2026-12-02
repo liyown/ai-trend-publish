@@ -9,15 +9,18 @@ const logger = new Logger("relay-entitlement");
 const REFRESH_THRESHOLD_MS = 24 * 60 * 60 * 1000;
 const WEIXIN_RELAY_CONNECTOR = "weixin-relay";
 
-/** Returns a fresh credential, refreshing via the refresh-token grant only when near expiry. */
+/** Returns a fresh credential, refreshing via the refresh-token grant when near expiry or forced. */
 export async function refreshEntitlementCredential(
   issuer: string,
   credential: RelayCredential,
   fetchImpl: typeof fetch = fetch,
   nowMs: number = Date.now(),
+  forceRefresh = false,
 ): Promise<RelayCredential> {
   const expiresMs = Date.parse(credential.expiresAt);
-  if (Number.isFinite(expiresMs) && expiresMs - nowMs > REFRESH_THRESHOLD_MS) return credential;
+  if (!forceRefresh && Number.isFinite(expiresMs) && expiresMs - nowMs > REFRESH_THRESHOLD_MS) {
+    return credential;
+  }
   if (!credential.refreshToken) return credential;
   const tokens = await refreshTokens({ issuer, refreshToken: credential.refreshToken }, fetchImpl);
   const entitlement = await fetchEntitlement(
@@ -29,6 +32,10 @@ export async function refreshEntitlementCredential(
     refreshToken: tokens.refresh_token ?? credential.refreshToken,
     expiresAt: entitlement.expires_at,
     product: entitlement.product,
+    plan: entitlement.plan,
+    status: entitlement.status,
+    periodEnd: entitlement.period_end,
+    trialEnd: entitlement.trial_end,
   };
 }
 
@@ -66,6 +73,7 @@ export async function runEntitlementSync(options: {
   connections: ConnectorManager;
   fetchImpl?: typeof fetch;
   nowMs?: number;
+  forceRefresh?: boolean;
 }): Promise<EntitlementSyncResult | null> {
   const credential = readRelayCredential();
   if (!credential) return null;
@@ -74,8 +82,13 @@ export async function runEntitlementSync(options: {
     credential,
     options.fetchImpl,
     options.nowMs,
+    options.forceRefresh,
   );
-  const didRefresh = refreshed.token !== credential.token;
+  const didRefresh =
+    refreshed.token !== credential.token ||
+    refreshed.plan !== credential.plan ||
+    refreshed.status !== credential.status ||
+    refreshed.expiresAt !== credential.expiresAt;
   if (didRefresh) writeRelayCredential(refreshed);
   const synced = await syncRelayConnections(options.connections, refreshed.token);
   return { refreshed: didRefresh, synced };

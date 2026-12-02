@@ -1,11 +1,19 @@
 import { useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, FlaskConical, LayoutTemplate } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  ExternalLink,
+  FlaskConical,
+  LayoutTemplate,
+  Sparkles,
+} from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 
+import { formatBecomeOpcPlan, useBecomeOpcStatus } from "#platform/api/becomeopc.ts";
 import { testChannelAccount } from "#platform/api/channel-accounts.ts";
-import { Button } from "#components/ui/button.tsx";
+import { Button, buttonVariants } from "#components/ui/button.tsx";
 import { Input } from "#components/ui/input.tsx";
 import { NativeSelect } from "#components/ui/select.tsx";
 import { AppDialog, AppDialogFooter } from "#components/product/app-dialog.tsx";
@@ -44,6 +52,8 @@ export function AccountDialog({
   error: unknown;
 }) {
   const [step, setStep] = useState(0);
+  const navigate = useNavigate();
+  const { data: becomeOpc } = useBecomeOpcStatus();
   const [stepDirection, setStepDirection] = useState(1);
   const [stepContentHeight, setStepContentHeight] = useState<number>();
   const [stepContentElement, setStepContentElement] = useState<HTMLDivElement | null>(null);
@@ -196,8 +206,19 @@ export function AccountDialog({
     (left, right) => (left.order ?? 0) - (right.order ?? 0),
   );
   const canReuseStoredCredentials = value !== "new" && value?.connectorId === form.connectorId;
+  const isWeixinRelay = form.connectorId === "weixin-relay";
+  const normalizeUrl = (input: unknown) =>
+    typeof input === "string" ? input.trim().replace(/\/+$/, "").toLowerCase() : "";
+  const managedRelayUrl = becomeOpc?.managedRelayUrl ?? "https://weixin.liuyaowen.cn";
+  const usesManagedRelayToken =
+    isWeixinRelay &&
+    Boolean(becomeOpc?.entitled) &&
+    normalizeUrl(form.settings.relayUrl) === normalizeUrl(managedRelayUrl);
   const missingRequired = fields.some((field) => {
     if (!field.required) return false;
+    if (usesManagedRelayToken && field.location === "credentials" && field.key === "relayToken") {
+      return false;
+    }
     const source = field.location === "settings" ? form.settings : (form.credentials ?? {});
     const current = source[field.key];
     return (
@@ -373,18 +394,86 @@ export function AccountDialog({
                     {connector.description}
                   </p>
                 ) : null}
+                {isWeixinRelay ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--radius-sm)] border border-[var(--accent-border)] bg-[var(--accent-bg)] px-3 py-2.5 text-xs">
+                    <div className="flex min-w-0 items-start gap-2 text-[var(--ink)]">
+                      <Sparkles
+                        className="mt-0.5 size-3.5 shrink-0 text-[var(--accent)]"
+                        aria-hidden
+                      />
+                      <span className="leading-5">
+                        {becomeOpc?.entitled
+                          ? `已连接 BecomeOPC（${formatBecomeOpcPlan(becomeOpc.plan)}），可直接填入托管 Relay 地址，Token 自动同步。`
+                          : "没有国内固定 IP 服务器？订阅 BecomeOPC 即可使用托管微信 Relay，无需自建 VPS。"}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {becomeOpc?.entitled ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() =>
+                            updateForm({
+                              ...form,
+                              settings: { ...form.settings, relayUrl: managedRelayUrl },
+                              credentials: { ...form.credentials, relayToken: "" },
+                            })
+                          }
+                        >
+                          填入托管 Relay 地址
+                        </Button>
+                      ) : (
+                        <>
+                          <a
+                            href={
+                              becomeOpc?.urls.subscribe ??
+                              "https://becomeopc.com/trendpublish/zh#pricing"
+                            }
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={buttonVariants({ variant: "primary", size: "sm" })}
+                          >
+                            前往 BecomeOPC 订阅
+                            <ExternalLink className="size-3" aria-hidden />
+                          </a>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => {
+                              onOpenChange(false);
+                              void navigate({ to: "/connections", search: { page: 1 } });
+                            }}
+                          >
+                            去连接页绑定
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ) : null}
                 <div className="grid gap-4 md:grid-cols-2">
                   {fields.map((field) => {
                     const source =
                       field.location === "settings" ? form.settings : (form.credentials ?? {});
+                    const autoManagedRelayToken =
+                      usesManagedRelayToken &&
+                      field.location === "credentials" &&
+                      field.key === "relayToken";
                     return (
                       <AccountConnectionField
                         key={`${field.location}:${field.key}`}
-                        field={field}
+                        field={autoManagedRelayToken ? { ...field, required: false } : field}
                         value={source[field.key]}
                         stored={Boolean(
                           canReuseStoredCredentials && value?.credentialState?.[field.key],
                         )}
+                        placeholderOverride={
+                          autoManagedRelayToken
+                            ? "已由 BecomeOPC 订阅自动托管（留空即可）"
+                            : undefined
+                        }
                         onChange={(next) => updateField(field, next)}
                       />
                     );
@@ -709,11 +798,13 @@ function AccountConnectionField({
   field,
   value,
   stored,
+  placeholderOverride,
   onChange,
 }: {
   field: ConnectorDefinition["fields"][number];
   value: JsonValue | undefined;
   stored: boolean;
+  placeholderOverride?: string;
   onChange(value: JsonValue): void;
 }) {
   return (
@@ -747,7 +838,7 @@ function AccountConnectionField({
                   : "text"
           }
           value={scalarValue(value)}
-          placeholder={stored ? "留空保留已有凭证" : field.placeholder}
+          placeholder={placeholderOverride ?? (stored ? "留空保留已有凭证" : field.placeholder)}
           onChange={(event) =>
             onChange(field.input === "number" ? Number(event.target.value) : event.target.value)
           }

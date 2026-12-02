@@ -14,6 +14,7 @@ import { Input } from "#components/ui/input.tsx";
 import { NativeSelect } from "#components/ui/select.tsx";
 import { Textarea } from "#components/ui/textarea.tsx";
 import { AppDialog, AppDialogFooter } from "#components/product/app-dialog.tsx";
+import { BecomeOpcSubscriptionCard } from "#components/product/becomeopc-subscription-card.tsx";
 import { FormField } from "#components/product/form-field.tsx";
 import { notifications } from "#components/product/notifications.ts";
 import { Badge } from "#components/ui/badge.tsx";
@@ -79,6 +80,7 @@ export function ConnectionsPage({
   const byId = useMemo(() => new Map(definitions.map((item) => [item.id, item])), [definitions]);
   return (
     <PageGrid>
+      <BecomeOpcSubscriptionCard />
       <EntityList
         title="连接列表"
         description="超时、重试与恢复不属于连接配置；调用失败会由运行记录和检查点安全处理。"

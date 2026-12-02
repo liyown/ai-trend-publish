@@ -1,8 +1,40 @@
 import { createHash, randomBytes } from "node:crypto";
 
 export const DEFAULT_ISSUER = "https://becomeopc.com/auth";
+export const DEFAULT_MANAGED_RELAY_URL = "https://weixin.liuyaowen.cn";
 export const CLI_CLIENT_ID = "trendpublish-cli";
 export const RELAY_PRODUCT = "trendpublish";
+
+export interface BecomeOpcUrls {
+  home: string;
+  subscribe: string;
+  manage: string;
+}
+
+export function resolveBecomeOpcUrls(issuer: string = DEFAULT_ISSUER): BecomeOpcUrls {
+  let origin = "https://becomeopc.com";
+  try {
+    origin = new URL(issuer).origin;
+  } catch {
+    origin = "https://becomeopc.com";
+  }
+  return {
+    home: origin,
+    subscribe: `${origin}/trendpublish/zh#pricing`,
+    manage: `${origin}/account?product=${RELAY_PRODUCT}&lang=zh`,
+  };
+}
+
+export function resolveManagedRelayUrl(): string {
+  return process.env.TRENDPUBLISH_MANAGED_RELAY_URL?.trim() || DEFAULT_MANAGED_RELAY_URL;
+}
+
+export class NotEntitledError extends Error {
+  constructor(message = "当前账户没有 TrendPublish 订阅，请先在 becomeopc.com 订阅或开始试用") {
+    super(message);
+    this.name = "NotEntitledError";
+  }
+}
 
 export interface PkcePair {
   verifier: string;
@@ -115,11 +147,10 @@ export async function fetchEntitlement(
   });
   const data = (await response.json()) as EntitlementResponse & { error?: string };
   if (!response.ok || !data.token) {
-    throw new Error(
-      data.error === "not_entitled"
-        ? "当前账户没有 TrendPublish 订阅，请先在 becomeopc.com 订阅或开始试用"
-        : `获取 entitlement 失败：${data.error ?? `HTTP ${response.status}`}`,
-    );
+    if (data.error === "not_entitled") {
+      throw new NotEntitledError();
+    }
+    throw new Error(`获取 entitlement 失败：${data.error ?? `HTTP ${response.status}`}`);
   }
   return data;
 }

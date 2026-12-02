@@ -4,8 +4,9 @@ import { requireBearer } from "./middleware/auth.ts";
 import { errorMapper } from "./middleware/errors.ts";
 import { requestContext } from "./middleware/logger.ts";
 import { automationRoutes } from "./routes/automations.ts";
+import { createBecomeOpcRoutes } from "./routes/becomeopc.ts";
 import { chatbotRoutes } from "./routes/chatbots.ts";
-import { createCliOAuthRoutes } from "./routes/cli-oauth.ts";
+import { createCliOAuthRoutes, type OAuthCallbackHub } from "./routes/cli-oauth.ts";
 import { connectionRoutes } from "./routes/connections.ts";
 import { contentConfigRoutes } from "./routes/content-config.ts";
 import { executionRoutes } from "./routes/executions.ts";
@@ -13,9 +14,10 @@ import { healthRoutes } from "./routes/health.ts";
 import { publishingConfigRoutes } from "./routes/publishing-config.ts";
 import { runRoutes } from "./routes/runs.ts";
 
-export function createApiRoutes() {
+export function createApiRoutes(oauthHub: OAuthCallbackHub) {
   return new Hono<{ Variables: AppVariables }>()
     .route("/", healthRoutes)
+    .route("/", createBecomeOpcRoutes(oauthHub))
     .route("/", connectionRoutes)
     .route("/", chatbotRoutes)
     .route("/", contentConfigRoutes)
@@ -42,7 +44,7 @@ export function createHttpApp(deps: HttpDeps): Hono<{ Variables: AppVariables }>
     .route("/", deps.dashboardApp)
     .route("/", cliOAuth.callbackRoute)
     .route("/", cliOAuth.apiRoutes)
-    .route("/", createApiRoutes())
+    .route("/", createApiRoutes(cliOAuth.hub))
     .notFound((c) =>
       c.json({ error: "无效的 API 路径", data: { path: c.req.path, method: c.req.method } }, 404),
     );

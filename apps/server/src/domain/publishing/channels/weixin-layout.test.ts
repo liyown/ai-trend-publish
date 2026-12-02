@@ -210,6 +210,62 @@ test("prompt-only checkpoint rejects HTML that drops the source body", async () 
   ).rejects.toThrow(/正文覆盖不足/);
 });
 
+test("prompt-only checkpoint ignores inline citation markers and allows card-styled list items", async () => {
+  const cited = structuredClone(createWeixinLayoutCoveragePackage()) as ContentPackage;
+  cited.document.root.children = [
+    {
+      id: "cited-p",
+      type: "paragraph",
+      children: [
+        { id: "t1", type: "text", text: "Vite 8.0 把双打包链路合并为 Rolldown" },
+        { id: "c1", type: "citation", evidenceId: "ev-1", label: "来源" },
+        { id: "t2", type: "text", text: "，并在默认情况下保持插件兼容。" },
+      ],
+    },
+    {
+      id: "styled-list",
+      type: "list",
+      ordered: false,
+      items: [
+        {
+          id: "li-1",
+          children: [
+            {
+              id: "li-p1",
+              type: "paragraph",
+              children: [{ id: "li-t1", type: "text", text: "第一条变化说明需要单独核对语义边界" }],
+            },
+          ],
+        },
+        {
+          id: "li-2",
+          children: [
+            {
+              id: "li-p2",
+              type: "paragraph",
+              children: [{ id: "li-t2", type: "text", text: "第二条变化说明涉及产物缓存与分包" }],
+            },
+          ],
+        },
+      ],
+    },
+  ];
+  const html =
+    "<section>" +
+    "<p>Vite 8.0 把双打包链路合并为 Rolldown<sup>[1]</sup>，并在默认情况下保持插件兼容。</p>" +
+    "<div><span>01</span><p>第一条变化说明需要单独核对语义边界</p></div>" +
+    "<div><span>02</span><p>第二条变化说明涉及产物缓存与分包</p></div>" +
+    "</section>";
+  const rendered = await checkpointWeixinHtml({
+    contentPackage: cited,
+    destinationId: "dynamic-cited",
+    strategy: { mode: "adaptive" },
+    templateChecksum: "dynamic-template",
+    contentHtml: html,
+  });
+  expect(rendered.html).toBe(html);
+});
+
 test("ordinary external links become references while Weixin links remain", async () => {
   const linked = structuredClone(createWeixinLayoutCoveragePackage()) as ContentPackage;
   linked.document.root.children = [

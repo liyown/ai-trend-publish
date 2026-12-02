@@ -509,6 +509,24 @@ test("MiniMax image connector rejects invalid official parameters without a requ
   equal(transport.requests.length, 0);
 });
 
+test("MiniMax image connector maps WeChat 2.35:1 cover aspect ratio to 21:9", async () => {
+  const transport = new RecordingTransport({
+    id: "task-cover",
+    data: { image_urls: ["https://cdn.example.com/cover.jpg"] },
+    base_resp: { status_code: 0 },
+  });
+  const clients = createStandaloneConnectorClients(miniMaxConnector, {
+    id: "image-cover",
+    settings: { model: "image-01" },
+    credentials: { apiKey: "secret" },
+    transport,
+  });
+
+  const output = await clients.image!.generate({ prompt: "banner", aspect_ratio: "2.35:1" });
+  equal(output.images[0]?.url, "https://cdn.example.com/cover.jpg");
+  equal(JSON.parse(transport.requests[0]?.body as string).aspect_ratio, "21:9");
+});
+
 test("Weixin direct connector routes every API operation through its account HTTP proxy", async () => {
   const directTransport = new RecordingTransport({ unexpected: true });
   const proxyTransport = new QueueRecordingTransport([

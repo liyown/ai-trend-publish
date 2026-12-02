@@ -18,7 +18,11 @@ import { ApiError, EventStreamError } from "./errors.ts";
 import { consumeSse, isEventStreamContentType } from "./sse.ts";
 
 export const getChatbotProfile = (profileId: string): Promise<ChatbotProfileCatalog> =>
-  parseJson(api.api["chatbot-profiles"][":profileId"].$get({ param: { profileId } }));
+  parseJson(
+    api.api["chatbot-profiles"][":profileId"].$get({
+      param: { profileId: encodeURIComponent(profileId) },
+    }),
+  );
 
 export const createChatSession = (profileId: string, context: JsonObject) =>
   parseJson<{ session: ChatSession }>(

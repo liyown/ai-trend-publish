@@ -56,7 +56,7 @@ function RunsPage() {
                     run.status === "partial" ||
                     run.status === "needs_attention"
                   ? "warning"
-                  : "disabled"
+                  : undefined
             }
             meta={<Badge tone={runStatusTone(run.status)}>{runStatusLabel(run.status)}</Badge>}
           >

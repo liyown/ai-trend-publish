@@ -63,7 +63,6 @@ export function RunDetailView({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const search = AppRoute.useSearch();
-  const section = search.runTab === "publication" ? "publication" : "main";
   const [sectionDirection, setSectionDirection] = useState(1);
   const [sessionDirection, setSessionDirection] = useState(1);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -95,6 +94,10 @@ export function RunDetailView({
   const main = detail?.sessions.find((session) => session.kind === RunSessionKind.Main);
   const publications =
     detail?.sessions.filter((session) => session.kind === RunSessionKind.Publication) ?? [];
+  const section =
+    search.runTab === "publication" || (!search.runTab && !main && publications.length > 0)
+      ? "publication"
+      : "main";
   const selectedSessionId = typeof search.destination === "string" ? search.destination : null;
   const selectedPublication =
     publications.find((session) => session.id === selectedSessionId) ?? publications[0];

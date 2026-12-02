@@ -646,12 +646,13 @@ const WEIXIN_HTML_BODY_MIN_CHARS = 6;
 
 function assertWeixinHtmlBodyCoverage(contentPackage: ContentPackage, html: string): void {
   const htmlText = normalizeCoverageText(stripHtmlTags(html));
-  const paragraphs = contentPackage.document.root.children
-    .map((node) => normalizeCoverageText(blockPlainText(node)))
+  const units = contentPackage.document.root.children
+    .flatMap((node) => coverageUnits(node))
+    .map((text) => normalizeCoverageText(text))
     .filter((text) => text.length >= WEIXIN_HTML_BODY_MIN_CHARS);
-  if (paragraphs.length === 0) return;
-  const missing = paragraphs.filter((text) => !htmlText.includes(text));
-  const coverage = (paragraphs.length - missing.length) / paragraphs.length;
+  if (units.length === 0) return;
+  const missing = units.filter((text) => !htmlText.includes(text));
+  const coverage = (units.length - missing.length) / units.length;
   if (coverage < WEIXIN_HTML_BODY_COVERAGE_MIN) {
     throw new Error(
       `微信动态 HTML 正文覆盖不足（${Math.round(coverage * 100)}%），缺少源文章正文段落；请保留正文内容后重新生成`,
@@ -661,7 +662,7 @@ function assertWeixinHtmlBodyCoverage(contentPackage: ContentPackage, html: stri
 
 function stripHtmlTags(html: string): string {
   return decodeHtmlText(
-    html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " "),
+    html.replace(/<(script|style|sup)\b[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " "),
   );
 }
 
@@ -669,23 +670,45 @@ function normalizeCoverageText(value: string): string {
   return value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 }
 
-function blockPlainText(node: DocumentBlock): string {
+function coverageUnits(node: DocumentBlock): string[] {
   switch (node.type) {
     case "heading":
+      return [coverageInlineText(node.children)];
     case "paragraph":
-      return inlineText(node.children);
+      return splitCoverageClauses(coverageInlineText(node.children));
     case "blockquote":
-      return node.children.map(blockPlainText).join(" ");
+      return node.children.flatMap(coverageUnits);
     case "list":
-      return node.items.map((item) => item.children.map(blockPlainText).join(" ")).join(" ");
+      return node.items.flatMap((item) => item.children.flatMap(coverageUnits));
     case "code":
-      return node.text;
+      return [node.text];
     case "table":
-      return [...node.header, ...node.rows.flat()].map(inlineText).join(" ");
+      return [...node.header, ...node.rows.flat()].map(coverageInlineText);
     case "thematic-break":
     case "html":
-      return "";
+      return [];
   }
+}
+
+function splitCoverageClauses(text: string): string[] {
+  const clauses = text
+    .split(/[。！？；\n]+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  return clauses.length > 0 ? clauses : [text];
+}
+
+function coverageInlineText(nodes: DocumentInline[]): string {
+  return nodes
+    .map((node) => {
+      if (node.type === "text" || node.type === "inline-code") return node.text;
+      if ("children" in node && Array.isArray(node.children)) {
+        return coverageInlineText(node.children);
+      }
+      // Citations are evidence annotations (e.g. "[来源]") that WeChat HTML intentionally strips.
+      return "";
+    })
+    .join("");
 }
 
 function safeHttpUrl(value: string): string | null {

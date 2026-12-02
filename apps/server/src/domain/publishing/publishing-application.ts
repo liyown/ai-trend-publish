@@ -28,12 +28,14 @@ import {
 } from "#runtime";
 import {
   createWorkspaceEntity,
+  reviseWorkspaceEntity,
   type ChannelAccount as WorkspaceChannelAccount,
   type StoredPublication,
 } from "../workspace/domain.ts";
 import type { PublicationDestinationSelection } from "@trendpublish/contracts";
 import type { WorkspaceRepository } from "../workspace/repository.ts";
 import { saveFinalArtifact } from "./artifact-persistence.ts";
+import { stableStringify } from "#runtime";
 
 export interface PublishContentInput {
   packageId: string;
@@ -167,9 +169,8 @@ export class PublishingApplication {
         publishedAt: timestamp,
         metadata: { reconciled: true },
       };
-      const publication = createWorkspaceEntity<
-        Omit<StoredPublication, "revision" | "createdAt" | "updatedAt">
-      >(
+      const savedPublication = await savePublicationRecord(
+        this.options.workspace,
         {
           id: `publication-${requestId.slice(0, 24)}`,
           jobId: input.jobId,
@@ -190,8 +191,7 @@ export class PublishingApplication {
         },
         now,
       );
-      await saveFinalArtifact(this.options.workspace, WorkspaceKind.Publication, publication);
-      publicationId = publication.id;
+      publicationId = savedPublication.id;
     }
 
     const job = await this.options.jobs.get(input.jobId);
@@ -249,9 +249,8 @@ export class PublishingApplication {
         },
         this.taskRunner.forJob(job.id),
       );
-      const publication = createWorkspaceEntity<
-        Omit<StoredPublication, "revision" | "createdAt" | "updatedAt">
-      >(
+      const publication = await savePublicationRecord(
+        this.options.workspace,
         {
           id: `publication-${batch.requestId.slice(0, 24)}`,
           jobId: job.id,
@@ -260,7 +259,6 @@ export class PublishingApplication {
         },
         this.now(),
       );
-      await saveFinalArtifact(this.options.workspace, WorkspaceKind.Publication, publication);
       const status =
         batch.status === PublicationBatchStatus.Succeeded
           ? JobStatus.Succeeded
@@ -322,4 +320,38 @@ function toPublishingAccount(account: WorkspaceChannelAccount): PublishingChanne
     config: account.settings,
     publisher: account.publisher,
   };
+}
+
+/**
+ * Publications are keyed by deterministic `(packageId, destinations)` requestId,
+ * so retries, reconciliations, and subsequent manual republishes advance the
+ * existing publication's revision instead of colliding on revision 1.
+ */
+async function savePublicationRecord(
+  workspace: WorkspaceRepository,
+  payload: Omit<StoredPublication, "revision" | "createdAt" | "updatedAt">,
+  now: Date,
+): Promise<StoredPublication> {
+  const existing = await workspace.get(WorkspaceKind.Publication, payload.id);
+  if (!existing) {
+    return await saveFinalArtifact(
+      workspace,
+      WorkspaceKind.Publication,
+      createWorkspaceEntity(payload, now),
+    );
+  }
+  const existingPayload = {
+    id: existing.id,
+    jobId: existing.jobId,
+    packageId: existing.packageId,
+    batch: existing.batch,
+  };
+  if (stableStringify(existingPayload) === stableStringify(payload)) {
+    return existing;
+  }
+  const { id: _id, ...patch } = payload;
+  return await workspace.save(
+    WorkspaceKind.Publication,
+    reviseWorkspaceEntity(existing, patch, now),
+  );
 }

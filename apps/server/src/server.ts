@@ -178,7 +178,7 @@ export default async function startServer(port = 8000): Promise<void> {
   const app = createHttpApp(deps);
   serveFetch({ port }, (req) => app.fetch(req));
   logger.info(`服务监听在 http://0.0.0.0:${port}`);
-  logger.info("dashboard 地址: http://localhost:8000/dashboard");
+  logger.info(`dashboard 地址: http://localhost:${port}/dashboard`);
   if (process.env.TRENDPUBLISH_DASHBOARD_DEV_SERVER_URL) {
     logger.info(`dashboard 开发代理: ${process.env.TRENDPUBLISH_DASHBOARD_DEV_SERVER_URL}`);
   }

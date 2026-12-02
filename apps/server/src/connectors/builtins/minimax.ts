@@ -111,7 +111,13 @@ class MiniMaxImageClient implements ImageClient {
         model === "image-01"
           ? (["1:1", "16:9", "4:3", "3:2", "2:3", "3:4", "9:16", "21:9"] as const)
           : (["1:1", "16:9", "4:3", "3:2", "2:3", "3:4", "9:16"] as const);
-      payload.aspect_ratio = enumValue(input.aspect_ratio, ratios);
+      const normalizedRatio =
+        input.aspect_ratio === "2.35:1"
+          ? model === "image-01"
+            ? "21:9"
+            : "16:9"
+          : input.aspect_ratio;
+      payload.aspect_ratio = enumValue(normalizedRatio, ratios);
     }
     const hasWidth = input.width !== undefined;
     const hasHeight = input.height !== undefined;

@@ -203,7 +203,7 @@ function IdentityDialog({
           <div className="max-w-2xl">
             <FormField
               label="禁止主题"
-              helper="每行一条；Agent 策略和增强工具会在运行时遵守这些边界。"
+              helper="每行一条；主内容 Agent 与写作风格改写都会遵守这些边界。"
             >
               <Textarea
                 className="min-h-28"

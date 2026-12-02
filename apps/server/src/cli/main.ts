@@ -121,6 +121,74 @@ function waitForLoopbackCode(
   });
 }
 
+/** Falls back to delegating /callback through an already-running local TrendPublish server. */
+async function waitForRunningServerCallback(
+  port: number,
+  expectedState: string,
+  authorizeUrl: string,
+  timeoutMs = 180_000,
+): Promise<string> {
+  const config = readConfig();
+  if (!config) {
+    throw new Error(
+      `端口 ${port} 已被占用，且未找到本地 TrendPublish 配置。请先释放端口 ${port} 后重试。`,
+    );
+  }
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const headers = {
+    authorization: `Bearer ${config.apiKey}`,
+    "content-type": "application/json",
+  };
+  const registerResponse = await fetch(`${baseUrl}/api/cli/oauth-callback/register`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ state: expectedState, timeoutMs }),
+  }).catch(() => null);
+  if (!registerResponse?.ok) {
+    throw new Error(
+      `端口 ${port} 已被占用（当前运行的服务不支持接管 OAuth 回调）。请先停止占用 ${port} 的进程后再执行 trendpublish login。`,
+    );
+  }
+  openBrowser(authorizeUrl);
+  const waitResponse = await fetch(
+    `${baseUrl}/api/cli/oauth-callback/wait?state=${encodeURIComponent(expectedState)}`,
+    { headers },
+  );
+  const body = (await waitResponse.json().catch(() => ({}))) as {
+    code?: string;
+    error?: string;
+  };
+  if (!waitResponse.ok || !body.code) {
+    throw new Error(body.error || `等待 OAuth 回调失败（HTTP ${waitResponse.status}）`);
+  }
+  return body.code;
+}
+
+async function acquireOAuthCode(
+  port: number,
+  expectedState: string,
+  authorizeUrl: string,
+): Promise<{ code: string; viaRunningServer: boolean }> {
+  try {
+    const code = await waitForLoopbackCode(port, expectedState, authorizeUrl);
+    return { code, viaRunningServer: false };
+  } catch (error) {
+    const errno = (error as NodeJS.ErrnoException | null)?.code;
+    if (errno !== "EADDRINUSE") throw error;
+    const code = await waitForRunningServerCallback(port, expectedState, authorizeUrl);
+    return { code, viaRunningServer: true };
+  }
+}
+
+async function notifyRunningServerRelaySync(port: number): Promise<void> {
+  const config = readConfig();
+  if (!config) return;
+  await fetch(`http://127.0.0.1:${port}/api/cli/relay-sync`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${config.apiKey}` },
+  }).catch(() => undefined);
+}
+
 export async function runCommand(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   switch (command) {
@@ -140,7 +208,7 @@ export async function runCommand(argv: string[]): Promise<number> {
     }
     case "open": {
       const config = readConfig() ?? initConfig();
-      const url = `${dashboardUrl(config)}?token=${encodeURIComponent(config.apiKey)}`;
+      const url = `${dashboardUrl(config)}/workspace?token=${encodeURIComponent(config.apiKey)}`;
       openBrowser(url);
       out(url);
       return 0;
@@ -157,7 +225,7 @@ export async function runCommand(argv: string[]): Promise<number> {
         state,
       });
       out("正在打开浏览器登录 becomeopc…");
-      const code = await waitForLoopbackCode(CLI_PORT, state, authorizeUrl);
+      const { code, viaRunningServer } = await acquireOAuthCode(CLI_PORT, state, authorizeUrl);
       const tokens = await exchangeCode({ issuer, redirectUri, code, verifier: pkce.verifier });
       const entitlement = await fetchEntitlement({ issuer, accessToken: tokens.access_token });
       writeRelayCredential({
@@ -166,6 +234,9 @@ export async function runCommand(argv: string[]): Promise<number> {
         expiresAt: entitlement.expires_at,
         product: entitlement.product,
       });
+      if (viaRunningServer) {
+        await notifyRunningServerRelaySync(CLI_PORT);
+      }
       out(`已登录，relay 凭证已保存（${entitlement.plan}，到期 ${entitlement.expires_at}）`);
       return 0;
     }

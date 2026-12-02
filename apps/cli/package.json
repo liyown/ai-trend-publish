@@ -1,6 +1,6 @@
 {
   "name": "@becomeopc/trendpublish",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "TrendPublish — 自托管内容生成与多渠道发布服务（CLI + 常驻后台 + Web Dashboard）",
   "license": "MIT",
   "bin": {

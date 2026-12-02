@@ -5,6 +5,7 @@ import { errorMapper } from "./middleware/errors.ts";
 import { requestContext } from "./middleware/logger.ts";
 import { automationRoutes } from "./routes/automations.ts";
 import { chatbotRoutes } from "./routes/chatbots.ts";
+import { createCliOAuthRoutes } from "./routes/cli-oauth.ts";
 import { connectionRoutes } from "./routes/connections.ts";
 import { contentConfigRoutes } from "./routes/content-config.ts";
 import { executionRoutes } from "./routes/executions.ts";
@@ -31,6 +32,7 @@ export function createHttpApp(deps: HttpDeps): Hono<{ Variables: AppVariables }>
     c.set("deps", deps);
     return next();
   });
+  const cliOAuth = createCliOAuthRoutes();
 
   return new Hono<{ Variables: AppVariables }>()
     .use("*", requestContext)
@@ -38,6 +40,8 @@ export function createHttpApp(deps: HttpDeps): Hono<{ Variables: AppVariables }>
     .use("/api/*", requireBearer)
     .onError(errorMapper)
     .route("/", deps.dashboardApp)
+    .route("/", cliOAuth.callbackRoute)
+    .route("/", cliOAuth.apiRoutes)
     .route("/", createApiRoutes())
     .notFound((c) =>
       c.json({ error: "无效的 API 路径", data: { path: c.req.path, method: c.req.method } }, 404),

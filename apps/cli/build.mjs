@@ -1,6 +1,6 @@
 import { build } from "esbuild";
 import { execSync } from "node:child_process";
-import { cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -29,7 +29,9 @@ await build({
   },
 });
 
-// 3. Ship migrations + dashboard alongside the bundle.
+// 3. Ship fresh migrations + dashboard alongside the bundle.
+rmSync(resolve(here, "dashboard"), { recursive: true, force: true });
+rmSync(resolve(here, "drizzle"), { recursive: true, force: true });
 cpSync(resolve(repoRoot, "dist/dashboard"), resolve(here, "dashboard"), { recursive: true });
 cpSync(resolve(serverRoot, "drizzle"), resolve(here, "drizzle"), { recursive: true });
 

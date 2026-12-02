@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
@@ -13,11 +13,17 @@ import { ProductProofBackdrop, ProductProofFrame } from "./-landing-proof.tsx";
 gsap.registerPlugin(useGSAP, ScrollTrigger);
 
 export function LandingPage() {
-  const { login, isAuthenticated } = useAuth();
+  const { login, isAuthenticated, consumeAutoLoginRedirect } = useAuth();
   const navigate = useNavigate();
   const rootRef = useRef<HTMLElement>(null);
   const [apiKey, setApiKey] = useState("");
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (isAuthenticated && consumeAutoLoginRedirect()) {
+      void navigate({ to: "/workspace", replace: true });
+    }
+  }, [consumeAutoLoginRedirect, isAuthenticated, navigate]);
 
   useGSAP(
     () => {

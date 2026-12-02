@@ -1,7 +1,7 @@
 import type { ConnectorManager } from "#connectors";
 import { Logger } from "#shared/logging";
 import { readRelayCredential, writeRelayCredential, type RelayCredential } from "./credential.ts";
-import { fetchEntitlement, refreshTokens } from "./oauth.ts";
+import { DEFAULT_ISSUER, fetchEntitlement, refreshTokens } from "./oauth.ts";
 
 const logger = new Logger("relay-entitlement");
 
@@ -81,12 +81,13 @@ export async function runEntitlementSync(options: {
   return { refreshed: didRefresh, synced };
 }
 
-/** Runs a sync now and on an interval (hosted mode only). Returns a stop function. */
+/** Runs a sync now and on an interval when hosted issuer or local relay credential exists. Returns a stop function. */
 export function startEntitlementSync(
   connections: ConnectorManager,
   intervalMs = 6 * 60 * 60 * 1000,
 ): () => void {
-  const issuer = process.env.TRENDPUBLISH_BECOMEOPC_ISSUER?.trim();
+  const configuredIssuer = process.env.TRENDPUBLISH_BECOMEOPC_ISSUER?.trim();
+  const issuer = configuredIssuer || (readRelayCredential() ? DEFAULT_ISSUER : "");
   if (!issuer) return () => undefined;
   const sync = (): void => {
     void runEntitlementSync({ issuer, connections }).catch((error) => {

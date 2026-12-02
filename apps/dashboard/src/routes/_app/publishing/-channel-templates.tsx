@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, Check } from "lucide-react";
+import { AlertCircle, ArrowLeft, ArrowRight, Check } from "lucide-react";
 import { useReducedMotion } from "motion/react";
 import { ChatSessionStatus, type ChatSession } from "#platform/api/types.ts";
 import {
@@ -34,6 +34,12 @@ import {
 
 const PAGE_SIZE = 20;
 const PROFILE_ID = "channel-template-authoring/weixin/article";
+const CAPABILITY_LABELS: Record<string, string> = {
+  chat: "对话模型",
+  "source-search": "搜索连接",
+  "source-fetch": "网页抓取",
+  "image-generation": "图片生成",
+};
 
 export function ChannelTemplatesPage({
   channel,
@@ -123,6 +129,36 @@ export function ChannelTemplatesPage({
           className="justify-self-start"
         />
       ) : null}
+      {chatbotProfile.data && !chatbotProfile.data.ready ? (
+        <section
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius)] border border-[var(--warning-border)] bg-[var(--warning-bg)] px-4 py-3.5"
+        >
+          <div className="flex min-w-0 items-start gap-3">
+            <AlertCircle className="mt-0.5 size-4 shrink-0 text-[var(--warning)]" aria-hidden />
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-sm font-semibold text-[var(--ink)]">
+                配置所需连接后即可开始制作模板
+              </p>
+              <p className="text-xs leading-5 text-[var(--muted-strong)]">
+                当前还缺少：
+                {chatbotProfile.data.missingCapabilities
+                  .map((capability) => CAPABILITY_LABELS[capability] ?? capability)
+                  .join("、")}
+                。完成配置后，“制作模板”按钮将自动可用。
+              </p>
+            </div>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void navigate({ to: "/connections", search: { page: 1 } })}
+          >
+            前往连接配置
+            <ArrowRight className="size-3.5" />
+          </Button>
+        </section>
+      ) : null}
       {workspace && !profile?.layout ? (
         <p className="py-8 text-sm text-[var(--muted-strong)]">该渠道没有可配置的排版模板。</p>
       ) : (
@@ -207,12 +243,6 @@ export function ChannelTemplatesPage({
           })}
         </EntityList>
       )}
-      {chatbotProfile.data && !chatbotProfile.data.ready ? (
-        <p className="border-y border-[var(--danger-border)] py-3 text-sm text-[var(--danger)]">
-          模板制作缺少可用连接：{chatbotProfile.data.missingCapabilities.join("、")}
-          。请先到连接页面完成配置。
-        </p>
-      ) : null}
       <EntityList
         title="制作会话"
         description="打开进行中或历史会话会进入独立制作页面，对话和预览互不挤占。"

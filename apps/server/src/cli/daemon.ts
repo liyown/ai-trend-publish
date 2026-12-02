@@ -15,15 +15,28 @@ function call<T>(method: string, ...args: unknown[]): Promise<T> {
   });
 }
 
-function resolveInterpreter(): string {
+function resolveInterpreter(startDir = here): string {
   // Prefer the workspace tsx binary so the TS entry runs without a build step.
-  let dir = here;
+  let dir = startDir;
   for (let depth = 0; depth < 6; depth += 1) {
     const candidate = path.join(dir, "node_modules", ".bin", "tsx");
     if (existsSync(candidate)) return candidate;
     dir = path.dirname(dir);
   }
   return "tsx";
+}
+
+/**
+ * Resolves the script + interpreter for pm2:
+ * - Published single-bin package (`dist/app.js` next to `dist/cli.js`): run `dist/cli.js` with `node`.
+ * - Monorepo source (`apps/server/src/cli/main.ts`): run `main.ts` with `tsx`.
+ */
+export function resolveDaemonEntry(dir = here): { script: string; interpreter: string } {
+  const bundledCli = path.join(dir, "cli.js");
+  if (existsSync(bundledCli)) {
+    return { script: bundledCli, interpreter: process.execPath };
+  }
+  return { script: path.join(dir, "main.ts"), interpreter: resolveInterpreter(dir) };
 }
 
 export interface DaemonStatus {
@@ -45,19 +58,35 @@ async function withConnection<T>(run: () => Promise<T>): Promise<T> {
 
 export async function daemonStart(): Promise<void> {
   initConfig();
-  const script = path.join(here, "main.ts");
+  const entry = resolveDaemonEntry();
+  const env: Record<string, string> = { TRENDPUBLISH_HOME: stateDir() };
+  for (const key of [
+    "TRENDPUBLISH_MIGRATIONS_DIR",
+    "TRENDPUBLISH_DASHBOARD_DIR",
+    "TRENDPUBLISH_BECOMEOPC_ISSUER",
+  ]) {
+    if (process.env[key]?.trim()) env[key] = process.env[key]!.trim();
+  }
   await withConnection(async () => {
-    const existing = await call<DaemonStatus[]>("describe", CLI_PROCESS_NAME);
+    const existing = await call<Array<DaemonStatus & { pm2_env?: { pm_exec_path?: string } }>>(
+      "describe",
+      CLI_PROCESS_NAME,
+    );
     if (Array.isArray(existing) && existing.length > 0) {
-      await call("restart", CLI_PROCESS_NAME);
-      return;
+      const execPath = existing[0]?.pm2_env?.pm_exec_path;
+      if (execPath === entry.script) {
+        await call("restart", CLI_PROCESS_NAME);
+        return;
+      }
+      // Replace stale process definition (e.g. upgrading from source/older path to bundled cli.js).
+      await call("delete", CLI_PROCESS_NAME);
     }
     await call("start", {
       name: CLI_PROCESS_NAME,
-      script,
+      script: entry.script,
       args: ["start"],
-      interpreter: resolveInterpreter(),
-      env: { TRENDPUBLISH_HOME: stateDir() },
+      interpreter: entry.interpreter,
+      env,
       autorestart: true,
       max_restarts: 10,
     });

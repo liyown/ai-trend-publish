@@ -1,0 +1,21 @@
+# syntax=docker/dockerfile:1
+# Lean WeChat relay image: server + contracts only (no Dashboard). The relay runs
+# `pnpm run relay`. better-sqlite3 installs its prebuilt binary for the target platform.
+FROM node:24-slim
+WORKDIR /app
+ENV NODE_ENV=production
+
+RUN npm install -g pnpm@10.24.0
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json ./
+COPY apps/server/package.json ./apps/server/package.json
+COPY packages/contracts/package.json ./packages/contracts/package.json
+RUN pnpm install --frozen-lockfile --filter @trendpublish/server...
+
+COPY packages/contracts ./packages/contracts
+COPY apps/server ./apps/server
+RUN mkdir -p /app/data && chown -R node:node /app
+
+USER node
+EXPOSE 8080
+CMD ["pnpm", "--filter", "@trendpublish/server", "relay"]

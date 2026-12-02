@@ -1,14 +1,19 @@
 services:
   weixin-relay:
-    image: ghcr.io/liyown/ai-trend-publish:latest
+    image: docker.io/liuyaowen0925/ai-trend-publish:latest
     container_name: trendpublish-weixin-relay
     restart: unless-stopped
     command: ["pnpm", "run", "relay"]
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     env_file:
       - ./config/.env
     environment:
       PORT: "8080"
     volumes:
       - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

@@ -9,12 +9,55 @@ import { initializeAppConfig } from "#shared/config";
 import { Logger } from "#shared/logging";
 import { serveFetch } from "#shared/node";
 import { redactSensitiveText } from "#shared/utilities";
+import { createEntitlementVerifier, type RelayEntitlement } from "./entitlement.ts";
+import { createQuotaStore, quotaWindow } from "./quota.ts";
 
 const logger = new Logger("weixin-relay");
 const WEIXIN_RELAY_PROTOCOL_VERSION = 2;
 const config = initializeAppConfig();
-if (!config.server.apiKey.trim()) throw new Error("weixin-relay 需要 server.apiKey");
+
+// Hosted mode: verify becomeopc entitlement JWTs + enforce relay-side quota.
+// Self-hosted/simple mode (no issuer): fall back to the shared server.apiKey token.
+const becomeopcIssuer = process.env.TRENDPUBLISH_BECOMEOPC_ISSUER?.trim();
+const relayAudience = process.env.TRENDPUBLISH_RELAY_AUDIENCE?.trim() || "trendpublish";
+const verifier = becomeopcIssuer
+  ? createEntitlementVerifier({
+      issuer: becomeopcIssuer,
+      audience: relayAudience,
+      jwksUrl: process.env.TRENDPUBLISH_BECOMEOPC_JWKS_URL?.trim() || undefined,
+    })
+  : null;
+const quota = verifier
+  ? createQuotaStore(
+      process.env.TRENDPUBLISH_RELAY_QUOTA_PATH?.trim() || "data/relay-quota.sqlite3",
+    )
+  : null;
+if (!verifier && !config.server.apiKey.trim()) {
+  throw new Error(
+    "weixin-relay 需要 server.apiKey（或配置 TRENDPUBLISH_BECOMEOPC_ISSUER 启用 entitlement 模式）",
+  );
+}
 const port = Number(process.env.PORT ?? config.server.port ?? 8080);
+
+async function authenticate(
+  request: Request,
+): Promise<{ entitlement: RelayEntitlement | null } | null> {
+  const header = request.headers.get("authorization") ?? "";
+  const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  if (!token) return null;
+  if (verifier) {
+    try {
+      return { entitlement: await verifier(token) };
+    } catch (error) {
+      logger.warn(
+        "entitlement 拒绝:",
+        redactSensitiveText(error instanceof Error ? error.message : String(error)),
+      );
+      return null;
+    }
+  }
+  return (await authorized(request, config.server.apiKey)) ? { entitlement: null } : null;
+}
 
 serveFetch({ port }, async (request) => {
   const url = new URL(request.url);
@@ -22,10 +65,12 @@ serveFetch({ port }, async (request) => {
     return Response.json({
       ok: true,
       service: "weixin-relay",
+      mode: verifier ? "entitlement" : "shared-token",
       timestamp: new Date().toISOString(),
     });
   }
-  if (!(await authorized(request, config.server.apiKey))) {
+  const auth = await authenticate(request);
+  if (!auth) {
     return Response.json({ success: false, error: "Unauthorized" }, { status: 401 });
   }
   try {
@@ -53,7 +98,26 @@ serveFetch({ port }, async (request) => {
     }
     if (request.method === "POST" && url.pathname === "/api/weixin/publish") {
       const draft = draftInput(body.payload);
-      return ok({ ...(await client.createDraft(draft)), coverMediaId: draft.coverMediaId });
+      const nowMs = Date.now();
+      if (auth.entitlement && quota) {
+        const status = quota.check(auth.entitlement, nowMs);
+        if (!status.allowed) {
+          return Response.json(
+            {
+              success: false,
+              error: "quota_exhausted",
+              message: `本${status.isTrial ? "试用" : "订阅"}周期配额已用尽（${status.limit} 篇），请升级或续订`,
+              quota: { limit: status.limit, used: status.used, isTrial: status.isTrial },
+            },
+            { status: 402 },
+          );
+        }
+      }
+      const result = await client.createDraft(draft);
+      if (auth.entitlement && quota) {
+        quota.record(auth.entitlement.sub, quotaWindow(auth.entitlement, nowMs).periodKey);
+      }
+      return ok({ ...result, coverMediaId: draft.coverMediaId });
     }
     return Response.json({ success: false, error: "Not Found" }, { status: 404 });
   } catch (error) {

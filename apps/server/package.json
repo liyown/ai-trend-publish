@@ -49,6 +49,7 @@
     "croner": "^11.0.1",
     "drizzle-orm": "^0.45.4",
     "hono": "catalog:",
+    "jose": "^6.2.19",
     "marked": "^4.2.3",
     "parse5": "^8.0.1",
     "undici": "^7.24.8",

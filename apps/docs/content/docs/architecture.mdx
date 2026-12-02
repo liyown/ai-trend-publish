@@ -1,84 +1,113 @@
 ---
-title: 架构
-description: TrendPublish v4 模块化单体架构、三层正交表达模型、ReAct 循环与发布安全边界
+title: 架构与设计取舍
+description: 为什么是模块化单体、为什么不把外部发布做成 Agent Tool、以及可恢复运行时的内部边界
 ---
 
-TrendPublish 是一个以原生 Tool Calling ReAct 为核心的 TypeScript 模块化单体（Modular Monolith）。系统不维护僵化的多段式文章流水线，也不把真实外部发布副作用直接交给大模型。
+写这个系统的过程中，我们做过几次很明确的反直觉取舍：没有拆成一堆微服务，没有把“写文章”拆成五个串行 Prompt 节点，也没有把“发公众号草稿”直接注册成 Agent Tool。
+
+这一页讲清楚这套 v4 架构长什么样，以及每一条边界背后真正想防的坑。
+
+## 全景数据流
 
 ```text
-自动化任务 / 手动运行
-   └─▶ ContentReactAgent（主内容生产，原生 Tool Calling + 摘要裁剪 + 证据定位）
-          └─▶ ArticleCompiler 确定性校验 & 冻结 ──▶ ContentPackage v5 (MasterContent)
-                 │
-                 ▼  有界并发多目的地扇出（PublicationRunner）
-          ┌──────────────────────────────────────────────────────────┐
-          │ 目标 A（账号 / 发布类型 / WritingStyle / ChannelTemplate） │
-          │   1. WritingStyle 受控改写（含冻结证据重校验）             │
-          │   2. 渠道准备 ReAct（动态 HTML 或 DSL v2 + 异步生图编排）   │
-          │   3. 确定性上传资源 + 渠道 API 投递 + 回执台账去重          │
-          └──────────────────────────────────────────────────────────┘
+自动化任务（Cron / 手动）
+   │
+   ▼
+ContentReactAgent（主内容生产：原生 Tool Calling + 摘要裁剪 + 原句定位）
+   │  submit_master_content
+   ▼
+ArticleCompiler（确定性 AST 编译 + evidence:// 证据核验 + 冻结 checksum）
+   │
+   ▼
+ContentPackage v5（不可变母稿，入库复用）
+   │
+   ▼  PublicationRunner（有界并发扇出，默认 maxConcurrency = 3）
+   ├──▶ 目的地 A（深巷的狸花猫 · 公众号深度叙事 · 动态 HTML）
+   │      1. WritingStyle 受控改写 ──▶ ArticleCompiler 证据重校验
+   │      2. WeixinArticlePreparationAgent ──▶ submit/poll 断点生图 + HTML 覆盖校验
+   │      3. 确定性上传封面/插图 ──▶ 创建草稿（TaskEffect.Unsafe）──▶ 写回执台账
+   └──▶ 目的地 B（另一个账号 · 独立隔离，互不影响）
 ```
 
-## 工程边界
+## 目录与硬边界
 
-- **`packages/contracts`**：全仓单一事实源 Zod Schema 与 TypeScript 契约，不依赖服务端运行时。
-- **`apps/server`**：模块化单体与 Hono HTTP 装配根，模块间通过包内 `#imports` 显式边界通信：
-  - `src/runtime`：业务无关的 Run / Session / Activity、Job / Task、检查点与未知副作用状态机。
-  - `src/connectors`：外部服务协议映射、凭证与请求覆盖、纯一调用能力 Client。
-  - `src/agent`：通用原生 Tool Calling ReAct 循环与交互式 ChatBot Agent。
-  - `src/domain/article`：`ContentPackage v5`、`ContentStrategy`、主内容 ReAct 与确定性 `ArticleCompiler`。
-  - `src/domain/publishing`：`ChannelRegistry`、`WritingStyle` 目录与受控改写、`ChannelTemplate` 策略、异步生图检查点编排与有界并发 `PublicationRunner`。
-  - `src/domain/chatbot` / `automation` / `workspace`：可复用多轮对话、时区感知 Cron 自动化与工作区配置。
-  - `src/db`：Drizzle ORM + `better-sqlite3`（29 张业务与运行时表 + 显式 SQL 迁移）。
-  - `src/http`：Hono HTTP 路由（导出 `AppType` 供 Dashboard 端到端类型推导）与 `hono/streaming` SSE。
-- **`apps/dashboard`**：TanStack Router + React 19 管理端，仅通过 `hc<AppType>()` 调用 HTTP 契约，不导入任何服务端运行时代码。
-- **`apps/docs`**：基于 Fumadocs + Vite 的静态文档站点。
+整个仓库是一个 **TypeScript 模块化单体（Modular Monolith）**，模块边界不是靠口头约定，而是由 `tests/architecture-boundaries.test.ts` 在每次 CI 里强校验：
 
-上述模块边界由 `tests/architecture-boundaries.test.ts` 自动化持续校验。
+<Files>
+  <Folder name="packages/contracts" defaultOpen>
+    <File name="单一事实源：全仓 Zod Schema 与前后端共享 TypeScript 契约" />
+  </Folder>
+  <Folder name="apps/server/src" defaultOpen>
+    <Folder name="runtime">
+      <File name="业务无关：Run / Session / Activity、Job / Task 检查点、Unsafe 副作用状态机" />
+    </Folder>
+    <Folder name="connectors">
+      <File name="外部服务协议映射、凭证加密与请求覆盖、纯一调用能力 Client" />
+    </Folder>
+    <Folder name="agent">
+      <File name="通用原生 Tool Calling ReAct 循环与交互式 ChatBot Agent" />
+    </Folder>
+    <Folder name="domain/article">
+      <File name="ContentPackage v5、ContentStrategy、主内容 ReAct、ArticleCompiler" />
+    </Folder>
+    <Folder name="domain/publishing">
+      <File name="WritingStyle 改写、ChannelTemplate 策略、异步生图编排、PublicationRunner" />
+    </Folder>
+    <Folder name="db & http">
+      <File name="Drizzle + better-sqlite3（29 张表）与 Hono RPC（导出 AppType）" />
+    </Folder>
+  </Folder>
+  <Folder name="apps/dashboard">
+    <File name="TanStack Router + React 19，仅通过 hc<AppType>() 消费 HTTP 契约" />
+  </Folder>
+  <Folder name="apps/docs">
+    <File name="Fumadocs + Vite 8 静态预渲染文档站" />
+  </Folder>
+</Files>
 
-## Agent 与工具
+## 五个关键设计取舍
 
-`apps/server/src/agent` 实现原生 Tool Calling ReAct 循环。模型调用本身可安全重试，不写入 Task 检查点；工具调用依据副作用语义成为可恢复 Task。运行记录仅保留轮次生命周期、脱敏工具参数与 observation，不把原始增量或隐藏思维链写入数据库。
+### 1. 为什么用单一 ReAct，而不是五段式固定流水线？
 
-连接不是直接暴露给模型的任意 API。应用层将内容方案明确授权的连接转换为窄工具（搜索、网页抓取、图片生成等）。抓取正文时，工具响应会自动执行观察摘要裁剪，避免上下文爆炸，并在崩溃恢复时从持久化 `MaterialSnapshot` 重放；需要精确核对原句时，Agent 通过 `locate_material_quotes` 混合检索分段读取。
+以前那种“步骤 1 抓链接 → 步骤 2 写大纲 → 步骤 3 扩写 → 步骤 4 润色 → 步骤 5 检查”的流水线，看似整齐，实际一遇到信息不足或源站失效就卡死，而且每一段都在放大前一段的失真。
 
-默认最大预算为 24 轮，内容方案可在安全范围内覆盖。最后一个允许轮次进入强制收口模式：隐藏普通探索工具，只开放结构化提交工具，确保模型输出当前最佳结果。
+v4 直接用原生 Tool Calling ReAct（默认最多 24 轮，方案可调）：
 
-## 共享内容生产与三层表达模型
+- **什么时候多搜两轮、什么时候该停下来写**，由 Agent 根据手头材料自己决定；
+- **防上下文爆炸**：抓取网页正文时自动返回摘要，原文冻结进 `MaterialSnapshot`，需要核对精确数据或原话时通过 `locate_material_quotes` 分段精读；
+- **强制收口兜底**：到了最后一轮，运行时自动隐藏所有探索类工具，只保留 `submit_master_content`，确保不至于空手退出。
 
-主内容阶段只关心事实、观点与核心叙事：
+### 2. 为什么绝不把「发布到渠道」做成 Agent Tool？
 
-1. **`ContentIdentity`（内容身份）**：定义长期定位、读者画像、编辑标准与禁忌。
-2. **`ContentStrategy`（内容策略）**：指导研究深度与结构目标，自然表达与反 AI 味约束直接内置于主 ReAct，不再使用外挂“增强工具”做二次盲改。
-3. **`MasterContent` / `ContentPackage v5`**：经 `ArticleCompiler` 确定性编译、校验引用与冻结 checksum 后进入内容库，可无限次复用到不同账号与渠道。
+外部发布有不可逆副作用。大模型遇到一个超时错误，第一反应往往是“再调用一次试试”——放到微信草稿箱 API 上，就是同一篇文章出现两份草稿。
 
-发布阶段引入另外两层正交配置：
+TrendPublish 把准备和投递彻底切开：
 
-- **`WritingStyle`（写作风格）**：按目标平台或账号习惯对冻结主稿做受控语言风格改写（语域、句长节奏、段落结构、Emoji、开篇与收尾、篇幅）。改写结果必须再次通过 `ArticleCompiler` 校验，确保所有 `evidence://` 冻结引用完整保留且未引入虚构引用。
-- **`ChannelTemplate`（排版模板）**：只管视觉呈现，不管文字内容。支持“跟随激活版本（`activeVersionId`）”自动同步最新模板，或“锁定不可变 `templateVersionId`”。
+- Agent 最多走到 `submit_weixin_article`（产出一份校验通过的 `ChannelVariant`）；
+- 真正的封面上传、正文插图替换、调用微信创建草稿全部由确定性的 `PublicationRunner` 执行，且外部写步骤显式标记为 `TaskEffect.Unsafe`；
+- 按 `(packageId, destinationId)` 持久化投递回执——同一批次重试时，已经成功的账号直接跳过；
+- 如果创建草稿请求发出去后进程崩溃或网络断连、结果不明，目的地直接转成 **`needs_attention`**，系统拒绝自动重试（接口返回 `409`），等你在草稿箱核实后通过 `reconcile` 人工拍板。
 
-## 渠道准备与异步生图编排
+### 3. 为什么大改写之后不会把事实改飞？
 
-微信公众号图文由统一的 `WeixinArticlePreparationAgent` 准备，模板预览与真实发布复用同一套逻辑与检查点：
+把母稿拿去给小红书或公众号做风格改写，最怕模型顺手把数字改圆、把限定词删掉，或者干脆把出处丢了。
 
-- **`prompt_only`（动态 HTML）**：ReAct 针对完整文章生成最终内联 HTML，`checkpoint_weixin_html` 校验非空、体积、素材引用与正文覆盖率，防止漏段或静默截断。
-- **`prompt_with_dsl`（固定 DSL）**：使用 `weixin-html-layout.v2` 递归布局树协议，迭代验证每个正文节点完整、唯一且顺序不变，由确定性编译器生成微信合规内联 HTML。
+在 `WritingStyle` 改写阶段：
 
-图片生成采用 **Connector 一调用 + Runtime 检查点轮询** 的分层架构：
+- 母稿的证据清单是**只读冻结**的，改写模型不能新增 `evidence://` 链接；
+- 改写输出必须重新走一遍 `ArticleCompiler`，检查所有正文引用是否依然指向冻结证据、是否满足长度与结构约束；
+- 微信动态 HTML 在 `checkpoint_weixin_html` 阶段还会剥离 `<sup>` 角标与标签后按句校验正文覆盖率（≥ 80%），防止排版模型为了“好看”把正文砍掉一半。
 
-- 同步生图 Connector（如 MiniMax / OpenAI 兼容）在 `submit()` 中直接返回图片结果。
-- 异步生图 Connector（如 DashScope `wanx-*`）拆分为纯一调用的 `submit()`（仅提交任务并返回 `taskId`）与 `poll()`（仅查询一次任务状态）。
-- `apps/server/src/domain/publishing/image-asset.ts` 中的 `generateImageWithPolling` 将 `submit` 封装为 `TaskEffect.Unsafe` 检查点，再由运行时在支持 `AbortSignal` 取消和 `image.poll` 可观测事件的循环中轮询直至完成。进程崩溃后恢复会直接复用已检查点的 `taskId` 继续轮询，避免重复提交和重复扣费。
+### 4. 为什么生图要拆成「Connector 一调用 + Runtime 检查点轮询」？
 
-## 发布安全边界与多目的地并发
+不同生图厂商脾气完全不同：MiniMax、OpenAI 是同步返回，通义万相（DashScope `wanx-*`）则是先返回一个 `taskId`，要等几十秒不断轮询。
 
-真实外部发布永不作为 Agent Tool。`PublicationRunner` 消费通过校验的 `ChannelVariant`，冻结不可变 `PreparedPublication` 后再执行素材上传、占位符替换和渠道 API 调用：
+如果把轮询写死在 Connector 里，一旦轮询到第 20 秒服务重启，恢复时就会重新调一次生图接口，花两份钱。拆开之后：
 
-- **有界并发**：多个目的地按 `maxConcurrency`（默认 `3`）并行执行，彼此故障完全隔离，批次结果聚合为 `succeeded`、`partial`、`failed` 或 `needs_attention`。
-- **回执台账防重**：按 `(packageId, destinationId)` 持久化投递回执，重试整个发布任务时已成功目的地自动跳过。
-- **未知副作用保护**：外部写入（如创建微信草稿）标记为 `TaskEffect.Unsafe`；若请求中途断连或进程崩溃导致结果不确定，目的地转为 `needs_attention`，禁止自动重发，需人工核对后通过 `reconcile` 接口标记确认或重置。
+- **Connector 只管发一次 HTTP**：`submit()` 只提交任务，`poll()` 只查一次状态；
+- **Runtime 管检查点与取消**：`generateImageWithPolling` 把 `submit` 封装成 `TaskEffect.Unsafe` 检查点落盘，再用支持 `AbortSignal` 的循环去 `poll`，并把每次轮询进度通过 `image.poll` 推到前端活动流。进程重启后直接从检查点拿出 `taskId` 继续等结果。
 
-## 可复用 ChatBot 与实时运行流
+### 5. 为什么活动流和模型原始流要拆成两条 SSE？
 
-- **ChatBot**：基于 `ChatbotProfileRegistry`，会话创建即冻结 Profile 版本；`clientTurnId` 保障 Turn 幂等；候选 `ChatArtifact` 不可变并通过 `basedOnArtifactId` 形成修订链，必须经过真实内容预览并签发有效回执后才能确认为正式业务版本。
-- **实时运行流**：所有 `RunActivity` 先持久化再通过 `GET /api/runs/:runId/events` 推送，客户端以 `Last-Event-ID` 或 `afterSequence` 断线续传；模型文本与工具参数原始增量走独立的临时流 `/api/runs/:runId/model-stream`，不落库、不泄露凭证。
+- `GET /api/runs/:runId/events`：**可恢复活动流**。每一条活动先写 SQLite 再推送，带单调 `sequence` 作为 SSE `id`，刷新页面或断网重连用 `Last-Event-ID` 无缝补齐。
+- `GET /api/runs/:runId/model-stream`：**临时增量流**。实时看模型打字和工具参数增量用，**绝不落库、不回放、不存隐藏思维链**，避免把数据库撑爆或意外持久化敏感片段。

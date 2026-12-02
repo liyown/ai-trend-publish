@@ -1,11 +1,21 @@
 ---
-title: 配置
-description: 环境变量部署配置、对象存储与 Dashboard Web 管理对象说明
+title: 配置与概念
+description: 环境变量只管基础设施，业务对象全部在工作台维护，以及三层表达的优先级规则
 ---
 
-## 部署配置（环境变量）
+TrendPublish 把配置明确切成两半：
 
-运行配置全部来自环境变量（参见仓库根目录 `.env.example`），由 `apps/server/src/shared/utils/config` 中的 `initializeAppConfig` 加载。它只负责基础设施，不包含模型、密钥、素材或发布账号：
+- **`.env` 环境变量**：只管基础设施（端口、密钥、SQLite 路径、对象存储、OpenTelemetry），不塞任何模型 Key、提示词或公众号配置。
+- **Dashboard 工作台**：模型连接、内容身份、来源、写作风格、排版模板、发布账号全在界面里配，落盘在本地 SQLite（Drizzle ORM + `better-sqlite3`）。
+
+<Callout type="info" title="没有庞大的 YAML/TS 配置文件">
+  v4 不使用 `trendpublish.config.ts`，也没有旧版配置文件导入路径。换一台机器部署时，只需要带走
+  `.env` 和 `data/` 目录。
+</Callout>
+
+## 基础设施环境变量
+
+完整模板见仓库根目录 `.env.example`：
 
 ```dotenv
 TRENDPUBLISH_API_KEY=change-me
@@ -16,95 +26,78 @@ OTEL_ENABLED=true
 OTEL_SERVICE_NAME=trendpublish
 ```
 
-Docker 部署通过 `config/.env` 注入这些变量。系统不使用 `trendpublish.config.ts`，也没有旧版本配置导入路径。
+### 对象存储（图片与装饰资源）
 
-## 对象存储
+封面图、配图和固定模板里的装饰图统一用内部 `object://` URI 引用，**存储桶不需要对外公开**——工作台预览和发布适配器都由服务端直接读取字节，API 响应、日志和内容包里永远不会出现 S3 密钥或预签名链接。
 
-所有图片与媒体资产统一以内部 `object://` URI 保存。存储桶无需公开访问，Dashboard 预览与发布 Adapter 均由服务端读取对象字节；API 响应、日志和内容包中不包含 S3 凭证或预签名 URL。
+<Tabs items={["本地目录（默认）", "S3 / MinIO（生产推荐）"]}>
+  <Tab value="本地目录（默认）">
+    适合单机开发或单容器持久化挂载，和 SQLite 一起放在 `./data` 里备份最省心：
 
-默认使用本地目录模式：
+    ```dotenv
+    TRENDPUBLISH_OBJECT_STORAGE=local
+    TRENDPUBLISH_OBJECT_STORAGE_PATH=data/objects
+    ```
 
-```dotenv
-TRENDPUBLISH_OBJECT_STORAGE=local
-TRENDPUBLISH_OBJECT_STORAGE_PATH=data/objects
+  </Tab>
+  <Tab value="S3 / MinIO（生产推荐）">
+    如果跑在带实例角色的云主机上，可以省略 `S3_ENDPOINT`、密钥对和 `S3_PREFIX`；一旦显式配置 Access Key 与 Secret Key，两者必须成对提供：
+
+    ```dotenv
+    TRENDPUBLISH_OBJECT_STORAGE=s3
+    S3_ENDPOINT=https://s3.example.com
+    S3_REGION=us-east-1
+    S3_BUCKET=trendpublish
+    S3_ACCESS_KEY_ID=...
+    S3_SECRET_ACCESS_KEY=...
+    S3_FORCE_PATH_STYLE=false
+    S3_PREFIX=objects
+    ```
+
+  </Tab>
+</Tabs>
+
+## 连接配置与请求覆盖
+
+在 **设置 → 连接** 里维护的所有凭证（API Key、App Secret、代理 URL）写库后**永不通过 API 回显**，前端只能看到某个字段“已设置 / 未设置”。
+
+遇到非标网关或需要微调模型采样参数时，可以直接用连接级覆盖，不用改代码：
+
+| 覆盖项    | 生效规则                                                        | 常见用法                               |
+| --------- | --------------------------------------------------------------- | -------------------------------------- |
+| `Headers` | 合并进请求头，但认证保留字段不可覆盖                            | 网关自定义路由头、租户标识             |
+| `Query`   | 追加到 URL，同名参数以覆盖值为准                                | Azure OpenAI `api-version` 等          |
+| `Body`    | 仅对标准 JSON 对象递归合并，数组直接替换；不影响 GET 与文件上传 | `temperature`、`top_p`、供应商扩展开关 |
+
+<Callout type="warn" title="为什么连接里没有「超时」和「重试次数」？">
+  超时控制、重试退避和异步轮询属于运行时的职责，不属于某个外部连接的配置。Connector
+  自己只做“一次请求、一次协议映射”，这样排错时你永远清楚到底发出了什么请求。
+</Callout>
+
+## 写作风格（`WritingStyle`）
+
+主内容阶段只负责把事实写透，**不绑死任何平台语气**。到了发布阶段，目标账号的 `WritingStyle` 才会接手改写：
+
+- 控制维度：语域、句长节奏、段落结构、Emoji 规则、开篇/收尾方式、禁用套话、字数区间。
+- 5 套内置预设：`preset:weixin-editorial`、`preset:weixin-digest`、`preset:xiaohongshu-card`、`preset:zhihu-analysis`、`preset:social-brief`。
+- **防跑偏机制**：改写完成后，结果必须再次通过 `ArticleCompiler` 校验。哪怕改写模型想自作聪明删掉一条证据引用或编一条新出处，都会当场拦截。
+
+## 排版模板（`ChannelTemplate`）与覆盖优先级
+
+一个账号、一条内容方案、一次手动发布都能指定写作风格和排版策略，最终生效顺序很直白：
+
+```text
+手动发布临时覆盖  >  内容方案目的地设置  >  发布账号默认配置  >  渠道内置自适应
 ```
 
-生产环境可切换为 AWS S3、MinIO 或兼容 S3 服务：
+选择固定排版模板时，有两种版本绑定方式，按你的发布习惯二选一：
 
-```dotenv
-TRENDPUBLISH_OBJECT_STORAGE=s3
-S3_ENDPOINT=https://s3.example.com
-S3_REGION=us-east-1
-S3_BUCKET=trendpublish
-S3_ACCESS_KEY_ID=...
-S3_SECRET_ACCESS_KEY=...
-S3_FORCE_PATH_STYLE=false
-S3_PREFIX=objects
-```
+- **跟随激活版本**（不锁 `templateVersionId`）：每次发布自动读取当前 `activeVersionId`。你在模板页升级并激活了 v3，所有旧方案立刻生效，不用逐个去改。
+- **锁定具体版本**（显式绑定 `templateVersionId`）：永远按那个不可变快照渲染，适合栏目视觉冻结、不想被误改动的账号。
 
-`S3_ENDPOINT`、密钥对和 `S3_PREFIX` 可省略以使用默认 endpoint、实例角色凭证与桶根目录；若显式配置 Access Key 与 Secret Key，两者必须成对提供。
+### 微信公众号的两种排版模式
 
-## Web 管理对象
+- **动态 HTML（`prompt_only`）**：保存一套排版审美规则（Prompt），发布准备 Agent 根据整篇文章内容直接生成内联 HTML。落盘前必须过 `checkpoint_weixin_html` 校验（体积、素材占位符、正文覆盖率 ≥ 80%），防止模型把后半段正文偷懒截断。
+- **固定 DSL（`prompt_with_dsl`）**：采用 `weixin-html-layout.v2` 递归布局树协议，支持结构化样式、背景色、渐变、固定背景/装饰图（经服务端字节魔数校验并按 SHA-256 冻结到对象存储）和动态素材槽位，拒绝原始 CSS、脚本或外链，由确定性编译器直接输出微信合规 HTML。
 
-以下业务对象均通过 Dashboard 维护并持久化到本地 SQLite（Drizzle ORM + `better-sqlite3`）：
-
-- **连接与凭证**（模型、搜索、网页抓取、图片生成、通知）
-- **内容身份**（`ContentIdentity`）
-- **知识库**（`KnowledgeBase`）
-- **URL / 查询来源与来源分组**（`SourceCollection`）
-- **内容方案**（`ContentPlan` 与 `ContentStrategy`）
-- **写作风格**（`WritingStyle`，含内置预设与自定义风格）
-- **发布账号**（`ChannelAccount`，接入方式、公开设置与凭证统一维护）
-- **渠道排版模板及不可变版本**（`ChannelTemplate`）
-- **自动化任务**（`Automation`，支持时区感知 Cron 与手动运行）
-- **内容包、运行记录、发布回执、Job 与 Task**
-
-## 连接与请求覆盖
-
-Connector 定义基础配置字段和凭证字段。凭证保存后永不通过 API 回显，界面仅返回每个凭证字段是否已设置。
-
-支持连接级请求覆盖：
-
-- **`Headers`**：合并到标准请求头，认证保留字段不可覆盖。
-- **`Query`**：追加到 URL，同名参数以覆盖值为准。
-- **`Body`**：仅对标准 JSON 对象请求递归合并，数组直接替换；GET 与文件上传不受影响。
-
-模型采样参数（如 `temperature`、`top_p`）可放在 Body 覆盖中。超时、重试、异步轮询和任务恢复属于运行时职责，不作为连接配置。
-
-普通“连接”页面仅管理 Agent 工具连接；渠道专用连接由“发布账号”内部维护并隐藏。系统仅把内容方案明确授权的能力转换为窄 Agent Tool，模型无法接触凭证或任意底层 API。
-
-## 内容方案与策略
-
-内容策略（`ContentStrategy`）预设只声明研究目标、证据原则与默认轮次上限，不规定固定流水线顺序。内容方案可在安全范围内覆盖最大 Agent 轮次；最后一个允许轮次会自动进入强制收口模式，只开放提交工具以确保产出当前最佳结果。自然表达与去 AI 味规则直接内置于主 ReAct 提示与约束中，不再配置外挂增强工具。
-
-## 写作风格（WritingStyle）
-
-写作风格定义目标平台的语言表现特征：语域、句长节奏、段落结构、Emoji 使用规则、开篇/收尾结构、禁用套话以及字数区间。
-
-系统内置 5 套预设风格：
-
-1. `preset:weixin-editorial`（微信公众号深度长文）
-2. `preset:weixin-digest`（微信公众号简报速览）
-3. `preset:xiaohongshu-card`（小红书卡片笔记）
-4. `preset:zhihu-analysis`（知乎深度分析）
-5. `preset:social-brief`（社交媒体短帖快讯）
-
-用户可在 **发布 → 写作风格** 新建、编辑或删除自定义风格。发布账号可设置默认写作风格，内容方案或手动发布目的地可按需覆盖；改写发生在发布准备阶段，且受 `ArticleCompiler` 确定性校验保护，确保所有冻结证据引用不被篡改或丢失。
-
-## 渠道排版模板
-
-渠道排版模板统一在 Dashboard 的 **发布 → 模板**（`/publishing/templates`）按 `channel + publicationType` 分组维护。账号保存默认排版策略，内容方案与手动发布可以覆盖，优先级为：
-
-`手动发布 > 内容方案 > 发布账号 > 渠道内置自适应`
-
-选择固定模板时，支持两种版本引用方式：
-
-- **跟随激活版本**（不绑定 `templateVersionId`）：发布时自动读取模板当前的 `activeVersionId`，激活新版本后无需逐个修改内容方案。
-- **锁定具体版本**（显式绑定 `templateVersionId`）：始终使用该不可变快照版本，不受后续激活版本变更影响。
-
-微信公众号图文模板支持两种明确模式：
-
-- **动态 HTML（`prompt_only`）**：保存固定排版 Prompt，发布 ReAct 针对完整文章生成最终内联 HTML，经正文覆盖率校验后冻结。
-- **固定 DSL（`prompt_with_dsl`）**：采用 `weixin-html-layout.v2` 递归布局树协议，支持结构化样式、背景色、渐变、固定背景/装饰图和动态素材槽位，拒绝原始 CSS、选择器、脚本或外链样式，由确定性编译器生成合规微信 HTML。
-
-制作模板通过标准多轮 ChatBot 进行（支持“参考公众号”和“风格咨询”两个入口）。固定 DSL 模式可上传 PNG/JPEG/GIF/WebP 装饰资源，经服务端魔数校验并按 SHA-256 冻结到对象存储；确认保存前必须选择真实内容包生成微信手机端预览并校验预览回执。
+制作固定模板在 **发布 → 排版模板** 通过多轮 ChatBot 完成，支持「参考公众号」和「咨询排版风格」两个入口；确认保存前，系统强制要求用一份真实内容包生成手机端预览并签发预览回执，避免盲存一个坏模板。

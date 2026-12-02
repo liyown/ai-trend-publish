@@ -1,23 +1,51 @@
 ---
-title: TrendPublish
-description: 以原生 Tool Calling ReAct 为核心的自动化内容生产与多渠道发布系统
+title: 为什么是 TrendPublish
+description: 写一篇有出处的稿子，按每个账号的脾气与版式安全发出去
 ---
 
-TrendPublish 使用共享 ReAct Agent 将内容身份、内容策略与工具 observation 冻结为带 `MasterContent` 的平台中立内容包（`ContentPackage v5`），再由发布层按目标账号的写作风格与排版模板独立适配并投递到多个渠道。
+大多数内容自动化脚本跑不过一周就会被弃用，原因通常只有三个：
 
-## 三层正交内容表达
+1. **出处靠编**：大模型把搜索摘要当事实，甚至直接拼出一个不存在的链接，人工核对的时间比自己写还长。
+2. **一稿一腔**：换一个平台就要重跑一次全网检索，改一次公众号排版就怕把原文改丢。
+3. **重跑翻车**：网络抖动或进程重启后，不知道外部草稿箱有没有建成功，一重试就发重两篇，异步生图还多扣一次费。
 
-- **`ContentIdentity`（内容身份）**：定义长期立场、目标受众、编辑质量标准与禁止话题。
-- **`WritingStyle`（写作风格）**：定义目标平台的语域、句长节奏、段落结构、Emoji 与篇幅约束；内置 5 套常用风格预设并支持自定义 CRUD，发布阶段受控改写并对冻结证据重校验。
-- **`ChannelTemplate`（排版模板）**：专注渠道视觉布局（如微信公众号动态 HTML 或 `weixin-html-layout.v2` 固定 DSL），支持跟随激活版本或锁定具体不可变版本。
+TrendPublish v4 围绕这三件事把整套系统拆干净了。
 
-## 明确的系统扩展边界
+## 它怎么工作（用人话说）
 
-- **Connector**：接入对话模型、搜索、网页抓取、图片生成、通知和渠道 API；所有 Client 保持纯一调用语义，不内置重试、轮询或业务编排。
-- **Agent Tool**：由内容方案显式授权的 Connector 能力适配而来，具备严格输入 Schema、版本和副作用语义。
-- **Publication Type Profile**：声明微信图文、视频、音频等发布类型的领域规则、输出 Schema 和确定性校验器。
-- **Channel Adapter**：在发布运行时校验通过后，确定性上传资源并调用外部渠道协议。
+你可以把整个流程理解成一条**「先冻结事实，再按号分装」**的产线：
 
-作者和大模型只编辑带引用注解的 Markdown `ArticleSource`；`ArticleDocument` AST 由系统确定性编译并冻结。所有执行都会进入实时运行记录，并以检查点提供可靠恢复。
+1. **主笔查证与冻结**：Agent 自主决定搜什么、抓哪些原文。抓取后的正文会做摘要裁剪，但所有被引用到的句子必须通过 `ArticleCompiler` 原句核验，才能编译成不可变的 `ContentPackage v5` 母稿。
+2. **按号改写（不改事实）**：发到不同平台时，给账号绑定的 `WritingStyle` 会调整语气、句长、段落节奏和开篇方式，改完之后再跑一遍 `ArticleCompiler`——只要敢删掉或篡改 `evidence://` 证据引用，直接打回重写。
+3. **排版、配图与防重投递**：排版模板只管视觉（微信公众号支持动态 HTML 或 `weixin-html-layout.v2` 固定 DSL）；异步生图拆成 `submit / poll` 断点续跑；真正的草稿创建由 `PublicationRunner` 按 `(packageId, destinationId)` 记台账执行，绝不让 Agent 直接碰外部写接口。
 
-开始使用请阅读 [快速开始](/docs/getting-started)。
+<Callout type="info" title="三个概念，各管各的">
+  - **`ContentIdentity`（内容身份）**：你是谁、给谁写、绝对不碰什么话题。 -
+  **`WritingStyle`（写作风格）**：这篇发到某个账号时怎么说话——内置 5 套常用风格，也支持复制定制。 -
+  **`ChannelTemplate`（排版模板）**：发出去长什么样——改版式不需要重写文章，也支持锁定具体版本。
+</Callout>
+
+## 从哪里开始
+
+<Cards>
+  <Card
+    title="10 分钟跑起来"
+    description="本地装好依赖、配一个模型连接，跑出第一份带出处的 ContentPackage v5 并预览微信 HTML。"
+    href="/docs/getting-started"
+  />
+  <Card
+    title="设计取舍与架构"
+    description="为什么不把发布做成 Agent Tool、模块边界怎么划、崩溃后如何从检查点续跑。"
+    href="/docs/architecture"
+  />
+  <Card
+    title="部署与微信固定 IP"
+    description="单容器 Docker 部署、推荐的账号级住宅 HTTP 代理，以及兼容的固定 IP Relay。"
+    href="/docs/deployment"
+  />
+  <Card
+    title="REST API 与 SSE 流"
+    description="完整 HTTP 接口、断线续传的活动流，以及 needs_attention 人工核销接口。"
+    href="/docs/api/rest-api"
+  />
+</Cards>

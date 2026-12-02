@@ -1,3 +1,47 @@
 @import "tailwindcss";
 @import "fumadocs-ui/css/neutral.css";
 @import "fumadocs-ui/css/preset.css";
+
+@layer base {
+  :root {
+    --color-fd-background: hsl(40 28% 98%);
+    --color-fd-card: hsl(40 22% 96%);
+    --color-fd-primary: hsl(18 76% 42%);
+    --color-fd-primary-foreground: hsl(40 33% 98%);
+    --color-fd-border: hsl(34 14% 87%);
+    --color-fd-accent: hsl(36 24% 92%);
+    --color-fd-muted: hsl(36 18% 93%);
+    --color-fd-muted-foreground: hsl(24 9% 42%);
+  }
+
+  .dark {
+    --color-fd-background: hsl(24 12% 7%);
+    --color-fd-card: hsl(24 10% 10%);
+    --color-fd-primary: hsl(24 88% 62%);
+    --color-fd-primary-foreground: hsl(24 14% 8%);
+    --color-fd-border: hsl(24 9% 19%);
+    --color-fd-accent: hsl(24 10% 15%);
+    --color-fd-muted: hsl(24 9% 14%);
+    --color-fd-muted-foreground: hsl(30 8% 63%);
+  }
+
+  body {
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.tp-paper-grid {
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--color-fd-foreground) 11%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 22px 22px;
+}
+
+.tp-cover-art {
+  background:
+    radial-gradient(ellipse 68% 58% at 22% 48%, rgba(234, 114, 52, 0.34), transparent 65%),
+    radial-gradient(ellipse 65% 55% at 78% 52%, rgba(56, 189, 248, 0.28), transparent 65%),
+    linear-gradient(135deg, #0b1622 0%, #102436 52%, #0a1520 100%);
+}

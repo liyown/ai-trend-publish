@@ -1,62 +1,91 @@
 ---
-title: 部署
-description: Docker 容器部署、微信公众号住宅代理与固定 IP Relay 方案以及安全边界
+title: 部署与微信固定 IP
+description: 单容器 Docker 部署、微信公众号住宅 HTTP 代理（推荐）与固定 IP Relay 方案
 ---
 
-## Docker 部署
+生产环境最省心的方式是单容器 Docker 部署：镜像在构建阶段打包好 Dashboard 静态资源，运行阶段只起一个 Hono 进程，同时服务 API、SSE 与工作台界面。
 
-```bash
-mkdir -p config data
-cp .env.example config/.env   # 填入 TRENDPUBLISH_API_KEY 等运行配置
-docker compose up -d
-```
+## 单容器 Docker 部署
 
-`./data` 会挂载到容器内 `/app/data`，持久化保存 SQLite 数据库（`trendpublish.sqlite3`）与本地对象存储（`objects/`）。多阶段构建镜像会先打包 Dashboard 静态资源，运行时仅启动 Hono API 与静态托管服务。
+<Steps>
+  <Step>
+    ### 准备环境文件与数据卷
 
-常用 Docker 快捷命令：
+    ```bash
+    mkdir -p config data
+    cp .env.example config/.env
+    ```
 
-```bash
-pnpm run docker:up     # 后台启动主服务
-pnpm run docker:logs   # 查看实时日志
-pnpm run docker:down   # 停止服务
-pnpm run docker:build  # 本地构建镜像
-```
+    编辑 `config/.env`，务必把 `TRENDPUBLISH_API_KEY` 改成高强度随机密钥（如果留空，服务启动时会直接拒绝运行）。
 
-环境变量配置项参见 [配置](/docs/configuration)。
+  </Step>
+  <Step>
+    ### 启动服务
 
-## 微信公众号固定住宅 HTTP 代理（推荐）
+    ```bash
+    docker compose up -d
+    ```
 
-微信公众号接口要求调用来源 IP 位于账号白名单时，推荐直接为账号配置 HTTP CONNECT 住宅代理，无需额外部署 Relay：
+    `./data` 会挂载到容器内 `/app/data`，持久化保存 `trendpublish.sqlite3` 和本地对象存储 `objects/`。常用快捷命令：
 
-1. 在 Dashboard 的 **发布账号** 中选择“微信公众号”直连接入方式；
-2. 在接入配置中填写 **HTTP 代理地址**：
+    ```bash
+    pnpm run docker:up     # 后台启动
+    pnpm run docker:logs   # 看实时日志
+    pnpm run docker:down   # 停止容器
+    pnpm run docker:build  # 本地重打镜像
+    ```
 
-```text
-http://username:password@proxy.example.com:8080
-```
+  </Step>
+</Steps>
 
-代理 URL 按敏感凭证保存，API 只返回是否已配置，永不回显。`access_token` 获取、封面上传、正文图片上传和草稿创建均走该代理；大模型、搜索、网页抓取与图片生成连接不受影响。
+## 解决微信公众号 IP 白名单
 
-将代理的固定出口 IP 加入微信公众平台 IP 白名单后，在账号对话框点击 **测试连接** 验证代理与微信凭证同时可用。代理故障只会使对应账号发布失败，不会静默切走流量。
+微信公众平台要求调用 `access_token` 和草稿箱接口的来源 IP 必须在后台白名单里。如果你的 TrendPublish 跑在家里 NAS、笔记本或动态 IP 云主机上，有两条干净的方案：
 
-## 微信公众号 Relay（兼容方案）
+<Tabs items={["方案一：账号级住宅 HTTP 代理（推荐）", "方案二：固定公网 IP Relay（兼容方案）"]}>
+  <Tab value="方案一：账号级住宅 HTTP 代理（推荐）">
+    不需要多维护一台服务器或额外进程。
 
-如果已有固定公网 IP 服务器，也可以部署轻量的固定 IP Relay 服务：
+    1. 在工作台 **发布 → 发布账号** 新建公众号，选择 **微信公众号（直连）**；
+    2. 在接入表单里填上账号级 **HTTP 代理地址**：
 
-```bash
-pnpm run relay
-# 或使用 Docker Compose
-docker compose -f docker-compose.relay.yml up -d
-```
+    ```text
+    http://username:password@proxy.example.com:8080
+    ```
 
-随后在 Dashboard 新建账号时选择“微信公众号 Relay”接入方式，填入 Relay URL、Token、App ID 与 App Secret。Relay 本身无状态，不持久化任何账号密钥。
+    3. 把代理的固定出口 IP 加进微信公众平台 IP 白名单，回到账号表单点 **测试连接**。
 
-主服务与 Relay 需保持版本同步：账号测试连接会校验 Relay 协议版本，图片上传还会核对 SHA-256 回执以防素材错乱。
+    <Callout type="info" title="流量严格按账号隔离">
+      只有这个公众号的 `access_token`、封面上传、正文图片上传和草稿创建会走代理；你的大模型、Tavily 搜索、Jina 抓取和生图连接全部直连，不受影响。代理挂了也只会让这个账号报错，**不会静默绕过代理直连**。
+    </Callout>
 
-## 安全边界
+  </Tab>
+  <Tab value="方案二：固定公网 IP Relay（兼容方案）">
+    如果你手里已经有一台带固定公网 IP 的国内 VPS，可以在那台机器上跑轻量的无状态 Relay：
 
-- 必须设置非空 `TRENDPUBLISH_API_KEY`，否则服务启动阶段即拒绝运行。
-- 所有 `/api/*` 请求均强制校验 `Authorization: Bearer <TRENDPUBLISH_API_KEY>`。
-- 凭证与代理地址永不回显到浏览器或写入运行活动日志。
-- 网页抓取 Connector 默认执行 SSRF 地址策略，拦截回环、内网与云元数据地址。
-- 请将 `config/.env` 和 `data/` 纳入生产备份策略，切勿提交到 Git 仓库。
+    ```bash
+    # 直接用 pnpm 启动
+    pnpm run relay
+
+    # 或者用自带的 Relay Compose 文件
+    docker compose -f docker-compose.relay.yml up -d
+    ```
+
+    然后在工作台新建账号时选 **微信公众号 Relay**，填 Relay URL、Token、App ID 和 App Secret。Relay 本身**不落盘任何公众号密钥**。
+
+    <Callout type="warn" title="升级到 v4 时请同步升级 Relay">
+      v4 主服务与 Relay 使用新版协议（包含 `/api/weixin/validate-ip` 协议版本核验与上传素材 SHA-256 校验）。如果服务器上还跑着旧版 Relay，测试连接会直接拒绝，需要用仓库里的 `docker-compose.relay.yml` 或 `pnpm run relay` 重新部署。
+    </Callout>
+
+  </Tab>
+</Tabs>
+
+## 生产安全清单
+
+上线前对照核对这五条：
+
+- [ ] `TRENDPUBLISH_API_KEY` 已设为高强度随机串，且 `config/.env` 未提交到 Git；
+- [ ] 所有 `/api/*` 请求均强制验证 `Authorization: Bearer <TRENDPUBLISH_API_KEY>`；
+- [ ] 建议把服务放在 HTTPS 反向代理（Caddy / Nginx）后面，并对 SSE 路径关闭响应缓冲（`proxy_buffering off`）；
+- [ ] 网页抓取 Connector 默认拦截回环、内网和云元数据地址（SSRF 防护），无需额外配置；
+- [ ] 把 `config/.env` 和 `data/`（或外部 S3 桶）纳入定期备份。

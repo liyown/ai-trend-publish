@@ -1,48 +1,75 @@
 ---
 title: Connector 扩展
-description: 编写纯一调用能力 Client、异步生图 submit/poll 契约与 Agent Tool 适配规则
+description: 如何接入新的模型、搜索、抓取或生图服务，以及一调用纯粹性与 submit/poll 契约
 ---
 
-一个 Connector 由以下要素组成：
+TrendPublish 把所有外部依赖都收进 `apps/server/src/connectors`：对话模型、搜索引擎、网页抓取、生图服务、通知渠道和发布平台。
 
-1. 稳定 ID 与版本号。
-2. 公开设置与敏感凭证的 Zod Schema。
-3. Dashboard 表单字段描述。
-4. 声明支持的类型化 Capability（`chat`、`source-search`、`source-fetch`、`image`、`notify`、`channel` 等）。
-5. 创建能力 Client 的工厂函数。
-6. 一次真实的健康/连通性测试函数。
+写一个新 Connector 只需要六样东西：
 
-## 一调用纯粹性原则
+1. 稳定的 `id` 与版本号；
+2. 公开设置与敏感凭证的 Zod Schema；
+3. 给 Dashboard 自动渲染表单用的字段描述；
+4. 声明自己提供哪些类型化 Capability（`chat`、`source-search`、`source-fetch`、`image`、`notify`、`channel`）；
+5. 构造能力 Client 的工厂函数；
+6. 一次**真实的连通性测试函数**。
 
-Client 必须保持纯粹：**接收类型化能力输入，构造一次外部请求，映射一次协议响应，并将协议错误统一转换为 `ConnectorError`**。
+## 铁律：一调用纯粹性
 
-禁止在 Connector Client 中编排：
+一个 Connector Client 只做一件事：**拿到类型化输入 → 发一次外部 HTTP 请求 → 映射一次协议响应 → 把错误统一翻成 `ConnectorError`**。
 
-- 业务重试循环或退避策略；
-- 异步任务轮询等待（`sleep` / `for` 循环）；
-- 多连接回退链；
-- Job / Task 状态机或内容决策。
+<Callout type="warn" title="以下逻辑严禁塞进 Connector">
+  - 自己写 `for` 循环做业务重试或指数退避； - 在生图函数里自己 `sleep` 轮询外部任务状态； -
+  多个供应商之间的自动回退链； - 任何 Job / Task 状态机或业务内容判断。
+</Callout>
 
-请求执行器统一处理连接级 `Headers` / `Query` / `Body` 覆盖、认证保留字段保护、SSRF 地址策略（网页抓取类）和 OpenTelemetry 观测事件；调用方通过 `AbortSignal` 控制取消。
+原因很实际：请求执行器已经统一接管了连接级 `Headers / Query / Body` 覆盖、认证保留头保护、网页抓取的 SSRF 地址拦截、`AbortSignal` 取消和 OpenTelemetry 埋点。重试、回退与断点恢复全部归 Runtime 管，Connector 越薄越好测。
 
-## 搜索与网页抓取分离
+## 为什么「搜索」和「抓取」必须拆成两种能力
 
-- **`SourceSearchClient`（`source-search`）**：仅返回带 URL 的候选列表。搜索摘要（snippet）只能用于发现与初筛，严禁直接作为事实证据进入 `MaterialSnapshot`。
-- **`SourceFetchClient`（`source-fetch`）**：接收 URL 并返回完整抓取正文，内置 SSRF 私有网段防护。
+| 能力            | 接口                 | 职责边界                                                          | 内容方案里的执行策略                                 |
+| --------------- | -------------------- | ----------------------------------------------------------------- | ---------------------------------------------------- |
+| `source-search` | `SourceSearchClient` | 只返回带 URL 的候选清单；摘要只做初筛，**绝不直接当事实证据入库** | 授权多个搜索连接时，**全部并行检索并合并去重**       |
+| `source-fetch`  | `SourceFetchClient`  | 吃 URL，吐完整原文；内置 SSRF 私有网段防护                        | 授权多个抓取连接时，**按配置顺序回退，抓到原文即停** |
 
-来源集合本身只保存 URL 与查询词，不绑定具体 Connector。内容方案可授权多个搜索连接（全部并行检索并合并候选）与多个抓取连接（按配置顺序回退，成功获取正文即停止）。
+来源集合本身只存 URL 和查询词，不和某个具体供应商绑定。今天用 Tavily + Jina，明天换 Firecrawl，老的来源集合一条不用改。
 
-## 异步生图 `submit` / `poll` 契约
+## 生图契约：同步直出 vs 异步 `submit / poll`
 
-图片生成能力 `ImageClient` 同时支持同步与异步供应商：
+`ImageClient` 用同一套接口同时承接同步与异步生图供应商：
 
-- **同步供应商**（如 MiniMax、OpenAI 兼容接口）：实现 `generate()` 并在 `submit()` 中直接返回 `{ status: "completed", images }`。
-- **异步供应商**（如 DashScope `wanx-*`）：
-  - `submit(input, options)`：只发起一次创建任务请求，返回 `{ status: "pending", taskId, rawStatus }`；
-  - `poll(taskId, options)`：只发起一次状态查询请求，返回 `pending` / `completed`（含 `images`）/ `failed`。
+<Tabs items={["同步供应商（MiniMax / OpenAI 兼容）", "异步供应商（DashScope Wanx 等）"]}>
+  <Tab value="同步供应商（MiniMax / OpenAI 兼容）">
+    在 `submit()` 里直接发起一次生图请求并返回结果：
 
-轮询间隔、超时控制、取消信号与防重复提交检查点统一由 `apps/server/src/domain/publishing/image-asset.ts` 中的 `generateImageWithPolling` 负责。
+    ```ts
+    return {
+      status: "completed",
+      images: [{ url, mimeType: "image/jpeg" }],
+    };
+    ```
 
-## 注册与授权
+    Runtime 收到 `completed` 后直接下载字节并落盘到对象存储，不会进入轮询循环。像微信公众号常用的 `2.35:1` 封面比例，MiniMax Connector 会在协议映射层自动规整到其原生支持的 `21:9`（`image-01`）或 `16:9`（`image-01-live`）。
 
-新增 Connector 后，在 `apps/server/src/connectors` 的注册表中注册即可在 Dashboard 中配置；若要暴露给 ReAct Agent，还需编写对应的窄 Tool Adapter（带严格 JSON Schema 与副作用声明）。只有内容方案显式授权的连接才会被装配为 Agent Tool。
+  </Tab>
+  <Tab value="异步供应商（DashScope Wanx 等）">
+    拆成两个互不嵌套的纯一调用方法：
+
+    ```ts
+    // 1. 只提交一次，拿到 taskId 就返回
+    submit(input, options) -> { status: "pending", taskId, rawStatus }
+
+    // 2. 只查询一次当前状态
+    poll(taskId, options)  -> { status: "pending" | "completed" | "failed", ... }
+    ```
+
+    轮询间隔、超时上限、`AbortSignal` 取消和防重复下单检查点统一由 `apps/server/src/domain/publishing/image-asset.ts` 中的 `generateImageWithPolling` 接管。
+
+  </Tab>
+</Tabs>
+
+## 注册与给 Agent 授权
+
+写完 Connector 并在 `apps/server/src/connectors` 注册后，Dashboard 的 **设置 → 连接** 会立刻出现它的配置表单。
+
+如果你还希望主内容 Agent 在写作时能调用它，还需要单独写一个窄的 Tool Adapter（显式声明 JSON Schema 和副作用级别）。**只有被某个内容方案显式勾选授权的连接，才会装配进该次运行的工具列表**——模型永远碰不到原始凭证，也调用不到未授权的接口。

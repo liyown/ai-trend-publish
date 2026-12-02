@@ -3,7 +3,17 @@ import type { BaseLayoutProps } from "fumadocs-ui/layouts/shared";
 export function baseOptions(): BaseLayoutProps {
   return {
     nav: {
-      title: "TrendPublish",
+      title: (
+        <span className="inline-flex items-center gap-2.5 font-semibold tracking-tight">
+          <span className="inline-flex size-6 items-center justify-center rounded-md bg-fd-primary font-mono text-[11px] font-bold text-fd-primary-foreground shadow-xs">
+            TP
+          </span>
+          <span>TrendPublish</span>
+          <span className="rounded-full border border-fd-border bg-fd-card px-1.5 py-0.5 font-mono text-[10px] font-medium text-fd-muted-foreground">
+            v4
+          </span>
+        </span>
+      ),
     },
     githubUrl: "https://github.com/caol64/ai-trend-publish",
     links: [
@@ -12,8 +22,12 @@ export function baseOptions(): BaseLayoutProps {
         url: "/docs/getting-started",
       },
       {
-        text: "架构",
+        text: "设计取舍",
         url: "/docs/architecture",
+      },
+      {
+        text: "部署与代理",
+        url: "/docs/deployment",
       },
       {
         text: "REST API",

@@ -1,62 +1,78 @@
 ---
-title: 故障排查
-description: 常见启动、鉴权、连接测试、引用告警与发布 needs_attention 处理指南
+title: 排错手册
+description: 启动失败、401 鉴权、微信代理/Relay 报错、质量告警与 needs_attention 的处理办法
 ---
 
-## 服务无法启动
+遇到报错先别急着重跑，下面按最常踩的坑把原因和直接解法列清楚。
 
-先执行基础诊断命令：
+<Accordions type="multiple">
+  <Accordion title="服务起不来，或者启动直接退出">
+    先跑一次内置诊断：
 
-```bash
-pnpm run doctor
-```
+    ```bash
+    pnpm run doctor
+    ```
 
-核对以下条件：
+    九成问题出在这三项里：
+    1. 根目录 `.env`（或 Docker 的 `config/.env`）里 `TRENDPUBLISH_API_KEY` 没填或为空——出于安全边界，服务不会在无鉴权状态下启动；
+    2. `data/` 目录（或 `TRENDPUBLISH_SQLITE_PATH` 所在目录）没有读写权限；
+    3. 本机 Node.js 低于 `24.0.0`。
 
-- 根目录 `.env`（或 Docker 的 `config/.env`）已存在且 `TRENDPUBLISH_API_KEY` 非空；
-- SQLite 文件所在目录（默认 `data/`）具备读写权限；
-- Node.js 版本为 `>= 24.0.0`。
+  </Accordion>
 
-## Dashboard 返回 401
+<Accordion title="工作台打开一直 401，或者提示密钥失效">
+  点击右上角退出工作台，重新输入和 `TRENDPUBLISH_API_KEY`
+  完全一致的密钥（注意不要把行尾空格复制进去）。服务端日志永远不会打印该密钥，忘了只能回 `.env`
+  文件里看。
+</Accordion>
 
-退出登录后重新输入与 `TRENDPUBLISH_API_KEY` 完全一致的访问密钥。出于安全考虑，服务端日志永远不会打印该密钥。
+  <Accordion title="「测试连接」报错，不知道是 Key 还是代理的问题">
+    测试连接严格只发**一次真实请求**，不做静默重试，报错信息直接来自下游：
 
-## 连接测试失败
+    - **模型连接**：检查 Base URL 是否漏了 `/v1`，或者填的 `Body` / `Headers` 覆盖项破坏了厂商接口格式；
+    - **微信直连 + 住宅代理**：确认代理地址格式为 `http://user:pass@host:port`、代理节点可达，且代理出口 IP 已加入微信公众平台白名单；
+    - **微信 Relay 返回 401 或协议不匹配**：说明服务器上跑的还是旧版 Relay，或者 Nginx 拦截了 `POST /api/weixin/validate-ip`。用最新仓库代码重新部署 `pnpm run relay` / `docker-compose.relay.yml` 即可。
 
-依次核对基础配置字段、API 凭证以及自定义 `Headers` / `Query` / `Body` 覆盖项是否破坏了目标接口协议。连接测试严格只执行一次真实请求，不会静默吞错或自动重试。
+  </Accordion>
 
-若配置了微信公众号住宅 HTTP 代理，请确认代理主机可达、认证凭据正确，且代理固定出口 IP 已加入微信公众平台 IP 白名单。
+  <Accordion title="发布目的地停在 needs_attention，点重试还返回 409">
+    这是**故意设计的防重发保护**，不是 Bug。
 
-## 成品带有质量告警
+    它意味着在创建微信草稿这类不可逆外部写入发出去之后，网络断了或者进程重启了，系统无法 100% 确认草稿箱里到底建没建成功。
 
-内容库中的成品可能会保留质量告警，这是系统自动降级并保留可追溯信息的正常结果：
+    处理步骤：
+    1. 打开微信公众平台后台的「草稿箱」，看一眼这篇稿子在不在；
+    2. 回到工作台（或调用 `POST /api/runs/:runId/destinations/:destinationId/reconcile`）提交人工核销结论：
+       - **草稿已经在了**：选“确认已创建”并填入草稿 ID，系统补录回执并标记成功；
+       - **草稿箱里没有**：选“确认未创建”，系统解锁后就可以安全点 **重试目的地**。
 
-- 外部资料不足时，系统会产出不虚构事实的分析型内容；
-- 无法定位到冻结材料的 `evidence://` 引用会被降级或清除，不会伪造来源；
-- 若图片生成失败或任务本身抛出底层错误（模型、网络、对象存储或渠道返回异常），请在 **运行记录** 中查看对应会话与活动详情。
+  </Accordion>
 
-## 来源类型不受支持
+  <Accordion title="内容包里出现「质量告警」是不是失败了？">
+    不是失败，是系统在资料不足时**拒绝胡编**的正常降级记录：
 
-- URL 来源要求来源分组或方案授权了至少一个支持 `source-fetch` 的网页抓取连接；
-- 查询来源要求至少一个支持 `source-search` 的搜索连接。
+    - 外部抓取到的有效信息偏少时，Agent 会诚实写出分析与边界，而不是硬凑伪事实；
+    - 无法在冻结原文里核对定位的 `evidence://` 引用会被自动降级或清理，并留下质量告警提示你人工复核。
 
-保存配置时会执行兼容性校验；运行时也会复核并明确报错，不会把配置不匹配静默当作“搜索结果为空”。
+  </Accordion>
 
-## 发布目的地处于 `needs_attention`
+  <Accordion title="保存或运行来源时提示「来源类型不受支持」">
+    两种来源需要对应授权的工具：
 
-这表示外部副作用（例如创建微信公众号草稿或异步生图任务提交）执行期间发生了中断或超时，结果无法自动确定：
+    - **URL 来源** → 内容方案里至少授权一个支持 `source-fetch` 的抓取连接（如 Jina Reader / Firecrawl）；
+    - **查询词来源** → 至少授权一个支持 `source-search` 的搜索连接（如 Tavily）。
 
-1. 请先登录目标渠道后台（如微信公众平台草稿箱）核对是否已经生成对应草稿；
-2. 确认后，在 Dashboard 或通过 `POST /api/runs/:runId/destinations/:destinationId/reconcile` 提交核对结论（标记为已确认成功，或重置后重试）。
+    系统不会把没配抓取工具静默当成“什么都没抓到”，而是明确拦下来报错。
 
-系统在 `needs_attention` 状态下会主动拒绝 `retry`（返回 `409`），以防重复发布。
+  </Accordion>
+</Accordions>
 
-## 全仓验证命令
+## 提交改动或发版前的全仓体检
 
-提交代码或发布前，运行：
+如果你在本地改了代码或新增了 Connector，发版前跑一条命令覆盖全部检查：
 
 ```bash
 pnpm run verify
 ```
 
-它会依次执行 `oxlint`、`oxfmt --check`、服务端与 Dashboard 类型检查、全仓 Vitest 单元测试以及生产构建。
+它会依次跑完 `oxlint`、`oxfmt --check`、服务端 / Dashboard / 文档站三端 TypeScript 类型检查、全仓 Vitest 单元测试，以及三端生产构建。

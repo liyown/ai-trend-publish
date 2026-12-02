@@ -1,0 +1,48 @@
+---
+title: Connector 扩展
+description: 编写纯一调用能力 Client、异步生图 submit/poll 契约与 Agent Tool 适配规则
+---
+
+一个 Connector 由以下要素组成：
+
+1. 稳定 ID 与版本号。
+2. 公开设置与敏感凭证的 Zod Schema。
+3. Dashboard 表单字段描述。
+4. 声明支持的类型化 Capability（`chat`、`source-search`、`source-fetch`、`image`、`notify`、`channel` 等）。
+5. 创建能力 Client 的工厂函数。
+6. 一次真实的健康/连通性测试函数。
+
+## 一调用纯粹性原则
+
+Client 必须保持纯粹：**接收类型化能力输入，构造一次外部请求，映射一次协议响应，并将协议错误统一转换为 `ConnectorError`**。
+
+禁止在 Connector Client 中编排：
+
+- 业务重试循环或退避策略；
+- 异步任务轮询等待（`sleep` / `for` 循环）；
+- 多连接回退链；
+- Job / Task 状态机或内容决策。
+
+请求执行器统一处理连接级 `Headers` / `Query` / `Body` 覆盖、认证保留字段保护、SSRF 地址策略（网页抓取类）和 OpenTelemetry 观测事件；调用方通过 `AbortSignal` 控制取消。
+
+## 搜索与网页抓取分离
+
+- **`SourceSearchClient`（`source-search`）**：仅返回带 URL 的候选列表。搜索摘要（snippet）只能用于发现与初筛，严禁直接作为事实证据进入 `MaterialSnapshot`。
+- **`SourceFetchClient`（`source-fetch`）**：接收 URL 并返回完整抓取正文，内置 SSRF 私有网段防护。
+
+来源集合本身只保存 URL 与查询词，不绑定具体 Connector。内容方案可授权多个搜索连接（全部并行检索并合并候选）与多个抓取连接（按配置顺序回退，成功获取正文即停止）。
+
+## 异步生图 `submit` / `poll` 契约
+
+图片生成能力 `ImageClient` 同时支持同步与异步供应商：
+
+- **同步供应商**（如 MiniMax、OpenAI 兼容接口）：实现 `generate()` 并在 `submit()` 中直接返回 `{ status: "completed", images }`。
+- **异步供应商**（如 DashScope `wanx-*`）：
+  - `submit(input, options)`：只发起一次创建任务请求，返回 `{ status: "pending", taskId, rawStatus }`；
+  - `poll(taskId, options)`：只发起一次状态查询请求，返回 `pending` / `completed`（含 `images`）/ `failed`。
+
+轮询间隔、超时控制、取消信号与防重复提交检查点统一由 `apps/server/src/domain/publishing/image-asset.ts` 中的 `generateImageWithPolling` 负责。
+
+## 注册与授权
+
+新增 Connector 后，在 `apps/server/src/connectors` 的注册表中注册即可在 Dashboard 中配置；若要暴露给 ReAct Agent，还需编写对应的窄 Tool Adapter（带严格 JSON Schema 与副作用声明）。只有内容方案显式授权的连接才会被装配为 Agent Tool。

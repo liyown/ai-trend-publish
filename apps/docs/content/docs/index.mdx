@@ -1,0 +1,23 @@
+---
+title: TrendPublish
+description: 以原生 Tool Calling ReAct 为核心的自动化内容生产与多渠道发布系统
+---
+
+TrendPublish 使用共享 ReAct Agent 将内容身份、内容策略与工具 observation 冻结为带 `MasterContent` 的平台中立内容包（`ContentPackage v5`），再由发布层按目标账号的写作风格与排版模板独立适配并投递到多个渠道。
+
+## 三层正交内容表达
+
+- **`ContentIdentity`（内容身份）**：定义长期立场、目标受众、编辑质量标准与禁止话题。
+- **`WritingStyle`（写作风格）**：定义目标平台的语域、句长节奏、段落结构、Emoji 与篇幅约束；内置 5 套常用风格预设并支持自定义 CRUD，发布阶段受控改写并对冻结证据重校验。
+- **`ChannelTemplate`（排版模板）**：专注渠道视觉布局（如微信公众号动态 HTML 或 `weixin-html-layout.v2` 固定 DSL），支持跟随激活版本或锁定具体不可变版本。
+
+## 明确的系统扩展边界
+
+- **Connector**：接入对话模型、搜索、网页抓取、图片生成、通知和渠道 API；所有 Client 保持纯一调用语义，不内置重试、轮询或业务编排。
+- **Agent Tool**：由内容方案显式授权的 Connector 能力适配而来，具备严格输入 Schema、版本和副作用语义。
+- **Publication Type Profile**：声明微信图文、视频、音频等发布类型的领域规则、输出 Schema 和确定性校验器。
+- **Channel Adapter**：在发布运行时校验通过后，确定性上传资源并调用外部渠道协议。
+
+作者和大模型只编辑带引用注解的 Markdown `ArticleSource`；`ArticleDocument` AST 由系统确定性编译并冻结。所有执行都会进入实时运行记录，并以检查点提供可靠恢复。
+
+开始使用请阅读 [快速开始](/docs/getting-started)。

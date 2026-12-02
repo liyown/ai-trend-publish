@@ -5,7 +5,7 @@ on:
     branches:
       - main
     paths:
-      - "docs/**"
+      - "apps/docs/**"
       - "package.json"
       - "pnpm-lock.yaml"
       - ".github/workflows/docs-pages.yml"
@@ -28,25 +28,31 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@v1
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: true
+          cache: pnpm
 
       - name: Install dependencies
-        run: vp install
-
-      - name: Build docs
-        run: vp run docs:build
+        run: pnpm install --frozen-lockfile
 
       - name: Setup Pages
+        id: pages
         uses: actions/configure-pages@v5
+
+      - name: Build docs
+        env:
+          DOCS_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+        run: pnpm run build:docs
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: docs/.vitepress/dist
+          path: apps/docs/build/client
 
   deploy:
     environment:

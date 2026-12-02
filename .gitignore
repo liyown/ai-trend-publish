@@ -15,9 +15,9 @@ temp
 *.bak
 # Build output
 dist/
-docs/.vitepress/dist/
-docs/.vitepress/cache/
-docs/.vitepress/.temp/
+apps/docs/.source/
+apps/docs/.react-router/
+apps/docs/build/
 *.exe
 *-mac-x64
 *-mac-arm64

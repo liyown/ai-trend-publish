@@ -1,0 +1,84 @@
+---
+title: 架构
+description: TrendPublish v4 模块化单体架构、三层正交表达模型、ReAct 循环与发布安全边界
+---
+
+TrendPublish 是一个以原生 Tool Calling ReAct 为核心的 TypeScript 模块化单体（Modular Monolith）。系统不维护僵化的多段式文章流水线，也不把真实外部发布副作用直接交给大模型。
+
+```text
+自动化任务 / 手动运行
+   └─▶ ContentReactAgent（主内容生产，原生 Tool Calling + 摘要裁剪 + 证据定位）
+          └─▶ ArticleCompiler 确定性校验 & 冻结 ──▶ ContentPackage v5 (MasterContent)
+                 │
+                 ▼  有界并发多目的地扇出（PublicationRunner）
+          ┌──────────────────────────────────────────────────────────┐
+          │ 目标 A（账号 / 发布类型 / WritingStyle / ChannelTemplate） │
+          │   1. WritingStyle 受控改写（含冻结证据重校验）             │
+          │   2. 渠道准备 ReAct（动态 HTML 或 DSL v2 + 异步生图编排）   │
+          │   3. 确定性上传资源 + 渠道 API 投递 + 回执台账去重          │
+          └──────────────────────────────────────────────────────────┘
+```
+
+## 工程边界
+
+- **`packages/contracts`**：全仓单一事实源 Zod Schema 与 TypeScript 契约，不依赖服务端运行时。
+- **`apps/server`**：模块化单体与 Hono HTTP 装配根，模块间通过包内 `#imports` 显式边界通信：
+  - `src/runtime`：业务无关的 Run / Session / Activity、Job / Task、检查点与未知副作用状态机。
+  - `src/connectors`：外部服务协议映射、凭证与请求覆盖、纯一调用能力 Client。
+  - `src/agent`：通用原生 Tool Calling ReAct 循环与交互式 ChatBot Agent。
+  - `src/domain/article`：`ContentPackage v5`、`ContentStrategy`、主内容 ReAct 与确定性 `ArticleCompiler`。
+  - `src/domain/publishing`：`ChannelRegistry`、`WritingStyle` 目录与受控改写、`ChannelTemplate` 策略、异步生图检查点编排与有界并发 `PublicationRunner`。
+  - `src/domain/chatbot` / `automation` / `workspace`：可复用多轮对话、时区感知 Cron 自动化与工作区配置。
+  - `src/db`：Drizzle ORM + `better-sqlite3`（29 张业务与运行时表 + 显式 SQL 迁移）。
+  - `src/http`：Hono HTTP 路由（导出 `AppType` 供 Dashboard 端到端类型推导）与 `hono/streaming` SSE。
+- **`apps/dashboard`**：TanStack Router + React 19 管理端，仅通过 `hc<AppType>()` 调用 HTTP 契约，不导入任何服务端运行时代码。
+- **`apps/docs`**：基于 Fumadocs + Vite 的静态文档站点。
+
+上述模块边界由 `tests/architecture-boundaries.test.ts` 自动化持续校验。
+
+## Agent 与工具
+
+`apps/server/src/agent` 实现原生 Tool Calling ReAct 循环。模型调用本身可安全重试，不写入 Task 检查点；工具调用依据副作用语义成为可恢复 Task。运行记录仅保留轮次生命周期、脱敏工具参数与 observation，不把原始增量或隐藏思维链写入数据库。
+
+连接不是直接暴露给模型的任意 API。应用层将内容方案明确授权的连接转换为窄工具（搜索、网页抓取、图片生成等）。抓取正文时，工具响应会自动执行观察摘要裁剪，避免上下文爆炸，并在崩溃恢复时从持久化 `MaterialSnapshot` 重放；需要精确核对原句时，Agent 通过 `locate_material_quotes` 混合检索分段读取。
+
+默认最大预算为 24 轮，内容方案可在安全范围内覆盖。最后一个允许轮次进入强制收口模式：隐藏普通探索工具，只开放结构化提交工具，确保模型输出当前最佳结果。
+
+## 共享内容生产与三层表达模型
+
+主内容阶段只关心事实、观点与核心叙事：
+
+1. **`ContentIdentity`（内容身份）**：定义长期定位、读者画像、编辑标准与禁忌。
+2. **`ContentStrategy`（内容策略）**：指导研究深度与结构目标，自然表达与反 AI 味约束直接内置于主 ReAct，不再使用外挂“增强工具”做二次盲改。
+3. **`MasterContent` / `ContentPackage v5`**：经 `ArticleCompiler` 确定性编译、校验引用与冻结 checksum 后进入内容库，可无限次复用到不同账号与渠道。
+
+发布阶段引入另外两层正交配置：
+
+- **`WritingStyle`（写作风格）**：按目标平台或账号习惯对冻结主稿做受控语言风格改写（语域、句长节奏、段落结构、Emoji、开篇与收尾、篇幅）。改写结果必须再次通过 `ArticleCompiler` 校验，确保所有 `evidence://` 冻结引用完整保留且未引入虚构引用。
+- **`ChannelTemplate`（排版模板）**：只管视觉呈现，不管文字内容。支持“跟随激活版本（`activeVersionId`）”自动同步最新模板，或“锁定不可变 `templateVersionId`”。
+
+## 渠道准备与异步生图编排
+
+微信公众号图文由统一的 `WeixinArticlePreparationAgent` 准备，模板预览与真实发布复用同一套逻辑与检查点：
+
+- **`prompt_only`（动态 HTML）**：ReAct 针对完整文章生成最终内联 HTML，`checkpoint_weixin_html` 校验非空、体积、素材引用与正文覆盖率，防止漏段或静默截断。
+- **`prompt_with_dsl`（固定 DSL）**：使用 `weixin-html-layout.v2` 递归布局树协议，迭代验证每个正文节点完整、唯一且顺序不变，由确定性编译器生成微信合规内联 HTML。
+
+图片生成采用 **Connector 一调用 + Runtime 检查点轮询** 的分层架构：
+
+- 同步生图 Connector（如 MiniMax / OpenAI 兼容）在 `submit()` 中直接返回图片结果。
+- 异步生图 Connector（如 DashScope `wanx-*`）拆分为纯一调用的 `submit()`（仅提交任务并返回 `taskId`）与 `poll()`（仅查询一次任务状态）。
+- `apps/server/src/domain/publishing/image-asset.ts` 中的 `generateImageWithPolling` 将 `submit` 封装为 `TaskEffect.Unsafe` 检查点，再由运行时在支持 `AbortSignal` 取消和 `image.poll` 可观测事件的循环中轮询直至完成。进程崩溃后恢复会直接复用已检查点的 `taskId` 继续轮询，避免重复提交和重复扣费。
+
+## 发布安全边界与多目的地并发
+
+真实外部发布永不作为 Agent Tool。`PublicationRunner` 消费通过校验的 `ChannelVariant`，冻结不可变 `PreparedPublication` 后再执行素材上传、占位符替换和渠道 API 调用：
+
+- **有界并发**：多个目的地按 `maxConcurrency`（默认 `3`）并行执行，彼此故障完全隔离，批次结果聚合为 `succeeded`、`partial`、`failed` 或 `needs_attention`。
+- **回执台账防重**：按 `(packageId, destinationId)` 持久化投递回执，重试整个发布任务时已成功目的地自动跳过。
+- **未知副作用保护**：外部写入（如创建微信草稿）标记为 `TaskEffect.Unsafe`；若请求中途断连或进程崩溃导致结果不确定，目的地转为 `needs_attention`，禁止自动重发，需人工核对后通过 `reconcile` 接口标记确认或重置。
+
+## 可复用 ChatBot 与实时运行流
+
+- **ChatBot**：基于 `ChatbotProfileRegistry`，会话创建即冻结 Profile 版本；`clientTurnId` 保障 Turn 幂等；候选 `ChatArtifact` 不可变并通过 `basedOnArtifactId` 形成修订链，必须经过真实内容预览并签发有效回执后才能确认为正式业务版本。
+- **实时运行流**：所有 `RunActivity` 先持久化再通过 `GET /api/runs/:runId/events` 推送，客户端以 `Last-Event-ID` 或 `afterSequence` 断线续传；模型文本与工具参数原始增量走独立的临时流 `/api/runs/:runId/model-stream`，不落库、不泄露凭证。

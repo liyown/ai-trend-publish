@@ -1,0 +1,13 @@
+{
+  "title": "文档",
+  "pages": [
+    "index",
+    "getting-started",
+    "configuration",
+    "architecture",
+    "connectors",
+    "deployment",
+    "api/rest-api",
+    "help"
+  ]
+}

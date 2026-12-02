@@ -1,0 +1,73 @@
+---
+title: REST API
+description: TrendPublish v4 HTTP API、SSE 实时流、WritingStyle 与发布恢复接口参考
+---
+
+所有 `/api/*` 请求均需携带 Bearer Token 鉴权头：
+
+```http
+Authorization: Bearer <TRENDPUBLISH_API_KEY>
+```
+
+> Dashboard 通过 Hono RPC 客户端（`hc<AppType>()`）与所有路由共享端到端 TypeScript 类型契约。
+
+## 工作区与配置读取
+
+- `GET /api/health`：服务健康状态
+- `GET /api/workspace`：工作区完整配置快照（含连接、身份、知识库、来源、内容方案、写作风格、发布账号、模板与自动化任务）
+- `GET /api/connections`
+- `GET /api/identities`
+- `GET /api/knowledge-bases`
+- `GET /api/source-collections`
+- `GET /api/content-plans`
+- `GET /api/writing-styles`：列出内置预设与自定义写作风格
+- `GET /api/channel-accounts`
+- `GET /api/channel-templates?channel=...&publicationType=...`
+- `GET /api/chatbot-profiles/:profileId`
+- `GET /api/chat-sessions` / `GET /api/chat-sessions/:id` / `GET /api/chat-sessions/:id/timeline`
+- `GET /api/runs` / `GET /api/runs/:runId` / `GET /api/runs/:runId/activities`
+- `GET /api/jobs` / `GET /api/jobs/:jobId`
+
+## 配置对象写操作
+
+- `POST|PATCH|DELETE /api/connections[/:id]`、`POST /api/connections/test`
+- `POST|PATCH|DELETE /api/identities[/:id]`
+- `POST|PATCH|DELETE /api/knowledge-bases[/:id]`
+- `POST|PATCH|DELETE /api/source-collections[/:id]`
+- `POST|PATCH|DELETE /api/content-plans[/:id]`
+- `POST|PATCH|DELETE /api/writing-styles[/:id]`（内置预设只读，自定义风格支持完整 CRUD）
+- `POST|PATCH|DELETE /api/channel-accounts[/:id]`
+- `POST /api/channel-templates/:id/versions/:versionId/activate`：显式激活已保存的不可变模板版本
+- `POST /api/channel-template-assets`：上传固定 DSL 模板图片资源（校验字节魔数并按 SHA-256 冻结到对象存储）
+
+工作区配置更新支持乐观锁 `revision` 字段；版本冲突时返回 `409 Conflict`，防止并发覆盖。
+
+## 交互式 ChatBot
+
+- `POST /api/chat-sessions`：按 Profile 创建持久化多轮会话并冻结 Profile 版本（如 `channel-template-authoring/weixin/article`）。
+- `GET /api/chat-sessions/:id/events`：按稳定 `sequence` 续传持久化事件 SSE。
+- `POST /api/chat-sessions/:id/turns`：以 POST SSE 执行一轮自由文本或结构化回答；`clientTurnId` 提供幂等保护。
+- `POST /api/chat-sessions/:id/artifacts/:artifactId/select`：切换当前选中的不可变候选。
+- `POST /api/chat-sessions/:id/artifacts/:artifactId/preview`：使用指定内容包生成真实预览并签发 30 分钟预览回执。
+- `POST /api/chat-sessions/:id/artifacts/:artifactId/confirm`：校验预览回执后将候选固化为正式模板版本。
+- `DELETE /api/chat-sessions/:id`：删除制作会话（不影响已确认的正式模板版本）。
+
+## 内容生产、发布与恢复
+
+- `GET|POST|PATCH|DELETE /api/automations[/:id]`：自动化任务管理（支持 Cron 定时与时区配置）。
+- `POST /api/automations/:id/run`：手动触发自动化任务，以 `202 Accepted` 返回 `{ job, run }`。
+- `POST /api/automation-runs/:jobId/resume`：原子恢复自动化运行及其文章/发布子 Job，不重复创建已记录子任务。
+- `POST /api/articles`：按内容方案异步生成内容包（返回 `202 Accepted`）。
+- `POST /api/articles/:jobId/resume`：原子抢占并从检查点恢复文章 Job。
+- `POST /api/publications`：接收 `packageId` 与 `destinations[]`（可临时覆盖 `writingStyleId` 与模板策略），有界并发发布到多个目的地。
+- `POST /api/publications/:jobId/resume`：从检查点恢复发布 Job，已记录回执的成功目的地自动跳过。
+- `POST /api/runs/:runId/resume`：恢复该运行中可安全重试的失败 Job。
+- `POST /api/runs/:runId/destinations/:destinationId/retry`：仅重试单个失败目的地；若状态为 `needs_attention` 则返回 `409` 阻止重复未知副作用。
+- `POST /api/runs/:runId/destinations/:destinationId/reconcile`：人工核对处于 `needs_attention` 状态的目的地后，标记其最终状态（已确认投递或允许重投）。
+
+## 实时运行流（SSE）
+
+- `GET /api/runs/:runId/events`：可恢复活动流。所有活动先落库再推送，SSE `id` 为单调 `sequence`，客户端支持 `Last-Event-ID` 或 `afterSequence` 断线续传。
+- `GET /api/runs/:runId/model-stream`：仅在线的模型原始增量流（assistant 文本与 Tool Call 参数增量）；不落库、不回放、不包含隐藏思维链或敏感凭证。
+
+服务启动时会自动恢复仍处于 `queued` 的 Job；上次异常退出遗留的 `running` Job 会转为 `needs_attention`，防止重复触发未知外部写入。

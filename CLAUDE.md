@@ -16,6 +16,7 @@ TrendPublish is a TypeScript modular monolith for high-quality content generatio
   - `src/db` is the Drizzle ORM + better-sqlite3 store (schema, repositories, migrations under `apps/server/drizzle`).
   - `src/http` is the Hono delivery layer; `src/storage` is local/S3 object storage; `src/shared` is env-based config, logging and observability; `src/relay` is the fixed-IP WeChat relay; `src/ops` holds doctor and relay operations helpers.
 - `apps/dashboard` is a TanStack Router + React app. It talks only to the HTTP API through a typed Hono client (`hc<AppType>`), importing `@trendpublish/server/http` as types only.
+- `apps/docs` is a Fumadocs + Vite static documentation site (React Router prerender + static search).
 
 ## Architectural rules
 
@@ -30,10 +31,12 @@ The authoritative boundary tests are in `tests/architecture-boundaries.test.ts`.
 ```bash
 pnpm install
 pnpm run dev          # local API + Dashboard dev servers
+pnpm run dev:docs     # local Fumadocs Vite docs dev server
 pnpm run doctor       # check config and database
-pnpm run verify       # lint + format + typecheck + tests + Dashboard build
+pnpm run verify       # lint + format + typecheck + tests + Dashboard & docs build
 pnpm test             # full test suite
 pnpm run build        # Dashboard production build
+pnpm run build:docs   # static docs site build
 pnpm run db:generate  # drizzle-kit generate migrations
 pnpm run relay        # fixed-IP WeChat relay
 ```

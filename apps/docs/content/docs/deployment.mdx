@@ -1,0 +1,62 @@
+---
+title: 部署
+description: Docker 容器部署、微信公众号住宅代理与固定 IP Relay 方案以及安全边界
+---
+
+## Docker 部署
+
+```bash
+mkdir -p config data
+cp .env.example config/.env   # 填入 TRENDPUBLISH_API_KEY 等运行配置
+docker compose up -d
+```
+
+`./data` 会挂载到容器内 `/app/data`，持久化保存 SQLite 数据库（`trendpublish.sqlite3`）与本地对象存储（`objects/`）。多阶段构建镜像会先打包 Dashboard 静态资源，运行时仅启动 Hono API 与静态托管服务。
+
+常用 Docker 快捷命令：
+
+```bash
+pnpm run docker:up     # 后台启动主服务
+pnpm run docker:logs   # 查看实时日志
+pnpm run docker:down   # 停止服务
+pnpm run docker:build  # 本地构建镜像
+```
+
+环境变量配置项参见 [配置](/docs/configuration)。
+
+## 微信公众号固定住宅 HTTP 代理（推荐）
+
+微信公众号接口要求调用来源 IP 位于账号白名单时，推荐直接为账号配置 HTTP CONNECT 住宅代理，无需额外部署 Relay：
+
+1. 在 Dashboard 的 **发布账号** 中选择“微信公众号”直连接入方式；
+2. 在接入配置中填写 **HTTP 代理地址**：
+
+```text
+http://username:password@proxy.example.com:8080
+```
+
+代理 URL 按敏感凭证保存，API 只返回是否已配置，永不回显。`access_token` 获取、封面上传、正文图片上传和草稿创建均走该代理；大模型、搜索、网页抓取与图片生成连接不受影响。
+
+将代理的固定出口 IP 加入微信公众平台 IP 白名单后，在账号对话框点击 **测试连接** 验证代理与微信凭证同时可用。代理故障只会使对应账号发布失败，不会静默切走流量。
+
+## 微信公众号 Relay（兼容方案）
+
+如果已有固定公网 IP 服务器，也可以部署轻量的固定 IP Relay 服务：
+
+```bash
+pnpm run relay
+# 或使用 Docker Compose
+docker compose -f docker-compose.relay.yml up -d
+```
+
+随后在 Dashboard 新建账号时选择“微信公众号 Relay”接入方式，填入 Relay URL、Token、App ID 与 App Secret。Relay 本身无状态，不持久化任何账号密钥。
+
+主服务与 Relay 需保持版本同步：账号测试连接会校验 Relay 协议版本，图片上传还会核对 SHA-256 回执以防素材错乱。
+
+## 安全边界
+
+- 必须设置非空 `TRENDPUBLISH_API_KEY`，否则服务启动阶段即拒绝运行。
+- 所有 `/api/*` 请求均强制校验 `Authorization: Bearer <TRENDPUBLISH_API_KEY>`。
+- 凭证与代理地址永不回显到浏览器或写入运行活动日志。
+- 网页抓取 Connector 默认执行 SSRF 地址策略，拦截回环、内网与云元数据地址。
+- 请将 `config/.env` 和 `data/` 纳入生产备份策略，切勿提交到 Git 仓库。

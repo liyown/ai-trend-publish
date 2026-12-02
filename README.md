@@ -61,10 +61,12 @@ pnpm run dev
 
 ```bash
 pnpm run dev          # 本地 API 与 Dashboard 开发服务器
+pnpm run dev:docs     # 本地 Fumadocs 文档站点开发服务器
 pnpm run doctor       # 检查基础配置和数据库
-pnpm run verify       # 类型、格式、Lint、测试与 Dashboard 构建
+pnpm run verify       # 类型、格式、Lint、测试、Dashboard 与文档构建
 pnpm test             # 全仓测试
 pnpm run build        # Dashboard 生产构建
+pnpm run build:docs   # 文档站点静态构建
 pnpm run db:generate  # 生成 Drizzle 数据库迁移
 pnpm run relay        # 固定 IP 微信 Relay
 ```
@@ -84,7 +86,8 @@ pnpm run relay        # 固定 IP 微信 Relay
 | `apps/server/src/storage`           | 私有对象 URI、存储端口与本地、S3 实现                      |
 | `apps/server/src/http`              | Hono HTTP API 与运行时装配                                 |
 | `apps/dashboard`                    | TanStack Router + React 管理界面                           |
+| `apps/docs`                         | Fumadocs + Vite 静态文档站点                               |
 
 旧的 `workflow`、`integrations`、`agents` 等独立包、旧迁移链以及 Cloudflare / Vite+ 工具链已经移除；新代码不得重新依赖它们。边界由 `tests/architecture-boundaries.test.ts` 持续验证。
 
-更多内容见 [快速开始](docs/getting-started.md)、[配置](docs/configuration.md)、[架构](docs/architecture.md) 和 [部署](docs/deployment.md)。
+更多内容见 [快速开始](apps/docs/content/docs/getting-started.mdx)、[配置](apps/docs/content/docs/configuration.mdx)、[架构](apps/docs/content/docs/architecture.mdx) 和 [部署](apps/docs/content/docs/deployment.mdx)。

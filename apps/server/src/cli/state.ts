@@ -57,3 +57,39 @@ export function applyConfigToEnv(config: CliConfig): void {
 export function dashboardUrl(config: CliConfig): string {
   return `http://127.0.0.1:${config.port}/dashboard`;
 }
+
+/** becomeopc relay credential obtained via OAuth loopback login. */
+export interface RelayCredential {
+  token: string;
+  refreshToken?: string;
+  expiresAt: string;
+  product: string;
+}
+
+export function relayCredentialPath(): string {
+  return path.join(stateDir(), "relay.json");
+}
+
+export function readRelayCredential(): RelayCredential | null {
+  const file = relayCredentialPath();
+  if (!existsSync(file)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as Partial<RelayCredential>;
+    if (typeof parsed.token !== "string" || !parsed.token) return null;
+    return {
+      token: parsed.token,
+      refreshToken: parsed.refreshToken,
+      expiresAt: parsed.expiresAt ?? "",
+      product: parsed.product ?? "trendpublish",
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeRelayCredential(credential: RelayCredential): void {
+  mkdirSync(stateDir(), { recursive: true });
+  writeFileSync(relayCredentialPath(), `${JSON.stringify(credential, null, 2)}\n`, {
+    mode: 0o600,
+  });
+}

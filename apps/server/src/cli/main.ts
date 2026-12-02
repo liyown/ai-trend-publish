@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { createServer } from "node:http";
 import path from "node:path";
 import {
   applyConfigToEnv,
@@ -8,7 +9,16 @@ import {
   initConfig,
   readConfig,
   stateDir,
+  writeRelayCredential,
 } from "./state.ts";
+import {
+  buildAuthorizeUrl,
+  createPkce,
+  createState,
+  DEFAULT_ISSUER,
+  exchangeCode,
+  fetchEntitlement,
+} from "./oauth.ts";
 import {
   daemonDelete,
   daemonLogs,
@@ -16,6 +26,8 @@ import {
   daemonStart,
   daemonStatus,
   daemonStop,
+  serviceInstall,
+  serviceUninstall,
 } from "./daemon.ts";
 
 const out = (text: string): void => {
@@ -34,6 +46,7 @@ export function usage(): string {
     "  init                 初始化 ~/.trendpublish（生成 API key、固定端口）",
     "  start                前台启动服务",
     "  open                 打开浏览器进入 Dashboard",
+    "  login                登录 becomeopc 获取 relay 订阅凭证（OAuth loopback）",
     "  doctor               检查配置与数据库",
     "  daemon start         后台启动（pm2）",
     "  daemon stop          停止后台服务",
@@ -41,6 +54,8 @@ export function usage(): string {
     "  daemon status        查看后台服务状态",
     "  daemon logs [n]      查看最近 n 行日志（默认 50）",
     "  daemon delete        移除后台服务",
+    "  service install      注册开机自启（systemd / launchd）",
+    "  service uninstall    移除开机自启",
     "  help                 显示本帮助",
   ].join("\n");
 }
@@ -52,6 +67,58 @@ function openBrowser(url: string): void {
   const child = spawn(command, args, { stdio: "ignore", detached: true });
   child.on("error", () => err(`无法自动打开浏览器，请手动访问 ${url}`));
   child.unref();
+}
+
+/** Runs the RFC 8252 loopback redirect: listens on the fixed port, opens the browser, awaits the code. */
+function waitForLoopbackCode(
+  port: number,
+  expectedState: string,
+  authorizeUrl: string,
+  timeoutMs = 180_000,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const server = createServer((req, res) => {
+      const url = new URL(req.url ?? "", `http://127.0.0.1:${port}`);
+      if (url.pathname !== "/callback") {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      const oauthError = url.searchParams.get("error");
+      const code = url.searchParams.get("code");
+      const state = url.searchParams.get("state");
+      const finish = (status: number, body: string) => {
+        res.writeHead(status, { "content-type": "text/html; charset=utf-8" });
+        res.end(body);
+        cleanup();
+      };
+      if (oauthError) {
+        finish(400, "<html><body><h2>登录失败，可关闭此页面。</h2></body></html>");
+        reject(new Error(`OAuth 错误：${oauthError}`));
+        return;
+      }
+      if (!code || state !== expectedState) {
+        finish(400, "<html><body><h2>state 不匹配，登录已拒绝。</h2></body></html>");
+        reject(new Error("OAuth state 不匹配"));
+        return;
+      }
+      finish(200, "<html><body><h2>登录成功，可关闭此页面返回 TrendPublish。</h2></body></html>");
+      resolve(code);
+    });
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error("登录超时（180 秒未收到回调）"));
+    }, timeoutMs);
+    function cleanup(): void {
+      clearTimeout(timer);
+      server.close();
+    }
+    server.on("error", (error) => {
+      cleanup();
+      reject(error);
+    });
+    server.listen(port, "127.0.0.1", () => openBrowser(authorizeUrl));
+  });
 }
 
 export async function runCommand(argv: string[]): Promise<number> {
@@ -76,6 +143,30 @@ export async function runCommand(argv: string[]): Promise<number> {
       const url = `${dashboardUrl(config)}?token=${encodeURIComponent(config.apiKey)}`;
       openBrowser(url);
       out(url);
+      return 0;
+    }
+    case "login": {
+      const issuer = process.env.TRENDPUBLISH_BECOMEOPC_ISSUER?.trim() || DEFAULT_ISSUER;
+      const redirectUri = `http://127.0.0.1:${CLI_PORT}/callback`;
+      const pkce = createPkce();
+      const state = createState();
+      const authorizeUrl = buildAuthorizeUrl({
+        issuer,
+        redirectUri,
+        challenge: pkce.challenge,
+        state,
+      });
+      out("正在打开浏览器登录 becomeopc…");
+      const code = await waitForLoopbackCode(CLI_PORT, state, authorizeUrl);
+      const tokens = await exchangeCode({ issuer, redirectUri, code, verifier: pkce.verifier });
+      const entitlement = await fetchEntitlement({ issuer, accessToken: tokens.access_token });
+      writeRelayCredential({
+        token: entitlement.token,
+        refreshToken: tokens.refresh_token,
+        expiresAt: entitlement.expires_at,
+        product: entitlement.product,
+      });
+      out(`已登录，relay 凭证已保存（${entitlement.plan}，到期 ${entitlement.expires_at}）`);
       return 0;
     }
     case "doctor": {
@@ -129,6 +220,21 @@ export async function runCommand(argv: string[]): Promise<number> {
           out(usage());
           return 1;
       }
+    }
+    case "service": {
+      const sub = rest[0];
+      if (sub === "install") {
+        await serviceInstall();
+        out("已注册开机自启（Linux systemd 可能需 sudo；macOS launchd 用户级）");
+        return 0;
+      }
+      if (sub === "uninstall") {
+        await serviceUninstall();
+        out("已移除开机自启");
+        return 0;
+      }
+      err(`未知 service 子命令: ${sub ?? "(缺失)"}（可用 install / uninstall）`);
+      return 1;
     }
     case "help":
     case undefined:

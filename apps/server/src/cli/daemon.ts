@@ -92,6 +92,23 @@ export async function daemonStatus(): Promise<DaemonStatus | null> {
   });
 }
 
+function startupPlatform(): string {
+  return process.platform === "darwin" ? "launchd" : "systemd";
+}
+
+/** Registers autostart: ensures the daemon exists, saves the process list, installs the init service. */
+export async function serviceInstall(): Promise<void> {
+  await daemonStart();
+  await withConnection(async () => {
+    await call("save");
+    await call("startup", startupPlatform());
+  });
+}
+
+export async function serviceUninstall(): Promise<void> {
+  await withConnection(() => call("unstartup", startupPlatform()));
+}
+
 export async function daemonLogs(lines = 50): Promise<string> {
   // pm2 stores per-process log files under ~/.pm2/logs; read the tail directly.
   const { readFileSync } = await import("node:fs");

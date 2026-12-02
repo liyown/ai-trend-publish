@@ -28,7 +28,7 @@ test("buildAuthorizeUrl carries the PKCE + loopback parameters", () => {
 test("exchangeCode posts the authorization code + verifier and returns tokens", async () => {
   let captured: URLSearchParams | null = null;
   const fetchImpl = (async (_url: string, init: RequestInit) => {
-    captured = new URLSearchParams(String(init.body));
+    captured = new URLSearchParams(init.body as string);
     return new Response(JSON.stringify({ access_token: "acc", refresh_token: "ref" }), {
       headers: { "content-type": "application/json" },
     });

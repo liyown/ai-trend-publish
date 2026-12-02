@@ -14,7 +14,8 @@ export interface SqliteDatabaseHandle {
   close(): void;
 }
 
-const MIGRATIONS_FOLDER = resolve(import.meta.dirname, "../../drizzle");
+const MIGRATIONS_FOLDER =
+  process.env.TRENDPUBLISH_MIGRATIONS_DIR?.trim() || resolve(import.meta.dirname, "../../drizzle");
 
 export function openSqliteDatabase(databasePath: string): SqliteDatabaseHandle {
   if (databasePath !== ":memory:") {

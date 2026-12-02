@@ -128,6 +128,8 @@ function dashboardContentType(pathname: string): string {
  * 自上而下的搜索在 monorepo 里最稳。
  */
 function resolveRepoRootDistDashboard(): string {
+  const override = process.env.TRENDPUBLISH_DASHBOARD_DIR?.trim();
+  if (override) return override;
   let dir = process.cwd();
   for (let i = 0; i < 6; i++) {
     if (

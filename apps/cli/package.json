@@ -1,0 +1,31 @@
+{
+  "name": "@becomeopc/trendpublish",
+  "version": "0.1.0",
+  "description": "TrendPublish — 自托管内容生成与多渠道发布服务（CLI + 常驻后台 + Web Dashboard）",
+  "license": "MIT",
+  "bin": {
+    "trendpublish": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "dashboard",
+    "drizzle"
+  ],
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "prepublishOnly": "node build.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.901.0",
+    "better-sqlite3": "^13.2.0",
+    "pm2": "^7.1.2",
+    "undici": "^7.24.8"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12"
+  },
+  "engines": {
+    "node": ">=20.11"
+  }
+}

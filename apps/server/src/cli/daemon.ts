@@ -82,9 +82,10 @@ export async function daemonStatus(): Promise<DaemonStatus | null> {
     if (!Array.isArray(described) || described.length === 0) return null;
     const process = described[0] as DaemonStatus & { pm2_env?: Record<string, unknown> };
     const env = process.pm2_env ?? {};
+    const status = typeof env.status === "string" ? env.status : (process.status ?? "unknown");
     return {
       name: CLI_PROCESS_NAME,
-      status: String(env.status ?? process.status ?? "unknown"),
+      status,
       pid: process.pid,
       restarts: typeof env.restart_time === "number" ? env.restart_time : undefined,
       uptime: typeof env.pm_uptime === "number" ? env.pm_uptime : undefined,

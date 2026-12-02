@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, max } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, max } from "drizzle-orm";
 import type { RunActivity, RunRecord, RunSession } from "@trendpublish/contracts";
 import {
   decideJobClaim,
@@ -370,6 +370,22 @@ export class DrizzleRunStore implements RunStore {
           .offset(offset)
           .all();
     return Promise.resolve(rows.map((row) => structuredClone(row.data)));
+  }
+
+  countRuns(filter: RunListFilter = {}): Promise<number> {
+    const conditions = [];
+    if (filter.planId) conditions.push(eq(runtimeRuns.planId, filter.planId));
+    if (filter.kind) conditions.push(eq(runtimeRuns.kind, filter.kind));
+    if (filter.status) conditions.push(eq(runtimeRuns.status, filter.status));
+
+    const row = conditions.length
+      ? this.handle.db
+          .select({ total: count() })
+          .from(runtimeRuns)
+          .where(and(...conditions))
+          .get()
+      : this.handle.db.select({ total: count() }).from(runtimeRuns).get();
+    return Promise.resolve(row?.total ?? 0);
   }
 
   updateRun(run: RunRecord): Promise<RunRecord> {

@@ -9,8 +9,10 @@ TrendPublish 把配置明确切成两半：
 - **Dashboard 工作台**：模型连接、内容身份、来源、写作风格、排版模板、发布账号全在界面里配，落盘在本地 SQLite（Drizzle ORM + `better-sqlite3`）。
 
 <Callout type="info" title="没有庞大的 YAML/TS 配置文件">
-  v4 不使用 `trendpublish.config.ts`，也没有旧版配置文件导入路径。换一台机器部署时，只需要带走
-  `.env` 和 `data/` 目录。
+  v4 不使用 `trendpublish.config.ts`，也没有旧版配置文件导入路径。源码/Docker 部署只需备份 `.env` 和
+  `data/`；使用 `@becomeopc/trendpublish` CLI 时，配置、SQLite 数据库、对象存储和 Relay
+  订阅凭证统一保存在 `~/.trendpublish/`（可通过 `TRENDPUBLISH_HOME`
+  覆写），且自动设为仅当前用户可读写（`0700`/`0600`）。
 </Callout>
 
 ## 基础设施环境变量

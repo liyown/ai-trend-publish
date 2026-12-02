@@ -40,10 +40,22 @@ description: 单容器 Docker 部署、微信公众号住宅 HTTP 代理（推�
 
 ## 解决微信公众号 IP 白名单
 
-微信公众平台要求调用 `access_token` 和草稿箱接口的来源 IP 必须在后台白名单里。如果你的 TrendPublish 跑在家里 NAS、笔记本或动态 IP 云主机上，有两条干净的方案：
+微信公众平台要求调用 `access_token` 和草稿箱接口的来源 IP 必须在后台白名单里。如果你的 TrendPublish 跑在家里 NAS、笔记本或动态 IP 云主机上，有三种干净的方案：
 
-<Tabs items={["方案一：账号级住宅 HTTP 代理（推荐）", "方案二：固定公网 IP Relay（兼容方案）"]}>
-  <Tab value="方案一：账号级住宅 HTTP 代理（推荐）">
+<Tabs items={["方案一：BecomeOPC 托管 Relay（最省心）", "方案二：账号级住宅 HTTP 代理", "方案三：自部署固定公网 IP Relay"]}>
+  <Tab value="方案一：BecomeOPC 托管 Relay（最省心）">
+    使用 `@becomeopc/trendpublish` CLI 时，无需自备国内 VPS 或购买代理：
+
+    1. 执行 `trendpublish login`，通过浏览器完成 BecomeOPC OAuth 登录（即使 `trendpublish daemon start` 正在运行也可直接执行）；
+    2. 登录成功后会自动把订阅凭证写入 `~/.trendpublish/relay-credential.json` 并同步到工作台的 `weixin-relay` 连接，后台每 6 小时自动续期；
+    3. 在工作台 **发布 → 发布账号** 新建公众号并选择 **微信公众号 Relay**，把托管 Relay 出口 IP 加入微信公众平台白名单即可。
+
+    <Callout type="info" title="托管 Relay 只记配额，不存公众号密钥">
+      Entitlement 模式下 Relay 本地仅维护一张 `(sub, period_key, count)` 发布计数表，**绝不落盘任何公众号 App ID / App Secret、文章内容或图片**。
+    </Callout>
+
+  </Tab>
+  <Tab value="方案二：账号级住宅 HTTP 代理">
     不需要多维护一台服务器或额外进程。
 
     1. 在工作台 **发布 → 发布账号** 新建公众号，选择 **微信公众号（直连）**；
@@ -60,21 +72,21 @@ description: 单容器 Docker 部署、微信公众号住宅 HTTP 代理（推�
     </Callout>
 
   </Tab>
-  <Tab value="方案二：固定公网 IP Relay（兼容方案）">
-    如果你手里已经有一台带固定公网 IP 的国内 VPS，可以在那台机器上跑轻量的无状态 Relay：
+  <Tab value="方案三：自部署固定公网 IP Relay">
+    如果你手里已经有一台带固定公网 IP 的国内 VPS，可以在那台机器上直接拉取官方 Docker Hub 镜像运行 Relay：
 
     ```bash
-    # 直接用 pnpm 启动
-    pnpm run relay
-
-    # 或者用自带的 Relay Compose 文件
+    # 使用仓库自带的 Relay Compose 文件（默认拉取 docker.io/liuyaowen0925/ai-trend-publish）
     docker compose -f docker-compose.relay.yml up -d
+
+    # 或直接源码启动
+    pnpm run relay
     ```
 
-    然后在工作台新建账号时选 **微信公众号 Relay**，填 Relay URL、Token、App ID 和 App Secret。Relay 本身**不落盘任何公众号密钥**。
+    然后在工作台新建账号时选 **微信公众号 Relay**，填 Relay URL、Token、App ID 和 App Secret。自托管共享密钥模式下 Relay 完全无状态，**不落盘任何公众号密钥或数据库**。
 
     <Callout type="warn" title="升级到 v4 时请同步升级 Relay">
-      v4 主服务与 Relay 使用新版协议（包含 `/api/weixin/validate-ip` 协议版本核验与上传素材 SHA-256 校验）。如果服务器上还跑着旧版 Relay，测试连接会直接拒绝，需要用仓库里的 `docker-compose.relay.yml` 或 `pnpm run relay` 重新部署。
+      v4 主服务与 Relay 使用新版协议（包含 `/api/weixin/validate-ip` 协议版本核验、上传素材 SHA-256 校验以及外链拉图 SSRF 防护）。如果服务器上还跑着旧版 Relay，测试连接会直接拒绝，需要用仓库里的 `docker-compose.relay.yml` 或 `pnpm run relay` 重新部署。
     </Callout>
 
   </Tab>

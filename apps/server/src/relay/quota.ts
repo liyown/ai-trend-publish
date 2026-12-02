@@ -46,6 +46,7 @@ export interface QuotaStore {
 export function createQuotaStore(dbPath: string): QuotaStore {
   const db = new Database(dbPath);
   db.pragma("journal_mode = WAL");
+  db.pragma("busy_timeout = 5000");
   db.exec(
     `CREATE TABLE IF NOT EXISTS relay_usage (
        sub TEXT NOT NULL,

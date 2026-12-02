@@ -57,6 +57,7 @@ export interface ApplicationRuntime {
   background: BackgroundTasks;
   objects: ObjectStorage;
   chatbots: ChatbotApplication;
+  close?: () => void;
 }
 
 export async function createLocalApplicationRuntime(
@@ -198,6 +199,10 @@ export async function createLocalApplicationRuntime(
     background,
     objects,
     chatbots,
+    close() {
+      scheduler.stop();
+      database.close();
+    },
   };
   await recoverBackgroundJobs({
     jobs,

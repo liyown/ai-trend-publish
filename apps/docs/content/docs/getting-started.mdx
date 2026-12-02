@@ -6,27 +6,37 @@ description: 10 分钟在本地跑起 TrendPublish，生成第一篇带出处的
 这篇指南带你走完真实的一圈：从本地启动，到跑出第一份冻结母稿，再到配图、预览并推送到微信公众号草稿箱。
 
 <Callout type="info" title="前置准备">
-  本地需要 **Node.js 24+** 和 **pnpm 10**，以及至少一个支持原生 **Tool Calling** 的 OpenAI
+  本地需要 **Node.js 20.11+**（推荐 Node 24+），以及至少一个支持原生 **Tool Calling** 的 OpenAI
   兼容模型密钥。如果要抓外部网页或生成封面，建议再准备一个搜索/抓取连接（如 Tavily /
   Jina）和生图连接（如 MiniMax / 通义万相）。
 </Callout>
 
 ## 第一步：把服务跑起来
 
-<Steps>
-  <Step>
-    ### 安装依赖并生成最小配置
+<Tabs items={["npm CLI 一键启动（推荐）", "源码开发模式"]}>
+  <Tab value="npm CLI 一键启动（推荐）">
+    不需要克隆仓库或手动配 `.env`，全局安装 CLI 即可管理后台进程与本地状态：
 
+    ```bash
+    npm install -g @becomeopc/trendpublish
+    trendpublish init
+    trendpublish daemon start
+    trendpublish open
+    ```
+
+    - 状态目录默认在 `~/.trendpublish`（`0700` 目录权限，内含 `config.json`、`trendpublish.sqlite3`、`objects/`）；
+    - `trendpublish open` 会自动携带本地 API Key 进入工作台并清除地址栏参数；
+    - 如果使用 BecomeOPC 托管微信公众号 Relay，可执行 `trendpublish login` 完成浏览器 OAuth 登录并自动同步凭证（服务运行中也可直接执行）；
+    - 常用运维命令：`trendpublish daemon status`、`trendpublish daemon logs`、`trendpublish service install`（开机自启）。
+
+  </Tab>
+  <Tab value="源码开发模式">
     ```bash
     pnpm install
     cp .env.example .env
     ```
 
-    打开 `.env`，先填一个非空的 `TRENDPUBLISH_API_KEY`（这就是你登录 Dashboard 和调用 API 的访问密钥）。
-
-  </Step>
-  <Step>
-    ### 检查环境并启动
+    打开 `.env`，先填一个非空的 `TRENDPUBLISH_API_KEY`（这就是你登录 Dashboard 和调用 API 的访问密钥），然后启动：
 
     ```bash
     pnpm run doctor
@@ -35,8 +45,8 @@ description: 10 分钟在本地跑起 TrendPublish，生成第一篇带出处的
 
     服务默认监听 `http://localhost:8000`，工作台在 `http://localhost:8000/dashboard/`。想顺便在本地看文档站，再开一个终端跑 `pnpm run dev:docs`。
 
-  </Step>
-</Steps>
+  </Tab>
+</Tabs>
 
 ## 第二步：跑出第一份带出处的母稿
 

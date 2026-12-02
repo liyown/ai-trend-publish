@@ -39,14 +39,20 @@ const reconcileBody = z.discriminatedUnion("outcome", [
 const listRuns = factory.createHandlers(async (c) => {
   const { page, pageSize } = parsePage(c.req.queries());
   const runtime = await c.var.deps.getRuntime();
-  const all = await runtime.runs.store.listRuns(
-    {
-      planId: c.req.query("planId") || undefined,
-      kind: runKind(c.req.query("kind")),
-      status: runStatus(c.req.query("status")),
-    },
-    50_000,
-  );
+  const filter = {
+    planId: c.req.query("planId") || undefined,
+    kind: runKind(c.req.query("kind")),
+    status: runStatus(c.req.query("status")),
+  };
+  if (runtime.runs.store.countRuns) {
+    const offset = (page - 1) * pageSize;
+    const [items, total] = await Promise.all([
+      runtime.runs.store.listRuns(filter, pageSize, offset),
+      runtime.runs.store.countRuns(filter),
+    ]);
+    return c.json({ items, page, pageSize, total });
+  }
+  const all = await runtime.runs.store.listRuns(filter, 50_000);
   return c.json(paginate(all, page, pageSize));
 });
 

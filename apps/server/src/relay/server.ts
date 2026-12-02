@@ -10,10 +10,12 @@ import { Logger } from "#shared/logging";
 import { serveFetch } from "#shared/node";
 import { redactSensitiveText } from "#shared/utilities";
 import { createEntitlementVerifier, type RelayEntitlement } from "./entitlement.ts";
+import { resolveRelayAssetInput } from "./asset.ts";
 import { createQuotaStore, quotaWindow } from "./quota.ts";
 
 const logger = new Logger("weixin-relay");
 const WEIXIN_RELAY_PROTOCOL_VERSION = 2;
+const MAX_RELAY_REQUEST_BYTES = 20 * 1024 * 1024;
 const config = initializeAppConfig();
 
 // Hosted mode: verify becomeopc entitlement JWTs + enforce relay-side quota.
@@ -59,7 +61,7 @@ async function authenticate(
   return (await authorized(request, config.server.apiKey)) ? { entitlement: null } : null;
 }
 
-serveFetch({ port }, async (request) => {
+const server = serveFetch({ port }, async (request) => {
   const url = new URL(request.url);
   if (request.method === "GET" && url.pathname === "/health") {
     return Response.json({
@@ -129,6 +131,19 @@ serveFetch({ port }, async (request) => {
 
 logger.info(`Weixin relay listening on http://0.0.0.0:${port}`);
 
+let shuttingDown = false;
+const shutdown = (signal: string) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logger.info(`收到 ${signal}，正在关闭 weixin-relay…`);
+  server.close(() => {
+    quota?.close();
+    process.exit(0);
+  });
+};
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+
 interface RelayAccount {
   appId: string;
   appSecret: string;
@@ -143,7 +158,15 @@ interface RelayRequest {
 }
 
 async function readRequest(request: Request): Promise<RelayRequest> {
-  const body = (await request.json()) as Partial<RelayRequest>;
+  const declaredLength = Number(request.headers.get("content-length") ?? "");
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_RELAY_REQUEST_BYTES) {
+    throw new Error("请求体超出大小上限");
+  }
+  const text = await request.text();
+  if (Buffer.byteLength(text, "utf8") > MAX_RELAY_REQUEST_BYTES) {
+    throw new Error("请求体超出大小上限");
+  }
+  const body = JSON.parse(text) as Partial<RelayRequest>;
   if (!body.account?.appId?.trim() || !body.account.appSecret?.trim()) {
     throw new Error("account.appId 和 account.appSecret 必填");
   }
@@ -164,27 +187,10 @@ function createClient(account: RelayAccount): WeixinClient {
   return clients.weixin!;
 }
 
-async function assetInput(payload: Record<string, unknown>): Promise<WeixinAssetInput> {
-  const mimeType = typeof payload.mimeType === "string" ? payload.mimeType : "image/jpeg";
-  const filename = typeof payload.filename === "string" ? payload.filename : "image.jpg";
-  const base64 = typeof payload.imageBufferBase64 === "string" ? payload.imageBufferBase64 : "";
-  if (base64) return { bytes: base64Bytes(base64), mimeType, filename };
-  const imageUrl = typeof payload.imageUrl === "string" ? payload.imageUrl : "";
-  if (!imageUrl) throw new Error("图片内容为空");
-  const response = await fetch(imageUrl);
-  if (!response.ok) throw new Error(`图片下载失败：HTTP ${response.status}`);
-  return {
-    bytes: new Uint8Array(await response.arrayBuffer()),
-    mimeType: response.headers.get("content-type")?.split(";")[0] || mimeType,
-    filename,
-    sourceUrl: imageUrl,
-  };
-}
-
 async function verifiedAssetInput(
   payload: Record<string, unknown>,
 ): Promise<{ input: WeixinAssetInput; checksum: string }> {
-  const input = await assetInput(payload);
+  const input = await resolveRelayAssetInput(payload);
   const checksum = await sha256(input.bytes);
   if (typeof payload.checksum !== "string" || payload.checksum !== checksum) {
     throw new Error("图片校验和不一致，Relay 已拒绝上传");
@@ -218,10 +224,6 @@ async function authorized(request: Request, expected: string): Promise<boolean> 
   let different = provided.length === expected.length ? 0 : 1;
   for (let index = 0; index < a.length; index++) different |= a[index] ^ b[index];
   return Boolean(provided) && different === 0;
-}
-
-function base64Bytes(value: string): Uint8Array {
-  return Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
 }
 
 async function sha256(bytes: Uint8Array): Promise<string> {

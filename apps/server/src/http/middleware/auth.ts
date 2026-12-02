@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { factory } from "../deps.ts";
 import { unauthorizedResponse } from "./errors.ts";
 
@@ -39,11 +39,8 @@ export function injectDeps(deps: import("../deps.ts").HttpDeps) {
   });
 }
 
-function safeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) {
-    const padded = b + "\0".repeat(Math.max(0, a.length - b.length));
-    timingSafeEqual(Buffer.from(a), Buffer.from(padded.slice(0, a.length)));
-    return false;
-  }
-  return timingSafeEqual(Buffer.from(a), Buffer.from(b));
+export function safeEqual(a: string, b: string): boolean {
+  const left = createHash("sha256").update(a, "utf8").digest();
+  const right = createHash("sha256").update(b, "utf8").digest();
+  return timingSafeEqual(left, right);
 }

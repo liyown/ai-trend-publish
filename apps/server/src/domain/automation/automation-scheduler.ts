@@ -1,9 +1,12 @@
 import { Cron } from "croner";
 import { RunKind, RunTriggerKind, WorkspaceKind } from "@trendpublish/contracts";
 import type { BackgroundTasks, JobStore, RunManager } from "#runtime";
+import { Logger } from "#shared/logging";
 import type { WorkspaceRepository } from "#workspace";
 import type { AutomationApplication } from "./automation-application.ts";
 import { createPublicationSessions } from "./publication-sessions.ts";
+
+const logger = new Logger("automation-scheduler");
 
 export interface AutomationSchedulerOptions {
   workspace: WorkspaceRepository;
@@ -27,6 +30,7 @@ export class AutomationScheduler {
   private readonly intervalMs: number;
   private readonly catchUpWindowMs: number;
   private timer?: ReturnType<typeof setInterval>;
+  private ticking = false;
 
   constructor(private readonly options: AutomationSchedulerOptions) {
     this.now = options.now ?? (() => new Date());
@@ -37,8 +41,11 @@ export class AutomationScheduler {
   start(): void {
     if (this.timer) return;
     this.timer = setInterval(() => {
-      void this.tick().catch(() => undefined);
+      void this.tick().catch((error) => {
+        logger.error("定时调度扫描失败:", error instanceof Error ? error.message : String(error));
+      });
     }, this.intervalMs);
+    this.timer.unref?.();
   }
 
   stop(): void {
@@ -47,23 +54,40 @@ export class AutomationScheduler {
   }
 
   async tick(): Promise<void> {
-    const now = this.now();
-    const automations = await this.options.workspace.list(WorkspaceKind.Automation);
-    for (const automation of automations) {
-      if (!automation.enabled || automation.trigger.type !== "schedule") continue;
-      const fireAt = previousFireTime(automation.trigger.cron, automation.trigger.timezone, now);
-      if (!fireAt) continue;
-      if (now.getTime() - fireAt.getTime() > this.catchUpWindowMs) continue;
-      const jobId = scheduledJobId(automation.id, fireAt);
-      if (await this.options.jobs.get(jobId)) continue;
-      await this.fire(automation.id, automation.contentPlanId, jobId);
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      const now = this.now();
+      const automations = await this.options.workspace.list(WorkspaceKind.Automation);
+      for (const automation of automations) {
+        if (!automation.enabled || automation.trigger.type !== "schedule") continue;
+        const fireAt = previousFireTime(automation.trigger.cron, automation.trigger.timezone, now);
+        if (!fireAt) continue;
+        if (now.getTime() - fireAt.getTime() > this.catchUpWindowMs) continue;
+        const jobId = scheduledJobId(automation.id, fireAt);
+        if (await this.options.jobs.get(jobId)) continue;
+        await this.fire(automation.id, automation.contentPlanId, jobId);
+      }
+    } finally {
+      this.ticking = false;
     }
   }
 
   private async fire(automationId: string, contentPlanId: string, jobId: string): Promise<void> {
     const plan = await this.options.workspace.get(WorkspaceKind.ContentPlan, contentPlanId);
     if (!plan || !plan.enabled) return;
+    const runId = `run-${crypto.randomUUID()}`;
+    try {
+      // 先以确定性 jobId 抢占执行权，冲突时直接跳过，避免留下孤儿 Run/Session。
+      await this.options.automations.createRunJob(
+        { automationId, destinations: plan.publishing.destinations },
+        { runId, jobId },
+      );
+    } catch {
+      return;
+    }
     const run = await this.options.runs.createRun({
+      id: runId,
       kind: RunKind.Content,
       trigger: { kind: RunTriggerKind.Automation, automationId },
       planId: plan.id,
@@ -77,15 +101,6 @@ export class AutomationScheduler {
       run.id,
       plan.publishing.destinations,
     );
-    try {
-      await this.options.automations.createRunJob(
-        { automationId, destinations: plan.publishing.destinations },
-        { runId: run.id, jobId },
-      );
-    } catch {
-      // 确定性 ID 已存在（并发 tick 或重启前已提交）：跳过，保证幂等。
-      return;
-    }
     this.options.background.start(`automation:${jobId}`, () =>
       this.options.automations.resume(jobId),
     );

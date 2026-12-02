@@ -145,6 +145,7 @@ export interface RunStore {
   createRun(run: RunRecord): Promise<RunRecord>;
   getRun(id: string): Promise<RunRecord | null>;
   listRuns(filter?: RunListFilter, limit?: number, offset?: number): Promise<RunRecord[]>;
+  countRuns?(filter?: RunListFilter): Promise<number>;
   updateRun(run: RunRecord): Promise<RunRecord>;
   createSession(session: RunSession): Promise<RunSession>;
   getSession(id: string): Promise<RunSession | null>;
@@ -189,6 +190,7 @@ export class RunManager implements RunTaskActivityObserver {
   ) {}
 
   async createRun(input: {
+    id?: string;
     kind: RunRecord["kind"];
     trigger: RunTrigger;
     planId?: string;
@@ -200,7 +202,7 @@ export class RunManager implements RunTaskActivityObserver {
   }): Promise<RunRecord> {
     const timestamp = this.now().toISOString();
     const run: RunRecord = {
-      id: `run-${crypto.randomUUID()}`,
+      id: input.id ?? `run-${crypto.randomUUID()}`,
       kind: input.kind,
       status: RunStatus.Queued,
       trigger: structuredClone(input.trigger),
@@ -555,6 +557,14 @@ export class MemoryRunStore implements RunStore {
         .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
         .slice(offset, offset + limit)
         .map((run) => structuredClone(run)),
+    );
+  }
+  countRuns(filter: RunListFilter = {}): Promise<number> {
+    return Promise.resolve(
+      [...this.runs.values()]
+        .filter((run) => !filter.planId || run.planId === filter.planId)
+        .filter((run) => !filter.kind || run.kind === filter.kind)
+        .filter((run) => !filter.status || run.status === filter.status).length,
     );
   }
   updateRun(run: RunRecord): Promise<RunRecord> {

@@ -178,9 +178,23 @@ export default async function startServer(port = 8000): Promise<void> {
   const deps = buildLocalDeps();
   const runtime = await deps.getRuntime();
   runtime.scheduler.start();
-  startEntitlementSync(runtime.connectionManager);
+  const stopEntitlementSync = startEntitlementSync(runtime.connectionManager);
   const app = createHttpApp(deps);
-  serveFetch({ port }, (req) => app.fetch(req));
+  const server = serveFetch({ port }, (req) => app.fetch(req));
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info(`收到 ${signal}，正在优雅关闭服务…`);
+    stopEntitlementSync();
+    runtime.scheduler.stop();
+    server.close(() => {
+      runtime.close?.();
+      process.exit(0);
+    });
+  };
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
   logger.info(`服务监听在 http://0.0.0.0:${port}`);
   logger.info(`dashboard 地址: http://localhost:${port}/dashboard`);
   if (process.env.TRENDPUBLISH_DASHBOARD_DEV_SERVER_URL) {

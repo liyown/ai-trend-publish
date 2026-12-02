@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -37,8 +37,13 @@ export function initConfig(): CliConfig {
   const existing = readConfig();
   if (existing) return existing;
   const dir = stateDir();
-  mkdirSync(dir, { recursive: true });
-  mkdirSync(path.join(dir, "objects"), { recursive: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  mkdirSync(path.join(dir, "objects"), { recursive: true, mode: 0o700 });
+  try {
+    chmodSync(dir, 0o700);
+  } catch {
+    // Best-effort on platforms/filesystems that ignore POSIX modes.
+  }
   const config: CliConfig = { apiKey: crypto.randomUUID(), port: CLI_PORT };
   writeFileSync(configPath(), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
   return config;

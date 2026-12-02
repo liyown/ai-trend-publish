@@ -127,13 +127,36 @@ export interface ImageInput {
   [key: string]: JsonValue | undefined;
 }
 
+export interface GeneratedImageItem {
+  url?: string;
+  base64?: string;
+  mimeType?: string;
+}
+
 export interface ImageOutput {
-  images: Array<{ url?: string; base64?: string; mimeType?: string }>;
+  images: GeneratedImageItem[];
   taskId?: string;
   raw?: JsonValue;
 }
 
+export type ImageSubmitResult =
+  | { status: "completed"; images: GeneratedImageItem[]; taskId?: string; raw?: JsonValue }
+  | { status: "pending"; taskId: string; raw?: JsonValue };
+
+export type ImagePollResult =
+  | { status: "pending"; taskId: string; raw?: JsonValue }
+  | { status: "completed"; taskId: string; images: GeneratedImageItem[]; raw?: JsonValue }
+  | { status: "failed"; taskId: string; message: string; raw?: JsonValue };
+
 export interface ImageClient {
+  /**
+   * One-call image submission. Synchronous providers return `{ status: "completed", images }`;
+   * asynchronous providers return `{ status: "pending", taskId }` immediately without polling.
+   */
+  submit?(input: ImageInput, context?: CallContext): Promise<ImageSubmitResult>;
+  /** One-call status check for an asynchronous image task returned by `submit()`. */
+  poll?(taskId: string, context?: CallContext): Promise<ImagePollResult>;
+  /** Synchronous shorthand for providers that complete in a single HTTP request. */
   generate(input: ImageInput, context?: CallContext): Promise<ImageOutput>;
 }
 

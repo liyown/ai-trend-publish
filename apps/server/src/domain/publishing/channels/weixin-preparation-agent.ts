@@ -6,12 +6,13 @@ import {
   type ContentPackage,
 } from "#article";
 import { ReactAgent, type AgentTool } from "#agent";
-import { describeConnectorError, type ChatClient, type ImageClient } from "#connectors";
+import { type ChatClient, type ImageClient } from "#connectors";
 import { ContentAssetMediaType, type JsonObject, type JsonValue } from "@trendpublish/contracts";
 import { type TaskContext } from "#runtime";
 import { objectStorageUri, type ObjectStorage } from "#storage";
 import { optionalText, requiredText } from "#shared/validation";
 import type { ChannelAccount, PublicationDestination } from "../domain.ts";
+import { generateImageWithPolling } from "../image-asset.ts";
 import type { ResolvedPublicationLayout } from "../layout-policy.ts";
 import { WEIXIN_ARTICLE_PROFILE, type WeixinArticleVariantPayload } from "./weixin-profile.ts";
 import {
@@ -109,6 +110,7 @@ export class WeixinArticlePreparationAgent {
           signal: toolContext.signal,
           traceId: toolContext.task.jobId,
           taskId: toolContext.task.taskId,
+          task: toolContext.task,
           fetcher: this.options.fetcher ?? fetch,
           objectStorage: this.options.objectStorage,
           source: name,
@@ -378,21 +380,20 @@ export async function createWeixinGeneratedAsset(input: {
   signal: AbortSignal;
   traceId: string;
   taskId?: string;
+  task?: TaskContext;
   fetcher: typeof fetch;
   objectStorage?: ObjectStorage;
   source: string;
 }): Promise<ContentAsset> {
   if (!input.image) throw new Error("发布器未配置可用的图片生成连接");
-  let output: Awaited<ReturnType<ImageClient["generate"]>>;
-  try {
-    output = await input.image.generate(
-      { prompt: input.prompt, aspect_ratio: input.aspectRatio },
-      { signal: input.signal, traceId: input.traceId, taskId: input.taskId },
-    );
-  } catch (error) {
-    if (input.signal.aborted) throw error;
-    throw new Error(`图片生成失败：${describeConnectorError(error)}`, { cause: error });
-  }
+  const output = await generateImageWithPolling({
+    image: input.image,
+    request: { prompt: input.prompt, aspect_ratio: input.aspectRatio },
+    signal: input.signal,
+    traceId: input.traceId,
+    taskId: input.taskId,
+    task: input.task,
+  });
   const first = output.images[0];
   if (!first) throw new Error("图片连接没有返回素材");
   let bytes: Uint8Array;

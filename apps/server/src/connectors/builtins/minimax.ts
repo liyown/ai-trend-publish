@@ -1,7 +1,13 @@
 import { z } from "zod";
 import { ConnectorError } from "../errors.ts";
 import { defineConnector, type ConnectorCreateContext } from "../definition.ts";
-import type { ImageClient, ImageInput, ImageOutput, JsonObject } from "../types.ts";
+import type {
+  ImageClient,
+  ImageInput,
+  ImageOutput,
+  ImageSubmitResult,
+  JsonObject,
+} from "../types.ts";
 
 const settingsSchema = z.object({
   apiHost: z.string().url().default("https://api.minimaxi.com"),
@@ -80,6 +86,11 @@ export const miniMaxConnector = defineConnector({
 
 class MiniMaxImageClient implements ImageClient {
   constructor(private readonly context: ConnectorCreateContext<Settings, Credentials>) {}
+
+  async submit(input: ImageInput, callContext = {}): Promise<ImageSubmitResult> {
+    const output = await this.generate(input, callContext);
+    return { status: "completed", images: output.images, taskId: output.taskId, raw: output.raw };
+  }
 
   async generate(input: ImageInput, callContext = {}): Promise<ImageOutput> {
     const model = miniMaxModel(input.model ?? this.context.settings.model);

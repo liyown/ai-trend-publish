@@ -8,6 +8,7 @@ export * from "./profile.ts";
 export * from "./layout-policy.ts";
 export * from "./writing-styles.ts";
 export * from "./content-adapter.ts";
+export * from "./image-asset.ts";
 export * from "./domain.ts";
 export * from "./publication-runner.ts";
 export * from "./rendering/article-html-renderer.ts";

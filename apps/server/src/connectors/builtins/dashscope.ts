@@ -1,7 +1,15 @@
 import { z } from "zod";
 import { ConnectorError } from "../errors.ts";
 import { defineConnector, type ConnectorCreateContext } from "../definition.ts";
-import type { CallContext, ImageClient, ImageInput, ImageOutput, JsonObject } from "../types.ts";
+import type {
+  CallContext,
+  ImageClient,
+  ImageInput,
+  ImageOutput,
+  ImagePollResult,
+  ImageSubmitResult,
+  JsonObject,
+} from "../types.ts";
 
 const settingsSchema = z.object({
   apiHost: z.string().url().default("https://dashscope.aliyuncs.com"),
@@ -79,11 +87,66 @@ export const dashScopeConnector = defineConnector({
 class DashScopeImageClient implements ImageClient {
   constructor(private readonly context: ConnectorCreateContext<Settings, Credentials>) {}
 
+  async submit(input: ImageInput, callContext: CallContext = {}): Promise<ImageSubmitResult> {
+    const model = input.model ?? this.context.settings.model;
+    if (model.startsWith("wanx-")) {
+      return await this.submitAsync(model, input, callContext);
+    }
+    const output = await this.generateMultimodal(model, input, callContext);
+    return { status: "completed", images: output.images, raw: output.raw };
+  }
+
+  async poll(taskId: string, callContext: CallContext = {}): Promise<ImagePollResult> {
+    const statusResponse = await this.context.execute(
+      pollOperation,
+      {
+        url: `${this.context.settings.apiHost.replace(/\/+$/, "")}/api/v1/tasks/${encodeURIComponent(taskId)}`,
+        method: "GET",
+      },
+      callContext,
+      authorization(this.context.credentials.apiKey),
+    );
+    const data = statusResponse.json<DashScopeTaskStatusResponse>();
+    const status = data.output?.task_status;
+    if (status === "FAILED") {
+      return {
+        status: "failed",
+        taskId,
+        message: data.output?.message?.trim() || "DashScope 图片生成任务失败",
+        raw: data as unknown as JsonObject,
+      };
+    }
+    if (status === "SUCCEEDED") {
+      const images = (data.output?.results ?? []).map((item) => ({ url: item.url }));
+      if (!images.length) {
+        throw new ConnectorError({
+          kind: "invalid_response",
+          message: "DashScope 任务未返回图片",
+        });
+      }
+      return {
+        status: "completed",
+        taskId,
+        images,
+        raw: data as unknown as JsonObject,
+      };
+    }
+    return {
+      status: "pending",
+      taskId,
+      raw: data as unknown as JsonObject,
+    };
+  }
+
   async generate(input: ImageInput, callContext: CallContext = {}): Promise<ImageOutput> {
     const model = input.model ?? this.context.settings.model;
-    return model.startsWith("wanx-")
-      ? await this.generateAsync(model, input, callContext)
-      : await this.generateMultimodal(model, input, callContext);
+    if (model.startsWith("wanx-")) {
+      throw new ConnectorError({
+        kind: "invalid_request",
+        message: "DashScope wanx 异步生图模型需通过 submit/poll 编排调用，连接器不执行阻塞轮询",
+      });
+    }
+    return await this.generateMultimodal(model, input, callContext);
   }
 
   private async generateMultimodal(
@@ -119,11 +182,11 @@ class DashScopeImageClient implements ImageClient {
     return { images, raw: data as unknown as JsonObject };
   }
 
-  private async generateAsync(
+  private async submitAsync(
     model: string,
     input: ImageInput,
     callContext: CallContext,
-  ): Promise<ImageOutput> {
+  ): Promise<ImageSubmitResult> {
     const parameters: JsonObject = {
       size: typeof input.size === "string" ? input.size : "1024*1024",
       n: typeof input.n === "number" ? input.n : 1,
@@ -148,34 +211,11 @@ class DashScopeImageClient implements ImageClient {
     if (!taskId) {
       throw new ConnectorError({ kind: "invalid_response", message: "DashScope 未返回任务 ID" });
     }
-
-    for (let poll = 0; poll < 60; poll += 1) {
-      await wait(2_000, callContext.signal);
-      const statusResponse = await this.context.execute(
-        pollOperation,
-        {
-          url: `${this.context.settings.apiHost.replace(/\/+$/, "")}/api/v1/tasks/${encodeURIComponent(taskId)}`,
-          method: "GET",
-        },
-        callContext,
-        authorization(this.context.credentials.apiKey),
-      );
-      const data = statusResponse.json<DashScopeTaskStatusResponse>();
-      if (data.output?.task_status === "FAILED") {
-        throw new ConnectorError({ kind: "provider", message: "DashScope 图片生成任务失败" });
-      }
-      if (data.output?.task_status === "SUCCEEDED") {
-        const images = (data.output.results ?? []).map((item) => ({ url: item.url }));
-        if (!images.length) {
-          throw new ConnectorError({
-            kind: "invalid_response",
-            message: "DashScope 任务未返回图片",
-          });
-        }
-        return { images, taskId, raw: data as unknown as JsonObject };
-      }
-    }
-    throw new ConnectorError({ kind: "timeout", message: "等待 DashScope 图片任务完成超时" });
+    return {
+      status: "pending",
+      taskId,
+      raw: submitted as unknown as JsonObject,
+    };
   }
 }
 
@@ -194,6 +234,7 @@ interface DashScopeTaskResponse {
 interface DashScopeTaskStatusResponse {
   output?: {
     task_status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED";
+    message?: string;
     results?: Array<{ url: string }>;
   };
 }
@@ -209,19 +250,4 @@ function extractMultimodalImages(data: DashScopeMultimodalResponse): Array<{ url
 
 function authorization(apiKey: string): Record<string, string> {
   return { Authorization: `Bearer ${apiKey}` };
-}
-
-function wait(durationMs: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) return Promise.reject(signal.reason);
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(resolve, durationMs);
-    signal?.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timeout);
-        reject(signal.reason);
-      },
-      { once: true },
-    );
-  });
 }

@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { describeBecomeOpcStatus, isBecomeOpcTrial, type BecomeOpcStatus } from "./becomeopc.ts";
+import {
+  describeBecomeOpcStatus,
+  formatBecomeOpcPlan,
+  isBecomeOpcTrial,
+  type BecomeOpcStatus,
+} from "./becomeopc.ts";
 
 function sampleStatus(overrides: Partial<BecomeOpcStatus> = {}): BecomeOpcStatus {
   return {
@@ -63,5 +68,14 @@ describe("BecomeOPC trial and status presentation", () => {
     expect(
       describeBecomeOpcStatus(sampleStatus({ connected: false, entitled: false }), now),
     ).toEqual({ label: "未连接", tone: "neutral" });
+  });
+
+  test("formats single, bundle, and trial plan keys", () => {
+    expect(formatBecomeOpcPlan("trendpublish-monthly")).toBe("月付订阅");
+    expect(formatBecomeOpcPlan("trendpublish-yearly")).toBe("年付订阅");
+    expect(formatBecomeOpcPlan("bundle-monthly")).toBe("全家桶月付");
+    expect(formatBecomeOpcPlan("bundle-yearly")).toBe("全家桶年付");
+    expect(formatBecomeOpcPlan("trendpublish-trial")).toBe("试用版");
+    expect(formatBecomeOpcPlan(null)).toBe("TrendPublish 托管订阅");
   });
 });

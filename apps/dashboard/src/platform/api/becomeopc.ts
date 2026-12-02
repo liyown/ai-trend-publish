@@ -72,6 +72,11 @@ export function useBecomeOpcStatus() {
 export function formatBecomeOpcPlan(plan: string | null): string {
   if (!plan) return "TrendPublish 托管订阅";
   const normalized = plan.toLowerCase();
+  if (normalized.includes("bundle")) {
+    if (normalized.includes("year") || normalized.includes("annual")) return "全家桶年付";
+    if (normalized.includes("month")) return "全家桶月付";
+    return "全家桶订阅";
+  }
   if (normalized.includes("year") || normalized.includes("annual")) return "年付订阅";
   if (normalized.includes("month")) return "月付订阅";
   if (normalized.includes("trial")) return "试用版";

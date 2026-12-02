@@ -3,7 +3,7 @@ services:
     image: ghcr.io/liyown/ai-trend-publish:latest
     container_name: trendpublish-weixin-relay
     restart: unless-stopped
-    command: ["vp", "run", "relay"]
+    command: ["pnpm", "run", "relay"]
     ports:
       - "8080:8080"
     env_file:

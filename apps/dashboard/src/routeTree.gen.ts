@@ -28,7 +28,6 @@ import { Route as AppPublishingStylesRouteImport } from "./routes/_app/publishin
 import { Route as AppPublishingTemplatesRouteImport } from "./routes/_app/publishing_.templates";
 import { Route as AppContentPlansPlanIdEditRouteImport } from "./routes/_app/content-plans_.$planId.edit";
 import { Route as AppPublishingTemplatesSessionsSessionIdRouteImport } from "./routes/_app/publishing_.templates_.sessions.$sessionId";
-import { Route as AppPublishingChannelsChannelPublicationTypeTemplatesRouteImport } from "./routes/_app/publishing_.channels.$channel.$publicationType.templates";
 
 const IndexRoute = IndexRouteImport.update({
   id: "/",
@@ -126,12 +125,6 @@ const AppPublishingTemplatesSessionsSessionIdRoute =
     path: "/publishing/templates/sessions/$sessionId",
     getParentRoute: () => AppRoute,
   } as any);
-const AppPublishingChannelsChannelPublicationTypeTemplatesRoute =
-  AppPublishingChannelsChannelPublicationTypeTemplatesRouteImport.update({
-    id: "/publishing_/channels/$channel/$publicationType/templates",
-    path: "/publishing/channels/$channel/$publicationType/templates",
-    getParentRoute: () => AppRoute,
-  } as any);
 
 export interface FileRoutesByFullPath {
   "/": typeof IndexRoute;
@@ -152,7 +145,6 @@ export interface FileRoutesByFullPath {
   "/publishing/templates": typeof AppPublishingTemplatesRoute;
   "/content-plans/$planId/edit": typeof AppContentPlansPlanIdEditRoute;
   "/publishing/templates/sessions/$sessionId": typeof AppPublishingTemplatesSessionsSessionIdRoute;
-  "/publishing/channels/$channel/$publicationType/templates": typeof AppPublishingChannelsChannelPublicationTypeTemplatesRoute;
 }
 export interface FileRoutesByTo {
   "/": typeof IndexRoute;
@@ -173,7 +165,6 @@ export interface FileRoutesByTo {
   "/publishing/templates": typeof AppPublishingTemplatesRoute;
   "/content-plans/$planId/edit": typeof AppContentPlansPlanIdEditRoute;
   "/publishing/templates/sessions/$sessionId": typeof AppPublishingTemplatesSessionsSessionIdRoute;
-  "/publishing/channels/$channel/$publicationType/templates": typeof AppPublishingChannelsChannelPublicationTypeTemplatesRoute;
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport;
@@ -196,7 +187,6 @@ export interface FileRoutesById {
   "/_app/publishing_/templates": typeof AppPublishingTemplatesRoute;
   "/_app/content-plans_/$planId/edit": typeof AppContentPlansPlanIdEditRoute;
   "/_app/publishing_/templates_/sessions/$sessionId": typeof AppPublishingTemplatesSessionsSessionIdRoute;
-  "/_app/publishing_/channels/$channel/$publicationType/templates": typeof AppPublishingChannelsChannelPublicationTypeTemplatesRoute;
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath;
@@ -218,8 +208,7 @@ export interface FileRouteTypes {
     | "/publishing/styles"
     | "/publishing/templates"
     | "/content-plans/$planId/edit"
-    | "/publishing/templates/sessions/$sessionId"
-    | "/publishing/channels/$channel/$publicationType/templates";
+    | "/publishing/templates/sessions/$sessionId";
   fileRoutesByTo: FileRoutesByTo;
   to:
     | "/"
@@ -239,8 +228,7 @@ export interface FileRouteTypes {
     | "/publishing/styles"
     | "/publishing/templates"
     | "/content-plans/$planId/edit"
-    | "/publishing/templates/sessions/$sessionId"
-    | "/publishing/channels/$channel/$publicationType/templates";
+    | "/publishing/templates/sessions/$sessionId";
   id:
     | "__root__"
     | "/"
@@ -261,8 +249,7 @@ export interface FileRouteTypes {
     | "/_app/publishing_/styles"
     | "/_app/publishing_/templates"
     | "/_app/content-plans_/$planId/edit"
-    | "/_app/publishing_/templates_/sessions/$sessionId"
-    | "/_app/publishing_/channels/$channel/$publicationType/templates";
+    | "/_app/publishing_/templates_/sessions/$sessionId";
   fileRoutesById: FileRoutesById;
 }
 export interface RootRouteChildren {
@@ -405,13 +392,6 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof AppPublishingTemplatesSessionsSessionIdRouteImport;
       parentRoute: typeof AppRoute;
     };
-    "/_app/publishing_/channels/$channel/$publicationType/templates": {
-      id: "/_app/publishing_/channels/$channel/$publicationType/templates";
-      path: "/publishing/channels/$channel/$publicationType/templates";
-      fullPath: "/publishing/channels/$channel/$publicationType/templates";
-      preLoaderRoute: typeof AppPublishingChannelsChannelPublicationTypeTemplatesRouteImport;
-      parentRoute: typeof AppRoute;
-    };
   }
 }
 
@@ -433,7 +413,6 @@ interface AppRouteChildren {
   AppPublishingTemplatesRoute: typeof AppPublishingTemplatesRoute;
   AppContentPlansPlanIdEditRoute: typeof AppContentPlansPlanIdEditRoute;
   AppPublishingTemplatesSessionsSessionIdRoute: typeof AppPublishingTemplatesSessionsSessionIdRoute;
-  AppPublishingChannelsChannelPublicationTypeTemplatesRoute: typeof AppPublishingChannelsChannelPublicationTypeTemplatesRoute;
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -455,8 +434,6 @@ const AppRouteChildren: AppRouteChildren = {
   AppContentPlansPlanIdEditRoute: AppContentPlansPlanIdEditRoute,
   AppPublishingTemplatesSessionsSessionIdRoute:
     AppPublishingTemplatesSessionsSessionIdRoute,
-  AppPublishingChannelsChannelPublicationTypeTemplatesRoute:
-    AppPublishingChannelsChannelPublicationTypeTemplatesRoute,
 };
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren);

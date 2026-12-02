@@ -140,7 +140,6 @@ export const navDomains = [
         description: "渠道视觉布局",
         detail: "按渠道维护不可变排版模板版本与发布视觉规则。",
         icon: LayoutTemplate,
-        activePrefixes: ["/publishing/channels/"],
       },
     ],
   },

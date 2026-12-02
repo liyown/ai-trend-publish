@@ -11,3 +11,7 @@ catalog:
 
 onlyBuiltDependencies:
   - better-sqlite3
+
+peerDependencyRules:
+  ignoredOptionalPeers:
+    - vite-plus

@@ -16,17 +16,20 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@v1
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: true
+          cache: pnpm
 
       - name: Install dependencies
-        run: vp install
+        run: pnpm install --frozen-lockfile
 
       - name: Verify
-        run: vp run verify
+        run: pnpm run verify
 
       - name: Build release bundle
         run: |
@@ -36,22 +39,18 @@ jobs:
             package.json \
             pnpm-lock.yaml \
             pnpm-workspace.yaml \
+            .env.example \
+            Dockerfile \
+            docker-compose.yml \
+            docker-compose.relay.yml \
             README.md \
             CHANGELOG.md \
             apps \
             dist/dashboard \
-            docs \
-            migrations \
             packages \
             scripts \
-            tests \
-            trendpublish.config.example.ts \
-            trendpublish.config.docker.example.ts \
-            trendpublish.config.cloudflare.ts \
             tsconfig.json \
-            vite.config.ts \
             vitest.config.ts \
-            wrangler.jsonc \
             dist/release/trendpublish-${VERSION}/
           tar -C dist/release -czf dist/trendpublish-${VERSION}.tar.gz trendpublish-${VERSION}
           sha256sum dist/trendpublish-${VERSION}.tar.gz > dist/trendpublish-${VERSION}.tar.gz.sha256

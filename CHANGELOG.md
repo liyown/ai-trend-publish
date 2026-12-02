@@ -1,25 +1,40 @@
 # 更新日志
 
-## [Unreleased]
+## [4.0.0] - 2026-12-02
 
-### Modular content runtime
+> **Breaking Release**：v4 是一次面向自托管 Node + Docker 环境的完整架构现代化升级，移除 Cloudflare / Wrangler / D1 / R2 与 Vite+ (`vp`) 工具链，不提供旧版表结构与旧 API 兼容层。
 
-- 以 `runtime`、`connectors`、`article`、`publishing`、`core` 五个独立边界重建核心能力。
-- 移除旧 `workflow`、`integrations`、`agents` 包、根 `src` 树、旧 HTTP 接口和旧迁移链，
-  不保留兼容导入。
-- 引入 `ArticlePipeline`、`ArticleExecutionPlan`、四类文章插件能力和基于问题与预算收敛的
-  质量循环，以及支持纯计算、幂等和不安全副作用的 Job/Task 检查点。
-- 升级到 `ContentPackage v5`：结果协议统一为 `ArticleResultKind`，来源记录使用 `jobId`，
-  工作区统一以 `contentPackage` 保存冻结内容包；开发期 v4 数据不自动迁移。
-- 内容生成与渠道发布解耦；内容身份属于内容方案，发布目标只引用渠道账号；同一内容包可以
-  独立扇出到多个同类或异类账号。
-- 外部能力统一改为 Web 管理的连接。Connector 定义基础字段和连接测试，并支持
-  Headers、Query、Body 请求覆盖；Client 只执行一次 API 调用。
-- Dashboard 改为连接、内容身份、知识库、来源配置、内容方案、渠道与目标、任务和内容包的
-  标准列表/表单/对话框界面，并通过 SSE 展示运行活动。
-- HTTP DTO 全部收口到 `packages/contracts`；各包只公开稳定命名入口，不再允许任意源码深导入。
-- 本地存储统一为 SQLite，Cloudflare 统一为 D1；新部署只使用
-  `0001_modular_runtime.sql`。
+### 架构与工程现代化
+
+- **标准 pnpm + Vite 工具链**：移除 `vite-plus` (`vp`) 与 Cloudflare 栈，统一使用 `pnpm`、`vite 8`、`vitest 5`、`oxlint`、`oxfmt`、`tsx`、`TypeScript strict: true`。
+- **模块化单体收口**：将分散的 8 个内部包收口至 `apps/server/src`（使用 Node `#imports` 子路径别名），保留 `packages/contracts` 单一契约包。
+- **Drizzle ORM + better-sqlite3**：以 29 张规范化关系表与 `apps/server/drizzle` 迁移取代原 `node:sqlite` + JSON blob 存储。
+- **Zod 单源契约 + Hono RPC**：请求/响应 Schema 全部收口至 `packages/contracts`，Dashboard 迁移至强类型 `hc<AppType>()` 客户端，清理非标准命名并统一使用 `hono/streaming` `streamSSE`。
+- **CI / Docker 更新**：重写 `Dockerfile`、`.github/workflows/{ci,release,docs-pages}.yml` 与 `docker-compose.relay.yml`。
+
+### 文章生产与多渠道发布升级
+
+- **主流程 ReAct 加固与清理**：
+  - 修复 `fetch_source` 缺少 `observe` 导致崩溃恢复丢失素材的问题；
+  - `fetch_source` / `read_workspace_materials` 上下文自动摘要裁剪，长正文按需通过 `read_material_content` 分段读取；
+  - `locate_material_quotes` 升级为精确子串 + 词元 + bigram 混合定位，改善跨语种引用召回；
+  - 移除 `enhancementToolIds` 二次外部润色调用，内置自然写作与去 AI 味铁律；
+  - 彻底移除旧固定流水线（`researcher / writer / transformer`）与主流程空转的 `assetRequests / resolveAssets`，`ContentPlanTemplate` 统一更名为 `ContentStrategy`。
+- **`WritingStyle`（写作风格）与受控平台改写**：
+  - 新增 `WritingStyle` 实体（含 5 套开箱内置预设 + 自定义 CRUD `/api/writing-styles` + Dashboard `/publishing/styles` 页面）；
+  - `PublicationRunner` 在 `adapter.prepare` 之前接入带检查点的 `adapt` 受控改写步骤，强制使用 `ArticleCompiler` 对原冻结证据重校验；
+  - 排版模板支持省略 `templateVersionId` 自动追踪 `activeVersionId`，并统一发布账号与内容方案目的地的呈现配置。
+- **异步生图 `submit / poll` 拆解与多目的地并发**：
+  - `ImageClient` 拆出一次性 `submit` / `poll` 能力，移除 `DashScopeImageClient` 内的阻塞轮询循环，改由 `generateImageWithPolling` 带检查点编排，崩溃恢复不重复扣费；
+  - `PublicationRunner` 多目的地发布改为有界并发执行（默认并发度 3），保持结果顺序确定性与错误隔离。
+
+### 核心业务可靠性加固
+
+- 新增时区感知 `AutomationScheduler`（基于 `croner`，确定性 Job ID 保证幂等）。
+- 新增 `TaskStore.resolve`、`(packageId, destinationId)` 回执台账与 `POST /api/runs/:runId/destinations/:destinationId/reconcile` 人工核销端点。
+- 微信发布：歧义错误归 `Unknown`、token 单飞与 42001/40014 自动刷新重取、移除伪造草稿短链并标明 `draft` 阶段、动态 HTML 增加正文段落覆盖率门禁。
+- 连接器：新增 SSRF URL 策略、凭据 query/body 覆盖保护、缓冲请求 120s 默认超时。
+- ChatBot：上下文 checkpoint 累积、Turn 归属 CAS 结算、原子预览追加与独立预览回执 HMAC 密钥。
 
 ## [2.0.7] - 2026-06-04
 

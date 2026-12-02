@@ -1,5 +1,6 @@
 {
   "name": "ai-trend-publish",
+  "version": "4.0.0",
   "private": true,
   "type": "module",
   "scripts": {

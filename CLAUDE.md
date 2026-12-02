@@ -9,8 +9,8 @@ TrendPublish is a TypeScript modular monolith for high-quality content generatio
   - `src/runtime` is business-agnostic. It owns runs, sessions, activities, jobs, tasks, checkpoints and unknown side-effect states.
   - `src/connectors` owns external API protocol mapping, connection definitions and one-call capability clients (`builtins/`). Clients do not implement retries, scheduling or business orchestration.
   - `src/agent` owns the generic native tool-calling ReAct loop and the interactive chat agent.
-  - `src/domain/article` owns `ContentPackage v5`, the shared content ReAct session, annotated Markdown source, the document compiler and asset production. It does not publish.
-  - `src/domain/publishing` owns the channel registry, publication-type profiles, channel adapters and the deterministic publication runner. It consumes frozen content packages and publishes each destination independently.
+  - `src/domain/article` owns `ContentPackage v5`, `ContentStrategy`, the shared content ReAct session, annotated Markdown source, and the deterministic document compiler. It does not publish or generate channel visuals.
+  - `src/domain/publishing` owns the channel registry, `WritingStyle` catalog & controlled adaptation (re-verified against frozen evidence), `ChannelTemplate` layout policies (supporting active-version tracking or pinned versions), checkpointed async image `submit/poll` orchestration, channel adapters, and bounded-concurrency `PublicationRunner`. It consumes frozen content packages and publishes each destination independently.
   - `src/domain/chatbot`, `src/domain/automation` and `src/domain/workspace` own the reusable chatbot, automation and workspace business objects.
   - `src/application/runtime.ts` is the single `ApplicationRuntime` boundary that HTTP routes depend on.
   - `src/db` is the Drizzle ORM + better-sqlite3 store (schema, repositories, migrations under `apps/server/drizzle`).
@@ -46,7 +46,7 @@ Runtime config comes from environment variables (see `.env.example`), loaded by 
 
 ## Extension paths
 
-- New external API: add a Connector definition and typed capability client under `apps/server/src/connectors/builtins`, then register it in the connector registry.
-- New article behavior: add model-driven research, writing and repair to the shared ReAct agent; add deterministic source invariants to its terminal validation; use an `AssetProvider` only for resource production. Do not add a second evaluator/reviser loop outside the agent.
-- New channel: add a channel adapter and publication-type profile in `apps/server/src/domain/publishing` and register it in the channel registry.
+- New external API: add a Connector definition and one-call typed capability client under `apps/server/src/connectors/builtins`, then register it in the connector registry. Asynchronous image providers implement one-call `submit` + `poll` and leave polling/checkpointing to `apps/server/src/domain/publishing/image-asset.ts`.
+- New article behavior: add model-driven research, writing and repair to `ContentReactAgent`; add deterministic source invariants to `ArticleCompiler` terminal validation. Do not add a second evaluator/reviser loop outside the agent, and keep visual asset generation in the publishing layer.
+- New channel or writing style: add a channel adapter and publication-type profile in `apps/server/src/domain/publishing` and register it in the channel registry; platform text adaptation uses `WritingStyle` + `adaptContentForWritingStyle` with frozen-evidence re-verification.
 - New business object or use case: add it to the workspace/application layer, expose it through `apps/server/src/http/routes`, then add a Dashboard page and a typed client module under `apps/dashboard/src/platform/api`.

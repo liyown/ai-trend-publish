@@ -3,14 +3,18 @@
 # `pnpm run relay`. better-sqlite3 installs its prebuilt binary for the target platform.
 FROM node:24-slim
 WORKDIR /app
-ENV NODE_ENV=production
 
 RUN npm install -g pnpm@10.24.0
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json ./
+COPY apps/cli/package.json ./apps/cli/package.json
+COPY apps/dashboard/package.json ./apps/dashboard/package.json
+COPY apps/docs/package.json ./apps/docs/package.json
 COPY apps/server/package.json ./apps/server/package.json
 COPY packages/contracts/package.json ./packages/contracts/package.json
-RUN pnpm install --frozen-lockfile --filter @trendpublish/server...
+RUN pnpm install --frozen-lockfile --filter . --filter @trendpublish/server...
+
+ENV NODE_ENV=production
 
 COPY packages/contracts ./packages/contracts
 COPY apps/server ./apps/server

@@ -10,12 +10,13 @@ RUN corepack enable \
   && rm -rf /var/lib/apt/lists/*
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/cli/package.json ./apps/cli/package.json
 COPY apps/dashboard/package.json ./apps/dashboard/package.json
 COPY apps/docs/package.json ./apps/docs/package.json
 COPY apps/server/package.json ./apps/server/package.json
 COPY packages/contracts/package.json ./packages/contracts/package.json
 
-RUN pnpm install --frozen-lockfile --filter @trendpublish/server... --filter @trendpublish/dashboard...
+RUN pnpm install --frozen-lockfile --filter . --filter @trendpublish/server... --filter @trendpublish/dashboard...
 
 COPY tsconfig.json ./
 COPY apps ./apps

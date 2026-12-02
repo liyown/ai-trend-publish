@@ -13,7 +13,7 @@ export interface RelayEntitlement {
 }
 
 export interface EntitlementVerifierOptions {
-  /** becomeopc issuer, e.g. https://becomeopc.com */
+  /** becomeopc issuer, e.g. https://becomeopc.com/auth */
   issuer: string;
   /** Expected audience / product, e.g. "trendpublish". */
   audience: string;
@@ -33,12 +33,13 @@ export class EntitlementError extends Error {
  * never implements sign-in/checkout; it only checks a signed grant for this product.
  */
 export function createEntitlementVerifier(options: EntitlementVerifierOptions) {
-  const jwks = createRemoteJWKSet(new URL(options.jwksUrl ?? `${options.issuer}/jwks.json`));
+  const issuer = options.issuer.replace(/\/+$/, "");
+  const jwks = createRemoteJWKSet(new URL(options.jwksUrl ?? `${issuer}/jwks.json`));
   return async function verify(token: string): Promise<RelayEntitlement> {
     let payload: Record<string, unknown>;
     try {
       const result = await jwtVerify(token, jwks, {
-        issuer: options.issuer,
+        issuer,
         audience: options.audience,
         algorithms: ["RS256"],
         clockTolerance: 60,

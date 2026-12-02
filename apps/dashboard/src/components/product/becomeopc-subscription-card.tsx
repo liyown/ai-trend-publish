@@ -8,6 +8,7 @@ import {
   formatBecomeOpcDate,
   formatBecomeOpcPlan,
   getBecomeOpcOAuthStatus,
+  isBecomeOpcTrial,
   startBecomeOpcOAuth,
   syncBecomeOpcSubscription,
   useBecomeOpcStatus,
@@ -122,7 +123,9 @@ export function BecomeOpcSubscriptionCard() {
   const manageUrl =
     data?.urls.manage ?? "https://becomeopc.com/account?product=trendpublish&lang=zh";
   const waitingOAuth = Boolean(oauthState);
-  const renewalTarget = data?.trialEnd ?? data?.periodEnd ?? data?.expiresAt ?? null;
+  const inTrial = isBecomeOpcTrial(data);
+  const renewalTarget =
+    (inTrial ? data?.trialEnd : null) ?? data?.periodEnd ?? data?.expiresAt ?? null;
 
   return (
     <section
@@ -275,7 +278,7 @@ export function BecomeOpcSubscriptionCard() {
           </div>
           <div className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2">
             <div className="text-[11px] text-[var(--muted)]">
-              {data.trialEnd ? "试用到期" : data.periodEnd ? "当前周期截止" : "本地凭证有效至"}
+              {inTrial ? "试用到期" : data.periodEnd ? "当前周期截止" : "本地凭证有效至"}
             </div>
             <div className="mt-0.5 text-sm font-medium tabular-nums text-[var(--ink)]">
               {formatBecomeOpcDate(renewalTarget)}

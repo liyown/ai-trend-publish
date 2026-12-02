@@ -13,7 +13,7 @@ afterAll(() => {
   globalThis.fetch = originalFetch;
 });
 
-const ISSUER = "https://becomeopc.com";
+const ISSUER = "https://becomeopc.com/auth";
 
 async function sign(
   claims: Record<string, unknown> = {},

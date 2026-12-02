@@ -79,17 +79,32 @@ export function formatBecomeOpcPlan(plan: string | null): string {
   return plan;
 }
 
-export function describeBecomeOpcStatus(data: BecomeOpcStatus | undefined): {
+export function isBecomeOpcTrial(
+  data: Pick<BecomeOpcStatus, "status" | "trialEnd"> | undefined,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!data) return false;
+  if (data.status === "trialing") return true;
+  if (!data.trialEnd) return false;
+  const trialEndMs = Date.parse(data.trialEnd);
+  return Number.isFinite(trialEndMs) && trialEndMs > nowMs;
+}
+
+export function describeBecomeOpcStatus(
+  data: BecomeOpcStatus | undefined,
+  nowMs: number = Date.now(),
+): {
   label: string;
   tone: "success" | "info" | "warning" | "danger" | "neutral" | "accent";
 } {
   if (!data || !data.connected) return { label: "未连接", tone: "neutral" };
   if (data.expired) return { label: "已过期", tone: "danger" };
+  if (isBecomeOpcTrial(data, nowMs)) {
+    return { label: "试用中", tone: "info" };
+  }
   switch (data.status) {
     case "active":
       return { label: "已订阅", tone: "success" };
-    case "trialing":
-      return { label: "试用中", tone: "info" };
     case "canceling":
       return { label: "到期后取消", tone: "warning" };
     case "past_due":

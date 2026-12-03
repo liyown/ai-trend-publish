@@ -32,7 +32,7 @@ OTEL_SERVICE_NAME=trendpublish
 
 封面图、配图和固定模板里的装饰图统一用内部 `object://` URI 引用，**存储桶不需要对外公开**——工作台预览和发布适配器都由服务端直接读取字节，API 响应、日志和内容包里永远不会出现 S3 密钥或预签名链接。
 
-<Tabs items={["本地目录（默认）", "S3 / MinIO（生产推荐）"]}>
+<Tabs items={["本地目录（默认）", "S3 / RustFS（生产推荐）"]}>
   <Tab value="本地目录（默认）">
     适合单机开发或单容器持久化挂载，和 SQLite 一起放在 `./data` 里备份最省心：
 
@@ -42,8 +42,8 @@ OTEL_SERVICE_NAME=trendpublish
     ```
 
   </Tab>
-  <Tab value="S3 / MinIO（生产推荐）">
-    如果跑在带实例角色的云主机上，可以省略 `S3_ENDPOINT`、密钥对和 `S3_PREFIX`；一旦显式配置 Access Key 与 Secret Key，两者必须成对提供：
+  <Tab value="S3 / RustFS（生产推荐）">
+    服务端通过标准 AWS S3 SDK 对接对象存储，不绑定特定实现，可直接接入 AWS S3、RustFS 等 S3 兼容服务。如果跑在带实例角色的云主机上，可以省略 `S3_ENDPOINT`、密钥对和 `S3_PREFIX`；一旦显式配置 Access Key 与 Secret Key，两者必须成对提供；对接 RustFS 等自托管 S3 服务时，通常需要将 `S3_FORCE_PATH_STYLE` 设为 `true`：
 
     ```dotenv
     TRENDPUBLISH_OBJECT_STORAGE=s3

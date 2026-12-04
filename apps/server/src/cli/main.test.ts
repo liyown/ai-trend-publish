@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -31,6 +31,34 @@ test("init creates config; doctor reports uninitialized before init", async () =
   expect(await runCommand(["init"])).toBe(0);
   expect(readConfig()).not.toBeNull();
   expect(await runCommand(["doctor"])).toBe(0);
+});
+
+test("open auto-starts daemon when server is unreachable", async () => {
+  const daemonStart = vi.fn().mockResolvedValue(undefined);
+  const openBrowser = vi.fn();
+  expect(
+    await runCommand(["open"], {
+      isServerReachable: async () => false,
+      daemonStart,
+      openBrowser,
+    }),
+  ).toBe(0);
+  expect(daemonStart).toHaveBeenCalledTimes(1);
+  expect(openBrowser).toHaveBeenCalledWith(expect.stringContaining("/dashboard/workspace?token="));
+});
+
+test("open skips daemon start when server is already reachable", async () => {
+  const daemonStart = vi.fn().mockResolvedValue(undefined);
+  const openBrowser = vi.fn();
+  expect(
+    await runCommand(["open"], {
+      isServerReachable: async () => true,
+      daemonStart,
+      openBrowser,
+    }),
+  ).toBe(0);
+  expect(daemonStart).not.toHaveBeenCalled();
+  expect(openBrowser).toHaveBeenCalledTimes(1);
 });
 
 test("unknown command and unknown daemon subcommand fail", async () => {

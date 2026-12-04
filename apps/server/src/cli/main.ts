@@ -26,6 +26,7 @@ import {
   daemonStart,
   daemonStatus,
   daemonStop,
+  isServerReachable,
   serviceInstall,
   serviceUninstall,
 } from "./daemon.ts";
@@ -45,7 +46,7 @@ export function usage(): string {
     "",
     "  init                 初始化 ~/.trendpublish（生成 API key、固定端口）",
     "  start                前台启动服务",
-    "  open                 打开浏览器进入 Dashboard",
+    "  open                 打开浏览器进入 Dashboard（未运行时自动后台启动）",
     "  login                登录 becomeopc 获取 relay 订阅凭证（OAuth loopback）",
     "  doctor               检查配置与数据库",
     "  daemon start         后台启动（pm2）",
@@ -189,7 +190,13 @@ async function notifyRunningServerRelaySync(port: number): Promise<void> {
   }).catch(() => undefined);
 }
 
-export async function runCommand(argv: string[]): Promise<number> {
+export interface RunCommandDeps {
+  isServerReachable?: typeof isServerReachable;
+  daemonStart?: typeof daemonStart;
+  openBrowser?: (url: string) => void;
+}
+
+export async function runCommand(argv: string[], deps: RunCommandDeps = {}): Promise<number> {
   const [command, ...rest] = argv;
   switch (command) {
     case "init": {
@@ -208,8 +215,13 @@ export async function runCommand(argv: string[]): Promise<number> {
     }
     case "open": {
       const config = readConfig() ?? initConfig();
+      const checkReachable = deps.isServerReachable ?? isServerReachable;
+      if (!(await checkReachable(config))) {
+        out("后台服务未运行，正在自动启动…");
+        await (deps.daemonStart ?? daemonStart)();
+      }
       const url = `${dashboardUrl(config)}/workspace?token=${encodeURIComponent(config.apiKey)}`;
-      openBrowser(url);
+      (deps.openBrowser ?? openBrowser)(url);
       out(url);
       return 0;
     }

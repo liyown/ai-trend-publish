@@ -77,23 +77,62 @@ export function toSourceCollection(
     id: row.id,
     name: row.name,
     enabled: row.enabled,
-    sources: items.map((item): SourceItem =>
-      item.kind === "url"
-        ? {
-            id: item.id,
-            kind: "url",
-            enabled: item.enabled,
-            ...(item.title ? { title: item.title } : {}),
-            url: item.url ?? "",
-          }
-        : {
-            id: item.id,
-            kind: "query",
-            enabled: item.enabled,
-            ...(item.title ? { title: item.title } : {}),
-            query: item.query ?? "",
-          },
-    ),
+    sources: items.map((item): SourceItem => {
+      const config = (item.config ?? {}) as Record<string, unknown>;
+      if (item.kind === "url") {
+        return {
+          id: item.id,
+          kind: "url",
+          enabled: item.enabled,
+          ...(item.title ? { title: item.title } : {}),
+          url: item.url ?? "",
+          ...(typeof config.preferredFetcher === "string" && config.preferredFetcher
+            ? { preferredFetcher: config.preferredFetcher }
+            : {}),
+        };
+      }
+      if (item.kind === "feed") {
+        return {
+          id: item.id,
+          kind: "feed",
+          enabled: item.enabled,
+          ...(item.title ? { title: item.title } : {}),
+          feedType: (typeof config.feedType === "string" ? config.feedType : "rss") as Extract<
+            SourceItem,
+            { kind: "feed" }
+          >["feedType"],
+          target: typeof config.target === "string" ? config.target : "",
+          ...(typeof config.limit === "number" ? { limit: config.limit } : {}),
+          ...(typeof config.timeRange === "string"
+            ? {
+                timeRange: config.timeRange as Extract<SourceItem, { kind: "feed" }>["timeRange"],
+              }
+            : {}),
+        };
+      }
+      return {
+        id: item.id,
+        kind: "query",
+        enabled: item.enabled,
+        ...(item.title ? { title: item.title } : {}),
+        query: item.query ?? "",
+        ...(typeof config.timeRange === "string"
+          ? {
+              timeRange: config.timeRange as Extract<SourceItem, { kind: "query" }>["timeRange"],
+            }
+          : {}),
+        ...(typeof config.language === "string" && config.language
+          ? { language: config.language }
+          : {}),
+        ...(Array.isArray(config.includeDomains) && config.includeDomains.length > 0
+          ? {
+              includeDomains: config.includeDomains.filter(
+                (d): d is string => typeof d === "string",
+              ),
+            }
+          : {}),
+      };
+    }),
     revision: row.revision,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

@@ -14,6 +14,7 @@ import {
   verifyVaultAccountSlot,
 } from "../lib/login-manager.ts";
 import type { BackgroundCommand, BackgroundResponse } from "../lib/messages.ts";
+import { captureUrlInBackgroundTab, clipActiveTabToServer } from "../lib/page-capture.ts";
 import { TrendPublishServerClient } from "../lib/server-client.ts";
 import {
   deleteVaultSlot,
@@ -264,6 +265,19 @@ async function handleCommand(command: BackgroundCommand): Promise<BackgroundResp
       const runtime = await getRuntimeState();
       return { ok: true, runtime, message: "已从本机保险库移除该账号槽位" };
     }
+
+    case "CLIP_CURRENT_PAGE": {
+      const settings = await getSettings();
+      const client = new TrendPublishServerClient({
+        serverUrl: settings.serverUrl,
+        pairingToken: settings.pairingToken,
+      });
+      const clipped = await clipActiveTabToServer(client, command.knowledgeBaseId);
+      return {
+        ok: true,
+        message: `已剪藏《${clipped.title}》至知识库「${clipped.knowledgeBaseName}」`,
+      };
+    }
   }
 }
 
@@ -321,6 +335,9 @@ async function syncWithServer(options: { allowAutoRun: boolean }): Promise<void>
     }));
     await updateBadge(pendingDeliveries.length);
 
+    // Process any live reverse-capture requests from the server (e.g. login-walled sources).
+    void processPendingCaptures(client);
+
     if (options.allowAutoRun && settings.autoSync && pendingDeliveries.length > 0) {
       await runAllPendingDeliveries();
     }
@@ -331,6 +348,38 @@ async function syncWithServer(options: { allowAutoRun: boolean }): Promise<void>
       connected: false,
       lastError: message,
     }));
+  }
+}
+
+const capturesInFlight = new Set<string>();
+
+async function processPendingCaptures(client: TrendPublishServerClient): Promise<void> {
+  try {
+    const captures = await client.listPendingCaptures(5);
+    for (const capture of captures) {
+      if (capturesInFlight.has(capture.id)) continue;
+      capturesInFlight.add(capture.id);
+      void (async () => {
+        try {
+          const result = await captureUrlInBackgroundTab(capture.url);
+          await client.submitCaptureResult(capture.id, {
+            status: "succeeded",
+            result,
+          });
+        } catch (error) {
+          await client
+            .submitCaptureResult(capture.id, {
+              status: "failed",
+              error: error instanceof Error ? error.message : String(error),
+            })
+            .catch(() => undefined);
+        } finally {
+          capturesInFlight.delete(capture.id);
+        }
+      })();
+    }
+  } catch {
+    // Best-effort polling; ignore if server is temporarily unavailable.
   }
 }
 

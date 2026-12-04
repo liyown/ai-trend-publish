@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
+  BookmarkPlus,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -147,6 +148,18 @@ export function SidepanelApp() {
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
+            {isConfigured ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                title="一键剪藏当前浏览网页到 TrendPublish 知识库"
+                disabled={state.busyAction === "clip-page"}
+                onClick={() => void state.clipCurrentPage()}
+              >
+                <BookmarkPlus className="size-3.5" />
+                剪藏
+              </Button>
+            ) : null}
             {state.settings.serverUrl ? (
               <Button
                 variant="ghost"

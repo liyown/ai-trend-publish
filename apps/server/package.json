@@ -55,6 +55,7 @@
     "parse5": "^8.0.1",
     "pm2": "^7.1.2",
     "undici": "^7.24.8",
+    "unpdf": "^2.2.3",
     "zod": "catalog:",
     "zod-to-json-schema": "^3.25.2"
   },

@@ -3,18 +3,21 @@ import { z } from "zod";
 import { zValidator } from "@hono/zod-validator";
 import {
   EXTENSION_PLATFORM_IDS,
+  ExtensionCaptureStatus,
   ExtensionDeliveryStatus,
   PublicationBatchStatus,
   PublicationTargetStatus,
   WorkspaceKind,
+  type ExtensionClipResponse,
   type ExtensionDeliveryRecord,
   type ExtensionPingResponse,
   type ExtensionPlatformId,
+  type KnowledgeBase,
   type PublishReceipt,
 } from "@trendpublish/contracts";
 import { verifyContentAssetChecksum } from "#article";
 import { FetchPublicationAssetLoader } from "#publishing";
-import { reviseWorkspaceEntity } from "#workspace";
+import { createWorkspaceEntity, reviseWorkspaceEntity } from "#workspace";
 import { factory, type AppVariables } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
 import { safeEqual } from "../middleware/auth.ts";
@@ -65,6 +68,33 @@ const receiptSchema = z.object({
   message: z.string().max(1000).optional(),
   stage: z.enum(["draft", "published"]).optional(),
   errorCode: z.string().max(100).optional(),
+});
+
+const captureResultSchema = z.object({
+  status: z.enum(["succeeded", "failed"]),
+  result: z
+    .object({
+      title: z.string().min(1).max(500),
+      content: z.string().min(1).max(200_000),
+      url: z.string().url().max(4000),
+      author: z.string().max(200).optional(),
+      publishedAt: z.string().max(100).optional(),
+      excerpt: z.string().max(2000).optional(),
+      siteName: z.string().max(200).optional(),
+    })
+    .optional(),
+  error: z.string().max(1000).optional(),
+});
+
+const clipSchema = z.object({
+  url: z.string().url().max(4000),
+  title: z.string().trim().min(1).max(500),
+  content: z.string().trim().min(1).max(200_000),
+  author: z.string().trim().max(200).optional(),
+  publishedAt: z.string().trim().max(100).optional(),
+  siteName: z.string().trim().max(200).optional(),
+  knowledgeBaseId: z.string().trim().min(1).max(200).optional(),
+  tags: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
 });
 
 interface AuthenticatedExecutor {
@@ -356,6 +386,118 @@ function recomputeBatchStatus(statuses: PublicationTargetStatus[]): PublicationB
   return PublicationBatchStatus.Failed;
 }
 
+const listCaptures = factory.createHandlers(async (c) => {
+  const executor = await authenticateExecutor(c);
+  const runtime = await c.var.deps.getRuntime();
+  const statusParam = c.req.query("status") ?? "pending";
+  const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 10) || 10, 1), 50);
+  const statuses = statusParam === "pending" ? [ExtensionCaptureStatus.Pending] : undefined;
+  const items = await runtime.executors.listCaptures({
+    executorConnectionId: executor.connectionId,
+    statuses,
+    limit,
+  });
+  return c.json({ items });
+});
+
+const submitCaptureResult = factory.createHandlers(
+  zValidator("json", captureResultSchema, jsonValidator),
+  async (c) => {
+    const executor = await authenticateExecutor(c);
+    const captureId = c.req.param("id");
+    if (!captureId) throw new HttpError("缺少抓取任务 ID", 400);
+    const body = c.req.valid("json");
+    const runtime = await c.var.deps.getRuntime();
+    const updated = await runtime.executors.completeCapture({
+      id: captureId,
+      executorConnectionId: executor.connectionId,
+      status: body.status,
+      result: body.result,
+      error: body.error,
+    });
+    if (!updated) {
+      throw new HttpError("抓取任务不存在", 404);
+    }
+    return c.json({ capture: updated });
+  },
+);
+
+const clipToKnowledgeBase = factory.createHandlers(
+  zValidator("json", clipSchema, jsonValidator),
+  async (c) => {
+    await authenticateExecutor(c);
+    const body = c.req.valid("json");
+    const runtime = await c.var.deps.getRuntime();
+    const now = new Date();
+
+    let targetKb: KnowledgeBase | null = null;
+    if (body.knowledgeBaseId) {
+      targetKb = await runtime.workspace.get(WorkspaceKind.KnowledgeBase, body.knowledgeBaseId);
+      if (!targetKb) throw new HttpError("指定的知识库不存在", 404);
+    } else {
+      const allKbs = await runtime.workspace.list(WorkspaceKind.KnowledgeBase);
+      targetKb =
+        allKbs.find((kb) => kb.name === "浏览器剪藏") ?? allKbs.find((kb) => kb.enabled) ?? null;
+    }
+
+    const docId = `clip_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
+    const headerLines = [
+      `> 来源：${body.url}`,
+      ...(body.author ? [`> 作者：${body.author}`] : []),
+      ...(body.publishedAt ? [`> 发布时间：${body.publishedAt}`] : []),
+      ...(body.siteName ? [`> 站点：${body.siteName}`] : []),
+      ...(body.tags?.length ? [`> 标签：${body.tags.join(", ")}`] : []),
+    ];
+    const formattedContent = `${headerLines.join("\n")}\n\n${body.content}`;
+    const newDoc = {
+      id: docId,
+      title: body.title,
+      content: formattedContent,
+      mediaType: "text/markdown",
+    };
+
+    if (targetKb) {
+      const updated = reviseWorkspaceEntity(
+        targetKb,
+        {
+          name: targetKb.name,
+          enabled: targetKb.enabled,
+          documents: [...targetKb.documents, newDoc],
+        },
+        now,
+      );
+      await runtime.workspace.save(WorkspaceKind.KnowledgeBase, updated);
+      const response: ExtensionClipResponse = {
+        ok: true,
+        knowledgeBaseId: updated.id,
+        knowledgeBaseName: updated.name,
+        documentId: docId,
+      };
+      return c.json(response, 201);
+    }
+
+    const created = createWorkspaceEntity<
+      Omit<KnowledgeBase, "revision" | "createdAt" | "updatedAt">
+    >(
+      {
+        id: `kb_clips_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`,
+        name: "浏览器剪藏",
+        enabled: true,
+        documents: [newDoc],
+      },
+      now,
+    );
+    await runtime.workspace.save(WorkspaceKind.KnowledgeBase, created);
+    const response: ExtensionClipResponse = {
+      ok: true,
+      knowledgeBaseId: created.id,
+      knowledgeBaseName: created.name,
+      documentId: docId,
+    };
+    return c.json(response, 201);
+  },
+);
+
 export const executorRoutes = new Hono<{ Variables: AppVariables }>()
   .use("/api/executors/*", extensionCors)
   .options("/api/executors/*", (c) => c.body(null, 204))
@@ -364,4 +506,7 @@ export const executorRoutes = new Hono<{ Variables: AppVariables }>()
   .get("/api/executors/deliveries", ...listDeliveries)
   .post("/api/executors/deliveries/:id/claim", ...claimDelivery)
   .get("/api/executors/deliveries/:id/assets/:assetId", ...getDeliveryAsset)
-  .post("/api/executors/deliveries/:id/receipt", ...submitReceipt);
+  .post("/api/executors/deliveries/:id/receipt", ...submitReceipt)
+  .get("/api/executors/captures", ...listCaptures)
+  .post("/api/executors/captures/:id/result", ...submitCaptureResult)
+  .post("/api/executors/clips", ...clipToKnowledgeBase);

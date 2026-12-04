@@ -1,4 +1,9 @@
-import type { JsonObject, JsonValue } from "@trendpublish/contracts";
+import type {
+  JsonObject,
+  JsonValue,
+  SourceFeedType,
+  SourceTimeRange,
+} from "@trendpublish/contracts";
 
 export type {
   JsonObject,
@@ -165,6 +170,16 @@ export const ImageCapability = defineCapability<ImageClient>("image");
 export interface SourceSearchInput {
   query: string;
   limit?: number;
+  timeRange?: SourceTimeRange;
+  language?: string;
+  includeDomains?: string[];
+}
+
+export interface SourceFeedInput {
+  feedType: SourceFeedType;
+  target: string;
+  limit?: number;
+  timeRange?: SourceTimeRange;
 }
 
 /** A discovery result. Its snippet is never treated as evidence material. */
@@ -175,7 +190,9 @@ export interface SourceCandidate {
   snippet?: string;
   publishedAt?: string;
   author?: string;
+  score?: number;
   sourceName?: string;
+  alreadyCovered?: boolean;
 }
 
 export interface SourceDocument {
@@ -199,11 +216,38 @@ export interface SourceSearchClient {
 
 export const SourceSearchCapability = defineCapability<SourceSearchClient>("source-search");
 
+export interface SourceFeedClient {
+  list(input: SourceFeedInput, context?: CallContext): Promise<SourceCandidate[]>;
+}
+
+export const SourceFeedCapability = defineCapability<SourceFeedClient>("source-feed");
+
 export interface SourceFetchClient {
   fetch(url: string, context?: CallContext): Promise<SourceDocument[]>;
 }
 
 export const SourceFetchCapability = defineCapability<SourceFetchClient>("source-fetch");
+
+export interface AudioTranscribeInput {
+  bytes: Uint8Array;
+  filename: string;
+  mimeType: string;
+  language?: string;
+  prompt?: string;
+}
+
+export interface AudioTranscribeOutput {
+  text: string;
+  language?: string;
+  durationMs?: number;
+}
+
+export interface AudioTranscribeClient {
+  transcribe(input: AudioTranscribeInput, context?: CallContext): Promise<AudioTranscribeOutput>;
+}
+
+export const AudioTranscribeCapability =
+  defineCapability<AudioTranscribeClient>("audio-transcribe");
 
 export interface NotificationInput {
   title: string;

@@ -23,7 +23,7 @@ import {
 } from "./index.ts";
 
 test("built-in connector registry exposes supported service definitions", () => {
-  equal(builtInConnectors.length, 58);
+  equal(builtInConnectors.length, 72);
   deepStrictEqual(
     createBuiltInConnectorRegistry()
       .list()
@@ -81,12 +81,26 @@ test("built-in connector registry exposes supported service definitions", () => 
       "tavily-search",
       "exa-search",
       "serper-search",
+      "bocha-search",
+      "duckduckgo",
       "newsapi",
       "twitter",
       "rss",
       "gdelt",
       "hackernews",
       "arxiv",
+      "searxng",
+      "rsshub",
+      "github-trending",
+      "hf-papers",
+      "hn-top",
+      "reddit",
+      "producthunt",
+      "cn-hotlist",
+      "pdf-document",
+      "youtube-transcript",
+      "bilibili-subtitle",
+      "audio-transcribe",
     ],
   );
   equal(geminiConnector.id, "gemini");

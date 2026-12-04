@@ -9,9 +9,11 @@ import {
   type ContentPlan,
   type KnowledgeBase,
   type SourceCollection,
+  type SourceItem,
   type StoredContentPackage,
   type StoredPublication,
   type StoredReviewRequest,
+  type WorkspaceJson,
   type WritingStyle,
 } from "@trendpublish/contracts";
 import {
@@ -509,6 +511,7 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
                 enabled: item.enabled,
                 url: item.kind === "url" ? item.url : null,
                 query: item.kind === "query" ? item.query : null,
+                config: serializeSourceItemConfig(item),
               })),
             )
             .run();
@@ -723,4 +726,23 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
       }
     }
   }
+}
+
+function serializeSourceItemConfig(item: SourceItem): Record<string, WorkspaceJson> | null {
+  if (item.kind === "url") {
+    return item.preferredFetcher ? { preferredFetcher: item.preferredFetcher } : null;
+  }
+  if (item.kind === "feed") {
+    return {
+      feedType: item.feedType,
+      target: item.target,
+      ...(item.limit !== undefined ? { limit: item.limit } : {}),
+      ...(item.timeRange ? { timeRange: item.timeRange } : {}),
+    };
+  }
+  const config: Record<string, WorkspaceJson> = {};
+  if (item.timeRange) config.timeRange = item.timeRange;
+  if (item.language) config.language = item.language;
+  if (item.includeDomains?.length) config.includeDomains = item.includeDomains;
+  return Object.keys(config).length ? config : null;
 }

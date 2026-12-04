@@ -61,6 +61,27 @@ export interface KnowledgeBase extends WorkspaceEntity {
   documents: KnowledgeDocument[];
 }
 
+export const SourceTimeRange = {
+  Day: "24h",
+  ThreeDays: "72h",
+  Week: "7d",
+  Month: "30d",
+  All: "all",
+} as const;
+export type SourceTimeRange = ValueOf<typeof SourceTimeRange>;
+
+export const SourceFeedType = {
+  Rss: "rss",
+  Rsshub: "rsshub",
+  GithubTrending: "github-trending",
+  HfPapers: "hf-papers",
+  HnTop: "hn-top",
+  Reddit: "reddit",
+  ProductHunt: "producthunt",
+  CnHotlist: "cn-hotlist",
+} as const;
+export type SourceFeedType = ValueOf<typeof SourceFeedType>;
+
 export interface SourceItemBase {
   id: string;
   title?: string;
@@ -68,8 +89,21 @@ export interface SourceItemBase {
 }
 
 export type SourceItem =
-  | (SourceItemBase & { kind: "url"; url: string })
-  | (SourceItemBase & { kind: "query"; query: string });
+  | (SourceItemBase & { kind: "url"; url: string; preferredFetcher?: string })
+  | (SourceItemBase & {
+      kind: "query";
+      query: string;
+      timeRange?: SourceTimeRange;
+      language?: string;
+      includeDomains?: string[];
+    })
+  | (SourceItemBase & {
+      kind: "feed";
+      feedType: SourceFeedType;
+      target: string;
+      limit?: number;
+      timeRange?: SourceTimeRange;
+    });
 
 export interface SourceCollection extends WorkspaceEntity {
   name: string;
@@ -93,7 +127,7 @@ export interface ContentPlan extends WorkspaceEntity {
   knowledgeBaseIds: string[];
   sourceCollectionIds: string[];
   connections: Record<string, string>;
-  researchConnections?: { search: string[]; fetch: string[] };
+  researchConnections?: { search: string[]; fetch: string[]; feed?: string[] };
   agent?: {
     modelConnectionId: string;
     strategyId: ContentStrategyId;
@@ -321,6 +355,7 @@ export type SaveSourceCollectionPayload = Omit<
   sources: Array<
     | (Omit<Extract<SourceItem, { kind: "url" }>, "id"> & { id?: string })
     | (Omit<Extract<SourceItem, { kind: "query" }>, "id"> & { id?: string })
+    | (Omit<Extract<SourceItem, { kind: "feed" }>, "id"> & { id?: string })
   >;
 };
 

@@ -1,7 +1,10 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import {
+  ExtensionCaptureStatus,
   ExtensionDeliveryStatus,
   type ExtensionAccountSlot,
+  type ExtensionCaptureRecord,
+  type ExtensionCaptureResult,
   type ExtensionDeliveryPayload,
   type ExtensionDeliveryRecord,
   type ExtensionNodeStatus,
@@ -10,7 +13,7 @@ import {
   type PublishReceipt,
 } from "@trendpublish/contracts";
 import type { DrizzleDatabase } from "./client.ts";
-import { publishDeliveries, publishExecutors } from "./schema.ts";
+import { extensionCaptures, publishDeliveries, publishExecutors } from "./schema.ts";
 
 export interface StoredPublishDelivery extends ExtensionDeliveryRecord {
   prepared: PreparedPublication;
@@ -64,12 +67,41 @@ export interface ExecutorStore {
     error?: string;
     now?: Date;
   }): Promise<StoredPublishDelivery | null>;
+  enqueueCapture(input: {
+    executorConnectionId: string;
+    url: string;
+    jobId?: string;
+    now?: Date;
+  }): Promise<ExtensionCaptureRecord>;
+  listCaptures(input: {
+    executorConnectionId?: string;
+    statuses?: ExtensionCaptureStatus[];
+    limit?: number;
+  }): Promise<ExtensionCaptureRecord[]>;
+  completeCapture(input: {
+    id: string;
+    executorConnectionId: string;
+    status: "succeeded" | "failed";
+    result?: ExtensionCaptureResult;
+    error?: string;
+    now?: Date;
+  }): Promise<ExtensionCaptureRecord | null>;
+  waitForCapture(
+    id: string,
+    timeoutMs?: number,
+    signal?: AbortSignal,
+  ): Promise<ExtensionCaptureRecord | null>;
 }
 
 const ONLINE_THRESHOLD_MS = 120_000;
 const DEFAULT_LEASE_MS = 5 * 60_000;
 
 export class DrizzleExecutorStore implements ExecutorStore {
+  private readonly captureWaiters = new Map<
+    string,
+    Set<(record: ExtensionCaptureRecord) => void>
+  >();
+
   constructor(private readonly db: DrizzleDatabase) {}
 
   async upsertHeartbeat(input: {
@@ -325,6 +357,162 @@ export class DrizzleExecutorStore implements ExecutorStore {
       .get()!;
     return toDeliveryRecord(updated);
   }
+
+  async enqueueCapture(input: {
+    executorConnectionId: string;
+    url: string;
+    jobId?: string;
+    now?: Date;
+  }): Promise<ExtensionCaptureRecord> {
+    const timestamp = (input.now ?? new Date()).toISOString();
+    const id = `capture_${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`;
+    this.db
+      .insert(extensionCaptures)
+      .values({
+        id,
+        executorConnectionId: input.executorConnectionId,
+        jobId: input.jobId ?? null,
+        url: input.url,
+        status: ExtensionCaptureStatus.Pending,
+        result: null,
+        error: null,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .run();
+    const row = this.db.select().from(extensionCaptures).where(eq(extensionCaptures.id, id)).get()!;
+    return toCaptureRecord(row);
+  }
+
+  async listCaptures(input: {
+    executorConnectionId?: string;
+    statuses?: ExtensionCaptureStatus[];
+    limit?: number;
+  }): Promise<ExtensionCaptureRecord[]> {
+    const conditions = [];
+    if (input.executorConnectionId) {
+      conditions.push(eq(extensionCaptures.executorConnectionId, input.executorConnectionId));
+    }
+    if (input.statuses?.length) {
+      conditions.push(inArray(extensionCaptures.status, input.statuses));
+    }
+    const baseQuery = this.db.select().from(extensionCaptures);
+    const filtered = conditions.length ? baseQuery.where(and(...conditions)) : baseQuery;
+    const rows = filtered
+      .orderBy(desc(extensionCaptures.createdAt))
+      .limit(Math.min(Math.max(input.limit ?? 20, 1), 100))
+      .all();
+    return rows.map(toCaptureRecord);
+  }
+
+  async completeCapture(input: {
+    id: string;
+    executorConnectionId: string;
+    status: "succeeded" | "failed";
+    result?: ExtensionCaptureResult;
+    error?: string;
+    now?: Date;
+  }): Promise<ExtensionCaptureRecord | null> {
+    const row = this.db
+      .select()
+      .from(extensionCaptures)
+      .where(
+        and(
+          eq(extensionCaptures.id, input.id),
+          eq(extensionCaptures.executorConnectionId, input.executorConnectionId),
+        ),
+      )
+      .get();
+    if (!row) return null;
+    const updatedAt = (input.now ?? new Date()).toISOString();
+    const nextStatus =
+      input.status === "succeeded"
+        ? ExtensionCaptureStatus.Succeeded
+        : ExtensionCaptureStatus.Failed;
+    this.db
+      .update(extensionCaptures)
+      .set({
+        status: nextStatus,
+        result: input.result ?? null,
+        error: input.status === "failed" ? (input.error ?? "扩展抓取失败") : null,
+        updatedAt,
+      })
+      .where(eq(extensionCaptures.id, input.id))
+      .run();
+    const updated = toCaptureRecord(
+      this.db.select().from(extensionCaptures).where(eq(extensionCaptures.id, input.id)).get()!,
+    );
+    const waiters = this.captureWaiters.get(input.id);
+    if (waiters) {
+      for (const resolve of waiters) resolve(updated);
+      this.captureWaiters.delete(input.id);
+    }
+    return updated;
+  }
+
+  async waitForCapture(
+    id: string,
+    timeoutMs = 30_000,
+    signal?: AbortSignal,
+  ): Promise<ExtensionCaptureRecord | null> {
+    const existing = this.db
+      .select()
+      .from(extensionCaptures)
+      .where(eq(extensionCaptures.id, id))
+      .get();
+    if (!existing) return null;
+    if (
+      existing.status === ExtensionCaptureStatus.Succeeded ||
+      existing.status === ExtensionCaptureStatus.Failed ||
+      existing.status === ExtensionCaptureStatus.Expired
+    ) {
+      return toCaptureRecord(existing);
+    }
+    if (signal?.aborted) return null;
+
+    return await new Promise<ExtensionCaptureRecord | null>((resolve) => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        const set = this.captureWaiters.get(id);
+        if (set) {
+          set.delete(onComplete);
+          if (set.size === 0) this.captureWaiters.delete(id);
+        }
+      };
+      const onComplete = (record: ExtensionCaptureRecord) => {
+        cleanup();
+        resolve(record);
+      };
+      const onAbort = () => {
+        cleanup();
+        resolve(null);
+      };
+      const timer = setTimeout(() => {
+        cleanup();
+        this.db
+          .update(extensionCaptures)
+          .set({
+            status: ExtensionCaptureStatus.Expired,
+            error: "等待浏览器扩展抓取超时",
+            updatedAt: new Date().toISOString(),
+          })
+          .where(
+            and(
+              eq(extensionCaptures.id, id),
+              eq(extensionCaptures.status, ExtensionCaptureStatus.Pending),
+            ),
+          )
+          .run();
+        resolve(null);
+      }, timeoutMs);
+
+      signal?.addEventListener("abort", onAbort, { once: true });
+      const waiters = this.captureWaiters.get(id) ?? new Set();
+      waiters.add(onComplete);
+      this.captureWaiters.set(id, waiters);
+    });
+  }
 }
 
 function toExecutorStatus(
@@ -361,6 +549,20 @@ function toDeliveryRecord(row: typeof publishDeliveries.$inferSelect): StoredPub
     payload: row.payload,
     prepared: row.prepared,
     ...(row.receipt ? { receipt: row.receipt } : {}),
+    ...(row.error ? { error: row.error } : {}),
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function toCaptureRecord(row: typeof extensionCaptures.$inferSelect): ExtensionCaptureRecord {
+  return {
+    id: row.id,
+    executorConnectionId: row.executorConnectionId,
+    ...(row.jobId ? { jobId: row.jobId } : {}),
+    url: row.url,
+    status: row.status,
+    ...(row.result ? { result: row.result } : {}),
     ...(row.error ? { error: row.error } : {}),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

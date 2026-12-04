@@ -18,6 +18,8 @@ import type {
   ContentPackage,
   ContentPlan,
   ExtensionAccountSlot,
+  ExtensionCaptureResult,
+  ExtensionCaptureStatus,
   ExtensionDeliveryPayload,
   ExtensionDeliveryStatus,
   ExtensionPlatformSession,
@@ -137,11 +139,12 @@ export const sourceItems = sqliteTable(
       .notNull()
       .references(() => sourceCollections.id, { onDelete: "cascade" }),
     position: integer("position").notNull(),
-    kind: text("kind").$type<"url" | "query">().notNull(),
+    kind: text("kind").$type<"url" | "query" | "feed">().notNull(),
     title: text("title"),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
     url: text("url"),
     query: text("query"),
+    config: text("config", { mode: "json" }).$type<Record<string, WorkspaceJson>>(),
   },
   (table) => [
     primaryKey({ columns: [table.collectionId, table.id] }),
@@ -595,5 +598,48 @@ export const publishDeliveries = sqliteTable(
       table.updatedAt,
     ),
     index("idx_publish_deliveries_package_dest").on(table.packageId, table.destinationId),
+  ],
+);
+
+// ── Cross-Run Source Deduplication Memory & Extension Reverse Captures ───────
+
+export const consumedSources = sqliteTable(
+  "consumed_sources",
+  {
+    id: text("id").primaryKey(),
+    scopeKind: text("scope_kind").$type<"identity" | "plan">().notNull(),
+    scopeId: text("scope_id").notNull(),
+    urlHash: text("url_hash").notNull(),
+    canonicalUrl: text("canonical_url").notNull(),
+    title: text("title"),
+    jobId: text("job_id").notNull(),
+    packageId: text("package_id").notNull(),
+    consumedAt: text("consumed_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_consumed_sources_scope_url").on(table.scopeKind, table.scopeId, table.urlHash),
+    index("idx_consumed_sources_scope_time").on(table.scopeKind, table.scopeId, table.consumedAt),
+  ],
+);
+
+export const extensionCaptures = sqliteTable(
+  "extension_captures",
+  {
+    id: text("id").primaryKey(),
+    executorConnectionId: text("executor_connection_id").notNull(),
+    jobId: text("job_id"),
+    url: text("url").notNull(),
+    status: text("status").$type<ExtensionCaptureStatus>().notNull(),
+    result: text("result", { mode: "json" }).$type<ExtensionCaptureResult>(),
+    error: text("error"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    index("idx_extension_captures_executor_status").on(
+      table.executorConnectionId,
+      table.status,
+      table.updatedAt,
+    ),
   ],
 );

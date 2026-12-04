@@ -140,6 +140,12 @@ export function useExtensionState() {
     [runAction],
   );
 
+  const clipCurrentPage = useCallback(
+    (knowledgeBaseId?: string) =>
+      runAction("clip-page", { type: "CLIP_CURRENT_PAGE", knowledgeBaseId }),
+    [runAction],
+  );
+
   return {
     settings,
     runtime,
@@ -163,5 +169,6 @@ export function useExtensionState() {
     cancelLogin,
     verifyAccountSlot,
     deleteAccountSlot,
+    clipCurrentPage,
   };
 }

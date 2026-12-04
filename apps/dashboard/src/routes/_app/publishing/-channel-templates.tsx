@@ -38,6 +38,9 @@ const CAPABILITY_LABELS: Record<string, string> = {
   chat: "对话模型",
   "source-search": "搜索连接",
   "source-fetch": "网页抓取",
+  "source-feed": "榜单/订阅",
+  "audio-transcribe": "音频转写",
+  "browser-extension": "浏览器扩展",
   image: "图片生成",
   "image-generation": "图片生成",
 };

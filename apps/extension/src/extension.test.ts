@@ -250,6 +250,81 @@ describe("TrendPublish Companion Extension", () => {
     expect(calls).toHaveLength(3);
   });
 
+  test("server client supports reverse capture polling, result submission, and one-click web clipping", async () => {
+    const requests: Array<{ method: string; url: string }> = [];
+    const client = new TrendPublishServerClient({
+      serverUrl: "http://127.0.0.1:3000",
+      pairingToken: "pair-secret-1234",
+      fetcher: async (input, init) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        const pathname = new URL(url).pathname;
+        requests.push({ method: init?.method ?? "GET", url });
+        if (pathname === "/api/executors/captures") {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: "cap_1",
+                  connectionId: "conn_1",
+                  url: "https://mp.weixin.qq.com/s/demo",
+                  status: "pending",
+                  createdAt: "2026-12-04T09:00:00Z",
+                  expiresAt: "2026-12-04T09:00:30Z",
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (pathname === "/api/executors/captures/cap_1/result") {
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (pathname === "/api/executors/clips") {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              knowledgeBaseId: "kb_clip_1",
+              knowledgeBaseName: "浏览器剪藏",
+              documentId: "doc_1",
+              title: "剪藏文章",
+            }),
+            { status: 201, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response("{}", { status: 404 });
+      },
+    });
+
+    const captures = await client.listPendingCaptures();
+    expect(captures).toHaveLength(1);
+    expect(captures[0]?.id).toBe("cap_1");
+
+    await client.submitCaptureResult("cap_1", {
+      status: "succeeded",
+      result: {
+        url: "https://mp.weixin.qq.com/s/demo",
+        title: "Demo",
+        content: "Body",
+      },
+    });
+
+    const clip = await client.clipPage({
+      url: "https://example.com/post",
+      title: "剪藏文章",
+      content: "正文",
+    });
+    expect(clip.knowledgeBaseName).toBe("浏览器剪藏");
+    expect(requests.map((r) => `${r.method} ${new URL(r.url).pathname}`)).toEqual([
+      "GET /api/executors/captures",
+      "POST /api/executors/captures/cap_1/result",
+      "POST /api/executors/clips",
+    ]);
+  });
+
   test("juejin driver uploads cover and creates markdown draft via web API", async () => {
     const fetcher: typeof fetch = async (input) => {
       const url =

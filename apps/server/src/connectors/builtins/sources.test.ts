@@ -139,5 +139,5 @@ test("source fetch still allows public targets through the SSRF guard", async ()
   const documents = await (clients["source-fetch"] as SourceFetchClient).fetch(
     "https://example.com/article",
   );
-  equal(documents[0]?.content, "<p>公开正文</p>");
+  equal(documents[0]?.content, "公开正文");
 });

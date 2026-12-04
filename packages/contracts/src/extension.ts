@@ -166,3 +166,59 @@ export interface ExtensionReceiptPayload {
   stage?: "draft" | "published";
   errorCode?: string;
 }
+
+export const ExtensionCaptureStatus = {
+  Pending: "pending",
+  Claimed: "claimed",
+  Succeeded: "succeeded",
+  Failed: "failed",
+  Expired: "expired",
+} as const;
+export type ExtensionCaptureStatus =
+  (typeof ExtensionCaptureStatus)[keyof typeof ExtensionCaptureStatus];
+
+export interface ExtensionCaptureResult {
+  title: string;
+  content: string;
+  url: string;
+  author?: string;
+  publishedAt?: string;
+  excerpt?: string;
+  siteName?: string;
+}
+
+export interface ExtensionCaptureRecord {
+  id: string;
+  executorConnectionId: string;
+  jobId?: string;
+  url: string;
+  status: ExtensionCaptureStatus;
+  result?: ExtensionCaptureResult;
+  error?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ExtensionCaptureResultPayload {
+  status: "succeeded" | "failed";
+  result?: ExtensionCaptureResult;
+  error?: string;
+}
+
+export interface ExtensionClipPayload {
+  url: string;
+  title: string;
+  content: string;
+  author?: string;
+  publishedAt?: string;
+  siteName?: string;
+  knowledgeBaseId?: string;
+  tags?: string[];
+}
+
+export interface ExtensionClipResponse {
+  ok: true;
+  knowledgeBaseId: string;
+  knowledgeBaseName: string;
+  documentId: string;
+}

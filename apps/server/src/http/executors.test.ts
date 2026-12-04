@@ -12,6 +12,7 @@ import {
   type ContentPackage,
 } from "@trendpublish/contracts";
 import { computeContentAssetChecksum, computeContentPackageChecksum } from "#article";
+import { hashCanonicalUrl } from "#db";
 import { createWorkspaceEntity } from "#workspace";
 import { createLocalApplicationRuntime } from "../application/runtime.ts";
 import { MemoryObjectStorage, objectStorageUri } from "#storage";
@@ -274,4 +275,116 @@ test("browser extension executor API runs full enqueue -> ping -> heartbeat -> c
   expect(storedPublications[0]?.batch.destinations[0]?.receipt?.url).toBe(
     "https://juejin.cn/editor/drafts/draft-999",
   );
+});
+
+test("browser extension reverse capture, one-click web clipper, and consumed source dedup memory work end-to-end", async () => {
+  const runtime = await createLocalApplicationRuntime(":memory:", new MemoryObjectStorage());
+  const baseDeps = buildTestDeps();
+  const app = createHttpApp({
+    ...baseDeps,
+    getRuntime: async () => runtime,
+  });
+
+  // 1. Pair a browser-extension connection.
+  const connRes = await app.request("/api/connections", {
+    method: "POST",
+    headers: { ...auth, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      connectorId: "browser-extension",
+      name: "本地采集扩展",
+      enabled: true,
+      settings: { nodeName: "本地采集扩展", autoDispatch: true, draftOnly: true },
+      credentials: { pairingToken: "pair-token-capture-test" },
+    }),
+  });
+  expect(connRes.status).toBe(201);
+  const { connection } = (await connRes.json()) as { connection: { id: string } };
+  const extHeaders = {
+    Authorization: "Bearer pair-token-capture-test",
+    Origin: "chrome-extension://abcdefghijklmnop",
+  };
+
+  // 2. Server enqueues a reverse capture request and waits for the extension to complete it.
+  const captureRecord = await runtime.executors.enqueueCapture({
+    executorConnectionId: connection.id,
+    url: "https://mp.weixin.qq.com/s/test-article",
+  });
+  const waiting = runtime.executors.waitForCapture(captureRecord.id, 10_000);
+
+  const pendingRes = await app.request("/api/executors/captures", { headers: extHeaders });
+  expect(pendingRes.status).toBe(200);
+  const { items: pendingCaptures } = (await pendingRes.json()) as {
+    items: Array<{ id: string; url: string }>;
+  };
+  expect(pendingCaptures).toHaveLength(1);
+  expect(pendingCaptures[0]?.id).toBe(captureRecord.id);
+
+  const submitRes = await app.request(`/api/executors/captures/${captureRecord.id}/result`, {
+    method: "POST",
+    headers: { ...extHeaders, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      status: "succeeded",
+      result: {
+        url: "https://mp.weixin.qq.com/s/test-article",
+        title: "公众号深度实测",
+        content: "# 公众号深度实测\n\n通过本地登录态安全采集的正文内容。",
+        author: "技术编辑部",
+        capturedAt: "2026-12-04T10:00:00.000Z",
+      },
+    }),
+  });
+  expect(submitRes.status).toBe(200);
+
+  const resolved = await waiting;
+  expect(resolved.result?.title).toBe("公众号深度实测");
+  expect(resolved.result?.content).toContain("本地登录态安全采集");
+
+  // 3. One-click Web Clipper creates/appends to the "浏览器剪藏" KnowledgeBase.
+  const clipRes = await app.request("/api/executors/clips", {
+    method: "POST",
+    headers: { ...extHeaders, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      url: "https://zhuanlan.zhihu.com/p/123456?utm_source=wechat",
+      title: "知乎深度专栏文章",
+      content: "这是一篇一键剪藏进入知识库的参考素材。",
+      author: "专栏作者",
+    }),
+  });
+  expect(clipRes.status).toBe(201);
+  const clipBody = (await clipRes.json()) as {
+    ok: boolean;
+    knowledgeBaseId: string;
+    knowledgeBaseName: string;
+    documentId: string;
+  };
+  expect(clipBody.ok).toBe(true);
+  expect(clipBody.knowledgeBaseName).toBe("浏览器剪藏");
+
+  const kbs = await runtime.workspace.list(WorkspaceKind.KnowledgeBase);
+  expect(kbs).toHaveLength(1);
+  expect(kbs[0]?.documents[0]?.title).toBe("知乎深度专栏文章");
+  expect(kbs[0]?.documents[0]?.content).toContain("一键剪藏进入知识库");
+
+  // 4. Cross-run URL deduplication memory canonicalizes tracking params per identity/plan.
+  const scopes = [
+    { kind: "identity" as const, id: "id-tech" },
+    { kind: "plan" as const, id: "plan-daily" },
+  ];
+  await runtime.consumedSources.record({
+    scopes,
+    jobId: "job-1",
+    packageId: "pkg-1",
+    urls: [
+      {
+        url: "https://example.com/launch?utm_source=hn&utm_medium=social#top",
+        title: "Major Launch",
+      },
+    ],
+  });
+  const coveredHashes = await runtime.consumedSources.findCoveredUrlHashes(scopes, [
+    "https://example.com/launch?ref=twitter",
+    "https://example.com/brand-new",
+  ]);
+  expect(coveredHashes.has(hashCanonicalUrl("https://example.com/launch?ref=twitter"))).toBe(true);
+  expect(coveredHashes.has(hashCanonicalUrl("https://example.com/brand-new"))).toBe(false);
 });

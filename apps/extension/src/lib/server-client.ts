@@ -1,4 +1,8 @@
 import type {
+  ExtensionCaptureRecord,
+  ExtensionCaptureResultPayload,
+  ExtensionClipPayload,
+  ExtensionClipResponse,
   ExtensionDeliveryRecord,
   ExtensionHeartbeatPayload,
   ExtensionNodeStatus,
@@ -105,6 +109,41 @@ export class TrendPublishServerClient {
       },
     );
     return data.delivery;
+  }
+
+  async listPendingCaptures(limit = 10, signal?: AbortSignal): Promise<ExtensionCaptureRecord[]> {
+    const data = await this.requestJson<{ items: ExtensionCaptureRecord[] }>(
+      `/api/executors/captures?status=pending&limit=${limit}`,
+      { method: "GET", signal },
+    );
+    return data.items ?? [];
+  }
+
+  async submitCaptureResult(
+    captureId: string,
+    payload: ExtensionCaptureResultPayload,
+    signal?: AbortSignal,
+  ): Promise<ExtensionCaptureRecord> {
+    const data = await this.requestJson<{ capture: ExtensionCaptureRecord }>(
+      `/api/executors/captures/${encodeURIComponent(captureId)}/result`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+        signal,
+      },
+    );
+    return data.capture;
+  }
+
+  async clipPage(
+    payload: ExtensionClipPayload,
+    signal?: AbortSignal,
+  ): Promise<ExtensionClipResponse> {
+    return await this.requestJson<ExtensionClipResponse>("/api/executors/clips", {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    });
   }
 
   private async requestJson<T>(path: string, init: RequestInit): Promise<T> {

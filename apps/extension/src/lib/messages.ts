@@ -15,7 +15,8 @@ export type BackgroundCommand =
   | { type: "START_RELOGIN_ACCOUNT"; platform: ExtensionPlatformId; slotId: string }
   | { type: "CANCEL_LOGIN" }
   | { type: "VERIFY_ACCOUNT_SLOT"; platform: ExtensionPlatformId; slotId: string }
-  | { type: "DELETE_ACCOUNT_SLOT"; slotId: string };
+  | { type: "DELETE_ACCOUNT_SLOT"; slotId: string }
+  | { type: "CLIP_CURRENT_PAGE"; knowledgeBaseId?: string };
 
 export type BackgroundResponse =
   | {

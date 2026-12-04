@@ -169,7 +169,7 @@ function SectionContent({
       if (!connection.enabled) return false;
       const capabilities = definitions.get(connection.connectorId)?.capabilities ?? [];
       return capabilities.some((capability) =>
-        ["source-search", "source-fetch"].includes(capability),
+        ["source-search", "source-fetch", "source-feed", "browser-extension"].includes(capability),
       );
     });
     const connectionOption = (id: string) => {
@@ -234,7 +234,8 @@ function SectionContent({
           <div>
             <h4 className="text-sm font-semibold">Agent 工具权限</h4>
             <p className="mt-1 text-xs leading-5 text-[var(--muted-strong)]">
-              搜索和网页抓取连接会成为内容 Agent 的可调用工具；发布器工具由发布账号单独引用。
+              搜索、榜单订阅、网页/多模态抓取与浏览器扩展连接都会成为内容 Agent
+              的可调用工具；发布器工具由发布账号单独引用。
             </p>
           </div>
           <AssociationList
@@ -453,6 +454,7 @@ function resolvedAgent(form: SaveContentPlanPayload): NonNullable<SaveContentPla
       toolConnectionIds: [
         ...(form.researchConnections?.search ?? []),
         ...(form.researchConnections?.fetch ?? []),
+        ...(form.researchConnections?.feed ?? []),
         ...(form.connections.image ? [form.connections.image] : []),
       ].filter((id, index, values) => values.indexOf(id) === index),
     }

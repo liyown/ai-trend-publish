@@ -5,11 +5,22 @@ import type { WorkspaceRepository } from "#workspace";
 import { openSqliteDatabase, type DrizzleDatabase } from "./client.ts";
 import { DrizzleChatStore } from "./chat-repository.ts";
 import { DrizzleConnectionStore, DrizzleCredentialStore } from "./connector-repository.ts";
+import {
+  DrizzleConsumedSourceStore,
+  type ConsumedSourceStore,
+} from "./consumed-source-repository.ts";
 import { DrizzleExecutorStore, type ExecutorStore } from "./executor-repository.ts";
 import { DrizzleJobStore, DrizzleRunStore, DrizzleTaskStore } from "./runtime-repository.ts";
 import { DrizzleWorkspaceRepository } from "./workspace-repository.ts";
 
 export * as schema from "./schema.ts";
+export {
+  canonicalizeSourceUrl,
+  hashCanonicalUrl,
+  type ConsumedSourceRecord,
+  type ConsumedSourceScopeKind,
+  type ConsumedSourceStore,
+} from "./consumed-source-repository.ts";
 export type {
   EnqueueDeliveryInput,
   ExecutorStore,
@@ -26,6 +37,7 @@ export interface SqliteStateDatabase {
   readonly runs: RunStore;
   readonly chats: ChatStore;
   readonly executors: ExecutorStore;
+  readonly consumedSources: ConsumedSourceStore;
   ensureSchema(): Promise<void>;
   close(): void;
 }
@@ -42,6 +54,7 @@ export function createSqliteDatabase(databasePath: string): SqliteStateDatabase 
     runs: new DrizzleRunStore(handle),
     chats: new DrizzleChatStore(handle),
     executors: new DrizzleExecutorStore(handle.db),
+    consumedSources: new DrizzleConsumedSourceStore(handle.db),
     ensureSchema: () => handle.ensureSchema(),
     close: () => handle.close(),
   };

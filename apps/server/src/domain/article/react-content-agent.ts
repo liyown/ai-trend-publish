@@ -217,16 +217,39 @@ export class ContentReactAgent {
         tools.push({
           name: `search_sources_${index + 1}`,
           version: researchTool.version,
-          description: `使用授权连接 ${researchTool.id} 搜索新闻、来源和证据候选 URL。搜索摘要不能直接作为证据。`,
+          description: `使用授权连接 ${researchTool.id} 搜索新闻、来源和证据候选 URL（支持 timeRange 时间窗口与 includeDomains 域名过滤）。搜索摘要不能直接作为证据；已报道过的条目会标注 alreadyCovered: true。`,
           inputSchema: {
             type: "object",
             additionalProperties: false,
             required: ["query"],
-            properties: { query: { type: "string", minLength: 1 } },
+            properties: {
+              query: { type: "string", minLength: 1 },
+              timeRange: {
+                type: "string",
+                enum: ["24h", "72h", "7d", "30d", "all"],
+              },
+              includeDomains: {
+                type: "array",
+                items: { type: "string", minLength: 1 },
+              },
+              limit: { type: "integer", minimum: 1, maximum: 30 },
+            },
           },
           execute: async (value, context) =>
             (
-              await researchTool.search(requiredText(value.query, "搜索词"), operation(context))
+              await researchTool.search(requiredText(value.query, "搜索词"), operation(context), {
+                ...(typeof value.timeRange === "string"
+                  ? { timeRange: value.timeRange as "24h" | "72h" | "7d" | "30d" | "all" }
+                  : {}),
+                ...(Array.isArray(value.includeDomains)
+                  ? {
+                      includeDomains: value.includeDomains.filter(
+                        (item): item is string => typeof item === "string",
+                      ),
+                    }
+                  : {}),
+                ...(typeof value.limit === "number" ? { limit: value.limit } : {}),
+              })
             ).map((candidate) => ({
               id: candidate.id,
               title: candidate.title,
@@ -234,7 +257,73 @@ export class ContentReactAgent {
               snippet: candidate.snippet ?? null,
               publishedAt: candidate.publishedAt ?? null,
               author: candidate.author ?? null,
+              score: candidate.score ?? null,
               sourceName: candidate.sourceName ?? null,
+              alreadyCovered: candidate.alreadyCovered ?? false,
+            })),
+        });
+      } else if (researchTool.capability === "feed") {
+        tools.push({
+          name: `list_feed_${index + 1}`,
+          version: researchTool.version,
+          description: `使用授权榜单/订阅连接 ${researchTool.id} 拉取最新热榜或 RSS 候选清单（带热度分与 alreadyCovered 去重标记）。筛选有价值的 3-8 条后，再调用 fetch_source_* 抓全文核验。`,
+          inputSchema: {
+            type: "object",
+            additionalProperties: false,
+            required: ["feedType"],
+            properties: {
+              feedType: {
+                type: "string",
+                enum: [
+                  "rss",
+                  "rsshub",
+                  "github-trending",
+                  "hf-papers",
+                  "hn-top",
+                  "reddit",
+                  "producthunt",
+                  "cn-hotlist",
+                ],
+              },
+              target: { type: "string" },
+              limit: { type: "integer", minimum: 1, maximum: 50 },
+              timeRange: {
+                type: "string",
+                enum: ["24h", "72h", "7d", "30d", "all"],
+              },
+            },
+          },
+          execute: async (value, context) =>
+            (
+              await researchTool.list(
+                {
+                  feedType: requiredText(value.feedType, "订阅源类型") as
+                    | "rss"
+                    | "rsshub"
+                    | "github-trending"
+                    | "hf-papers"
+                    | "hn-top"
+                    | "reddit"
+                    | "producthunt"
+                    | "cn-hotlist",
+                  target: typeof value.target === "string" ? value.target : "",
+                  ...(typeof value.limit === "number" ? { limit: value.limit } : {}),
+                  ...(typeof value.timeRange === "string"
+                    ? { timeRange: value.timeRange as "24h" | "72h" | "7d" | "30d" | "all" }
+                    : {}),
+                },
+                operation(context),
+              )
+            ).map((candidate) => ({
+              id: candidate.id,
+              title: candidate.title,
+              url: candidate.url,
+              snippet: candidate.snippet ?? null,
+              publishedAt: candidate.publishedAt ?? null,
+              author: candidate.author ?? null,
+              score: candidate.score ?? null,
+              sourceName: candidate.sourceName ?? null,
+              alreadyCovered: candidate.alreadyCovered ?? false,
             })),
         });
       } else {
@@ -278,6 +367,7 @@ export class ContentReactAgent {
     return [
       "你是内容生产 ReAct Agent。自主决定研究、抓取、证据核验与写作的顺序，写稿中若发现缺少事实或反例可随时补搜，不遵循固定流水线。",
       "搜索摘要不能作为证据；具体外部事实必须引用抓取材料中的可定位证据。没有证据时可以写分析框架和行动建议，但不得虚构事实。",
+      "若方案配置了热榜/订阅源（feed），先调用 list_feed_* 浏览候选池，优先挑选未标记 alreadyCovered: true 的新鲜高价值条目，再调 fetch_source_* 深读全文核验。",
       "写作风格铁律：保持自然、克制、具体的人类编辑表达；禁止机械总分总套话、刻意升华和空洞过渡词（如“总而言之”“综上所述”“值得注意的是”“不仅如此”“毫无疑问”）。",
       "不要输出隐藏推理。通过工具获取 observation，完成后调用 submit_master_content。",
       "submit_master_content 中 claims、evidence、outline 必须是数组。每条 claim 必须有非空且唯一的 id、statement 和 evidenceIds。",

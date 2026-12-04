@@ -53,7 +53,7 @@ import {
   type TaskStore,
 } from "#runtime";
 import type { ObjectStorage } from "#storage";
-import { createSqliteDatabase, type ExecutorStore } from "#db";
+import { createSqliteDatabase, type ConsumedSourceStore, type ExecutorStore } from "#db";
 import {
   ChatbotApplication,
   ChatbotProfileRegistry,
@@ -77,6 +77,7 @@ export interface ApplicationRuntime {
   objects: ObjectStorage;
   chatbots: ChatbotApplication;
   executors: ExecutorStore;
+  consumedSources: ConsumedSourceStore;
   close?: () => void;
 }
 
@@ -95,6 +96,7 @@ export async function createLocalApplicationRuntime(
     tasks,
     chats,
     executors,
+    consumedSources,
   } = database;
   const registry = createBuiltInConnectorRegistry();
   const events = new RuntimeEventHub();
@@ -206,12 +208,15 @@ export async function createLocalApplicationRuntime(
     workspace,
     connectors,
     connectionManager,
+    consumedSources,
+    executors,
   });
   const articles = new ArticleApplication({
     workspace,
     jobs,
     tasks,
     planResolver,
+    consumedSources,
     events,
     runs,
   });
@@ -290,6 +295,7 @@ export async function createLocalApplicationRuntime(
     objects,
     chatbots,
     executors,
+    consumedSources,
     close() {
       scheduler.stop();
       database.close();

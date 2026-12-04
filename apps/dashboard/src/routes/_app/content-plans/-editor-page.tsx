@@ -93,6 +93,7 @@ export function ContentPlanEditorPage() {
           toolConnectionIds: [
             ...(plan.researchConnections?.search ?? []),
             ...(plan.researchConnections?.fetch ?? []),
+            ...(plan.researchConnections?.feed ?? []),
             ...(plan.connections.image ? [plan.connections.image] : []),
           ].filter((id, index, values) => values.indexOf(id) === index),
         },

@@ -26,6 +26,7 @@ import {
   type RunManager,
   type TaskStore,
 } from "#runtime";
+import type { ConsumedSourceStore } from "#db";
 import {
   createWorkspaceEntity,
   type ContentPlan,
@@ -54,6 +55,7 @@ export interface ArticleApplicationOptions {
   jobs: JobStore;
   tasks: TaskStore;
   planResolver: ContentPlanResolver;
+  consumedSources?: ConsumedSourceStore;
   pipeline?: ArticlePipeline;
   now?: () => Date;
   events?: RuntimeEventPublisher;
@@ -176,6 +178,24 @@ export class ArticleApplication {
       this.now(),
     );
     await saveFinalArtifact(this.options.workspace, WorkspaceKind.ContentPackage, stored);
+    if (this.options.consumedSources) {
+      const urls = result.contentPackage.materials
+        .filter((material) => typeof material.sourceUrl === "string" && material.sourceUrl.trim())
+        .map((material) => ({
+          url: material.sourceUrl!,
+          title: material.title,
+        }));
+      await this.options.consumedSources.record({
+        scopes: [
+          { kind: "identity", id: plan.identityId },
+          { kind: "plan", id: plan.id },
+        ],
+        urls,
+        jobId: running.id,
+        packageId: stored.id,
+        consumedAt: this.now().toISOString(),
+      });
+    }
     if (running.runId) {
       await this.options.runs?.completeContent(running.runId, {
         packageId: stored.id,

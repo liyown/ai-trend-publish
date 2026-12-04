@@ -10,7 +10,7 @@ TrendPublish 把所有外部依赖都收进 `apps/server/src/connectors`：对�
 1. 稳定的 `id` 与版本号；
 2. 公开设置与敏感凭证的 Zod Schema；
 3. 给 Dashboard 自动渲染表单用的字段描述；
-4. 声明自己提供哪些类型化 Capability（`chat`、`source-search`、`source-fetch`、`image`、`notify`、`channel`）；
+4. 声明自己提供哪些类型化 Capability（`chat`、`source-search`、`source-fetch`、`source-feed`、`audio-transcribe`、`image`、`notify`、`channel`）；
 5. 构造能力 Client 的工厂函数；
 6. 一次**真实的连通性测试函数**。
 
@@ -25,14 +25,15 @@ TrendPublish 把所有外部依赖都收进 `apps/server/src/connectors`：对�
 
 原因很实际：请求执行器已经统一接管了连接级 `Headers / Query / Body` 覆盖、认证保留头保护、网页抓取的 SSRF 地址拦截、`AbortSignal` 取消和 OpenTelemetry 埋点。重试、回退与断点恢复全部归 Runtime 管，Connector 越薄越好测。
 
-## 为什么「搜索」和「抓取」必须拆成两种能力
+## 为什么「发现流 / 搜索」和「抓取」必须拆成三种能力
 
-| 能力            | 接口                 | 职责边界                                                          | 内容方案里的执行策略                                 |
-| --------------- | -------------------- | ----------------------------------------------------------------- | ---------------------------------------------------- |
-| `source-search` | `SourceSearchClient` | 只返回带 URL 的候选清单；摘要只做初筛，**绝不直接当事实证据入库** | 授权多个搜索连接时，**全部并行检索并合并去重**       |
-| `source-fetch`  | `SourceFetchClient`  | 吃 URL，吐完整原文；内置 SSRF 私有网段防护                        | 授权多个抓取连接时，**按配置顺序回退，抓到原文即停** |
+| 能力            | 接口                 | 职责边界                                                                                                                                           | 内容方案里的执行策略                                   |
+| --------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `source-feed`   | `SourceFeedClient`   | 拉取榜单或订阅流（GitHub Trending / HF Papers / HN / Reddit / RSS / RSSHub / 中文热榜），返回带热度分与「跨期去重标记 `alreadyCovered`」的候选清单 | Agent 先浏览榜单候选，只挑 3–8 条未报道高价值 URL 精读 |
+| `source-search` | `SourceSearchClient` | 按关键词、时效窗口（`24h`/`72h`/`7d`/`30d`）与限定域名返回候选清单；摘要只做初筛，**绝不直接当事实证据入库**                                       | 授权多个搜索连接时，**全部并行检索、过滤并合并去重**   |
+| `source-fetch`  | `SourceFetchClient`  | 吃 URL，吐完整原文（网页正文 Readability Markdown / PDF / YouTube / B 站字幕 / 播客音频转写 / 浏览器扩展反向采集）；内置 SSRF 防护                 | 授权多个抓取连接时，**按配置顺序回退，抓到原文即停**   |
 
-来源集合本身只存 URL 和查询词，不和某个具体供应商绑定。今天用 Tavily + Jina，明天换 Firecrawl，老的来源集合一条不用改。
+来源集合支持 **网址（`url`）**、**搜索词（`query`，支持时效与域名过滤）** 和 **榜单/订阅（`feed`，支持一键添加热门榜单）**，且本身不和某个具体供应商绑定。每次生成完成后，已引用 URL 会按内容身份与方案规范化落库到 `consumed_sources`，下次运行自动标记 `alreadyCovered: true` 避免重复写同一条旧闻。
 
 ## 生图契约：同步直出 vs 异步 `submit / poll`
 
@@ -73,7 +74,11 @@ TrendPublish 把所有外部依赖都收进 `apps/server/src/connectors`：对�
 为了避免不同外部服务混排，每个内置 Connector 都声明了显式 `category`（并在 **设置 → 连接** 顶部以 Tab 分类展示）：
 
 - **模型与生成（`model`）**：`openai-compatible`、`gemini`、`dashscope`、`minimax`
-- **信息来源（`source`）**：网页抓取（`auto` / `firecrawl` / `jina` / `rss`）、联网搜索（`tavily-search` / `exa-search` / `brave-search` / `serper-search` / `jina-search` / `newsapi` / `twitter`）、开放源（`gdelt` / `hackernews` / `arxiv`）
+- **信息来源（`source`，共 28 个内置源）**：
+  - **联网搜索（13 个）**：`tavily-search`、`exa-search`、`brave-search`、`serper-search`、`bocha-search`（博查中文 AI 搜索）、`duckduckgo`（免 Key 搜索）、`searxng`（自托管元搜索）、`jina-search`、`newsapi`、`twitter`、`gdelt`、`hackernews`、`arxiv`
+  - **榜单与订阅流（8 个 `source-feed`）**：`rss`（真实 RSS 2.0 / Atom 1.0 XML 解析）、`rsshub`（自托管/公共 RSSHub 路由）、`github-trending`（GitHub 趋势榜）、`hf-papers`（Hugging Face 每日论文）、`hn-top`（Hacker News 榜单）、`reddit`（任意 Subreddit 热门/新帖）、`producthunt`（新品榜）、`cn-hotlist`（V2EX / 36Kr / 少数派 / IT 之家 / 爱范儿 / 虎嗅中文科技热榜）
+  - **网页抓取（3 个）**：`auto`（内置 `parse5` Readability 正文 Markdown 提取 + 作者/发布时间元数据）、`firecrawl`、`jina`
+  - **多模态与文档解析（4 个）**：`pdf-document`（纯 JS 解析研报/论文 PDF，25MB 上限 + SSRF 防护）、`youtube-transcript`（YouTube 公开 CC/自动字幕）、`bilibili-subtitle`（B 站视频信息与公开 CC 字幕）、`audio-transcribe`（OpenAI Whisper 兼容接口转写播客 RSS 音频与直链）
 - **通知推送（`notification`）**：`dingtalk`、`feishu`、`bark`
 - **发布扩展与网关（`delivery`）**：`browser-extension`（官方 Chrome / Edge 浏览器发布伴侣配对节点，支持多 Chrome Profile 物理隔离与本地加密多账号槽位同步）、`postiz-gateway`（共享 Postiz 社媒网关；单平台账号仍在 **发布 → 发布账号** 管理）
 - **发布渠道（`channel`）**：由 **发布 → 发布账号** 内聚管理的 **34 个发布渠道**（14 个稳定官方 API + 20 个官方浏览器扩展渠道）：

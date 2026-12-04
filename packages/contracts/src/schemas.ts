@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { JsonValue } from "./json.ts";
 import { PublicationLayoutMode, WritingStyleMode } from "./publishing.ts";
-import { ContentStrategyId } from "./workspace.ts";
+import { ContentStrategyId, SourceFeedType, SourceTimeRange } from "./workspace.ts";
 
 export const idParam = z.string().trim().min(1).max(200);
 const revision = z.number().int().positive();
@@ -147,14 +147,44 @@ const sourceItemBaseSchema = z.object({
   enabled: z.boolean().default(true),
 });
 
+const sourceTimeRangeSchema = z.enum([
+  SourceTimeRange.Day,
+  SourceTimeRange.ThreeDays,
+  SourceTimeRange.Week,
+  SourceTimeRange.Month,
+  SourceTimeRange.All,
+]);
+
+const sourceFeedTypeSchema = z.enum([
+  SourceFeedType.Rss,
+  SourceFeedType.Rsshub,
+  SourceFeedType.GithubTrending,
+  SourceFeedType.HfPapers,
+  SourceFeedType.HnTop,
+  SourceFeedType.Reddit,
+  SourceFeedType.ProductHunt,
+  SourceFeedType.CnHotlist,
+]);
+
 export const sourceItemSchema = z.discriminatedUnion("kind", [
   sourceItemBaseSchema.extend({
     kind: z.literal("url"),
     url: z.string().url().max(4000),
+    preferredFetcher: z.string().trim().max(80).optional(),
   }),
   sourceItemBaseSchema.extend({
     kind: z.literal("query"),
     query: z.string().trim().min(1).max(1000),
+    timeRange: sourceTimeRangeSchema.optional(),
+    language: z.string().trim().max(20).optional(),
+    includeDomains: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
+  }),
+  sourceItemBaseSchema.extend({
+    kind: z.literal("feed"),
+    feedType: sourceFeedTypeSchema,
+    target: z.string().trim().max(2000).default(""),
+    limit: z.number().int().min(1).max(50).optional(),
+    timeRange: sourceTimeRangeSchema.optional(),
   }),
 ]);
 
@@ -194,11 +224,13 @@ export const saveContentPlanSchema = z
       .object({
         search: z.array(idParam).max(20),
         fetch: z.array(idParam).max(20),
+        feed: z.array(idParam).max(20).optional(),
       })
       .refine(
         (value) =>
           new Set(value.search).size === value.search.length &&
-          new Set(value.fetch).size === value.fetch.length,
+          new Set(value.fetch).size === value.fetch.length &&
+          (!value.feed || new Set(value.feed).size === value.feed.length),
         { message: "同一种研究连接不能重复添加" },
       )
       .default({ search: [], fetch: [] }),

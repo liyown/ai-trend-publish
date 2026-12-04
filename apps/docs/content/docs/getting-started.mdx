@@ -6,8 +6,9 @@ description: 10 分钟在本地跑起 TrendPublish，生成第一篇带出处的
 这篇指南带你走完真实的一圈：从本地启动，到跑出第一份冻结母稿，再到配图、预览并推送到微信公众号草稿箱。
 
 <Callout type="info" title="前置准备">
-  本地需要 **Node.js 20.11+**（推荐 Node 24+），以及至少一个支持原生 **Tool Calling** 的 OpenAI
-  兼容模型密钥。如果要抓外部网页或生成封面，建议再准备一个搜索/抓取连接（如 Tavily /
+  本地需要 **Node.js 20.11+**（推荐 Node 24+），以及至少一个支持原生 **Tool Calling**
+  的模型密钥（支持 **OpenAI Compatible** 与 **Google Gemini** 官方 API，后者可直接使用 Google AI
+  Studio 免费密钥）。如果要抓外部网页或生成封面，建议再准备一个搜索/抓取连接（如 Tavily /
   Jina）和生图连接（如 MiniMax / 通义万相）。
 </Callout>
 
@@ -56,7 +57,7 @@ description: 10 分钟在本地跑起 TrendPublish，生成第一篇带出处的
   <Step>
     ### 配连接并点「测试连接」
 
-    在 **设置 → 连接** 里新建一个 `OpenAI Compatible` 模型连接，顺手把你有的搜索（`Tavily`）、网页抓取（`Jina Reader` / `Firecrawl`）或生图（`MiniMax` / `DashScope`）连接也加上。
+    在 **设置 → 连接** 里新建一个 `OpenAI Compatible` 或 `Google Gemini` 模型连接（Gemini 只需填入 Google AI Studio API Key，默认使用 `gemini-2.5-flash`），顺手把你有的搜索（`Tavily`）、网页抓取（`Jina Reader` / `Firecrawl`）、生图（`MiniMax` / `DashScope`）或通知（`钉钉` / `飞书` / `Bark`）连接也加上。
 
     <Callout type="warn" title="一定点一下「测试连接」">
       测试连接会严格发一次真实请求，不会静默重试。模型地址少了个 `/v1`、Key 失效，或者生图余额不足，这一步会当场暴露，省得跑了半天任务才报错。

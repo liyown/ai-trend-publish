@@ -185,6 +185,7 @@ function ConnectionDialog({
   const [name, setName] = useState("");
   const [enabled, setEnabled] = useState(true);
   const [values, setValues] = useState<Record<string, JsonValue>>({});
+  const [clearedCredentials, setClearedCredentials] = useState<string[]>([]);
   const [headers, setHeaders] = useState("{}");
   const [query, setQuery] = useState("{}");
   const [body, setBody] = useState("{}");
@@ -200,12 +201,25 @@ function ConnectionDialog({
         .map((field) => [field.key, field.defaultValue!]),
     );
     setValues({ ...defaults, ...editor.connection?.settings });
+    setClearedCredentials([]);
     setHeaders(JSON.stringify(editor.connection?.overrides?.headers ?? {}, null, 2));
     setQuery(JSON.stringify(editor.connection?.overrides?.query ?? {}, null, 2));
     setBody(JSON.stringify(editor.connection?.overrides?.body ?? {}, null, 2));
     setAdvancedOpen(false);
     setResult(undefined);
   }, [editor]);
+  const updateFieldValue = (field: ConnectorDefinition["fields"][number], value: JsonValue) => {
+    setValues((current) => ({ ...current, [field.key]: value }));
+    if (field.location === "credentials" && typeof value === "string" && value.trim()) {
+      setClearedCredentials((current) => current.filter((key) => key !== field.key));
+    }
+  };
+  const toggleClearCredential = (key: string) => {
+    setClearedCredentials((current) =>
+      current.includes(key) ? current.filter((item) => item !== key) : [...current, key],
+    );
+    setValues((current) => ({ ...current, [key]: "" }));
+  };
   const payload = (): SaveConnectionPayload => ({
     id: editor?.connection?.id,
     revision: editor?.connection?.revision,
@@ -224,6 +238,7 @@ function ConnectionDialog({
         .map((field) => [field.key, values[field.key]])
         .filter(([, value]) => value !== undefined && value !== ""),
     ),
+    ...(clearedCredentials.length ? { clearCredentials: clearedCredentials } : {}),
     overrides: editor!.definition.requestOverrides
       ? {
           headers: parseJsonObject(headers, "Headers") as Record<string, string>,
@@ -260,7 +275,13 @@ function ConnectionDialog({
               field={field}
               value={values[field.key]}
               hasStoredCredential={Boolean(editor.connection?.credentialState[field.key])}
-              onChange={(value) => setValues({ ...values, [field.key]: value })}
+              clearingCredential={clearedCredentials.includes(field.key)}
+              onToggleClearCredential={
+                field.location === "credentials" && !field.required
+                  ? () => toggleClearCredential(field.key)
+                  : undefined
+              }
+              onChange={(value) => updateFieldValue(field, value)}
             />
           ))}
         </div>
@@ -299,7 +320,13 @@ function ConnectionDialog({
                     field={field}
                     value={values[field.key]}
                     hasStoredCredential={Boolean(editor.connection?.credentialState[field.key])}
-                    onChange={(value) => setValues({ ...values, [field.key]: value })}
+                    clearingCredential={clearedCredentials.includes(field.key)}
+                    onToggleClearCredential={
+                      field.location === "credentials" && !field.required
+                        ? () => toggleClearCredential(field.key)
+                        : undefined
+                    }
+                    onChange={(value) => updateFieldValue(field, value)}
                   />
                 ))}
               </div>
@@ -414,13 +441,22 @@ function ConnectionField({
   field,
   value,
   hasStoredCredential,
+  clearingCredential = false,
+  onToggleClearCredential,
   onChange,
 }: {
   field: ConnectorDefinition["fields"][number];
   value: JsonValue | undefined;
   hasStoredCredential: boolean;
+  clearingCredential?: boolean;
+  onToggleClearCredential?(): void;
   onChange(value: JsonValue): void;
 }) {
+  const canClearStoredCredential =
+    field.location === "credentials" &&
+    !field.required &&
+    hasStoredCredential &&
+    onToggleClearCredential;
   return (
     <FormField label={field.label} required={field.required} helper={field.description}>
       {field.input === "boolean" ? (
@@ -444,22 +480,38 @@ function ConnectionField({
           ))}
         </NativeSelect>
       ) : (
-        <Input
-          type={
-            field.input === "password"
-              ? "password"
-              : field.input === "number"
-                ? "number"
-                : field.input === "url"
-                  ? "url"
-                  : "text"
-          }
-          value={connectionFieldValue(value)}
-          placeholder={hasStoredCredential ? "留空保留已有值" : field.placeholder}
-          onChange={(event) =>
-            onChange(field.input === "number" ? Number(event.target.value) : event.target.value)
-          }
-        />
+        <div className="grid gap-1.5">
+          <Input
+            type={
+              field.input === "password"
+                ? "password"
+                : field.input === "number"
+                  ? "number"
+                  : field.input === "url"
+                    ? "url"
+                    : "text"
+            }
+            value={connectionFieldValue(value)}
+            placeholder={
+              hasStoredCredential && !clearingCredential ? "留空保留已有值" : field.placeholder
+            }
+            onChange={(event) =>
+              onChange(field.input === "number" ? Number(event.target.value) : event.target.value)
+            }
+          />
+          {canClearStoredCredential ? (
+            <div className="flex items-center justify-between gap-2 text-xs text-[var(--muted-strong)]">
+              <span>{clearingCredential ? "保存后将清除已存密钥" : "已保存密钥"}</span>
+              <button
+                type="button"
+                className="font-medium text-[var(--accent)] hover:underline"
+                onClick={onToggleClearCredential}
+              >
+                {clearingCredential ? "撤销清除" : "清除已保存值"}
+              </button>
+            </div>
+          ) : null}
+        </div>
       )}
     </FormField>
   );

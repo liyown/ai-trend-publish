@@ -49,7 +49,7 @@ export function deriveSetupSteps(snapshot: WorkspaceSnapshot): SetupStep[] {
       id: "model",
       title: "连接生成模型",
       description:
-        "内容生成需要一个支持 Tool Calling 的聊天模型连接（如 OpenAI 兼容 / DashScope）。",
+        "内容生成需要一个支持 Tool Calling 的聊天模型连接（如 OpenAI Compatible / Google Gemini）。",
       to: "/connections",
       done: hasCapability("chat"),
     },

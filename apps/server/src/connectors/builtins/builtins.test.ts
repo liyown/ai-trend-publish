@@ -13,21 +13,24 @@ import {
   builtInConnectors,
   createBuiltInConnectorRegistry,
   dingTalkConnector,
+  geminiConnector,
   miniMaxConnector,
   openAICompatibleConnector,
+  signDingTalkWebhook,
   sourceConnectors,
   weixinOfficialAccountConnector,
   weixinRelayConnector,
 } from "./index.ts";
 
 test("built-in connector registry exposes supported service definitions", () => {
-  equal(builtInConnectors.length, 22);
+  equal(builtInConnectors.length, 23);
   deepStrictEqual(
     createBuiltInConnectorRegistry()
       .list()
       .map((definition) => definition.id),
     [
       "openai-compatible",
+      "gemini",
       "dashscope",
       "minimax",
       "bark",
@@ -51,6 +54,7 @@ test("built-in connector registry exposes supported service definitions", () => 
       "arxiv",
     ],
   );
+  equal(geminiConnector.id, "gemini");
 });
 
 test("OpenAI-compatible chat maps domain input and sends exactly one request", async () => {
@@ -791,6 +795,73 @@ test("notification connector rejects provider-level errors", async () => {
     /invalid webhook/,
   );
   equal(transport.requests.length, 1);
+  equal(transport.requests[0].url, "https://oapi.dingtalk.com/robot/send?access_token=x");
+});
+
+test("DingTalk signing computes official HMAC-SHA256 timestamp and sign query params", async () => {
+  const expectedBase64 = "hmPWwU+7lVdm3ZZz0r9tSfx0L4Q26jWOZr9+Gs6EZQM=";
+  const signedUrl = await signDingTalkWebhook(
+    "https://oapi.dingtalk.com/robot/send?access_token=tok123",
+    "this is secret",
+    1577262236757,
+  );
+  const parsed = new URL(signedUrl);
+  equal(parsed.origin + parsed.pathname, "https://oapi.dingtalk.com/robot/send");
+  equal(parsed.searchParams.get("access_token"), "tok123");
+  equal(parsed.searchParams.get("timestamp"), "1577262236757");
+  equal(parsed.searchParams.get("sign"), expectedBase64);
+  equal(signedUrl.includes(`sign=${encodeURIComponent(expectedBase64)}`), true);
+});
+
+test("DingTalk notification connector appends signature params only when secret is configured", async () => {
+  const unsignedTransport = new RecordingTransport({ errcode: 0, errmsg: "ok" });
+  const unsignedClients = createStandaloneConnectorClients(dingTalkConnector, {
+    id: "dingtalk-unsigned",
+    settings: {},
+    credentials: { webhook: "https://oapi.dingtalk.com/robot/send?access_token=plain" },
+    transport: unsignedTransport,
+  });
+  await unsignedClients.notification!.send({ title: "TrendPublish", content: "unsigned ok" });
+  const unsignedUrl = new URL(unsignedTransport.requests[0].url);
+  equal(unsignedUrl.searchParams.get("access_token"), "plain");
+  equal(unsignedUrl.searchParams.has("timestamp"), false);
+  equal(unsignedUrl.searchParams.has("sign"), false);
+
+  const signedTransport = new RecordingTransport({ errcode: 0, errmsg: "ok" });
+  const signedClients = createStandaloneConnectorClients(dingTalkConnector, {
+    id: "dingtalk-signed",
+    settings: {},
+    credentials: {
+      webhook: "https://oapi.dingtalk.com/robot/send?access_token=secure",
+      secret: "SEC1234567890abcdef",
+    },
+    transport: signedTransport,
+  });
+  const result = await signedClients.notification!.send({
+    title: "TrendPublish",
+    content: "signed ok",
+    level: "timeSensitive",
+  });
+  equal(result.accepted, true);
+  const signedUrl = new URL(signedTransport.requests[0].url);
+  const timestamp = signedUrl.searchParams.get("timestamp");
+  const sign = signedUrl.searchParams.get("sign");
+  equal(signedUrl.searchParams.get("access_token"), "secure");
+  equal(typeof timestamp === "string" && /^\d{13,}$/.test(timestamp), true);
+  equal(typeof sign === "string" && sign.length > 0, true);
+  const recomputed = new URL(
+    await signDingTalkWebhook(
+      "https://oapi.dingtalk.com/robot/send?access_token=secure",
+      "SEC1234567890abcdef",
+      Number(timestamp),
+    ),
+  );
+  equal(sign, recomputed.searchParams.get("sign"));
+  deepStrictEqual(JSON.parse(signedTransport.requests[0].body as string), {
+    msgtype: "text",
+    text: { content: "TrendPublish\nsigned ok" },
+    at: { isAtAll: true },
+  });
 });
 
 class RecordingTransport implements HttpTransport {

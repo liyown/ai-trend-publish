@@ -75,7 +75,7 @@ pnpm run doctor && pnpm run dev
 <details>
 <summary>进入工作台后，5 步完成第一篇查证与发布</summary>
 
-1. **设置 → 连接**：新建并测试支持原生 Tool Calling 的 OpenAI 兼容模型连接，按需添加搜索（Tavily）、抓取（Jina Reader / Firecrawl）与生图（MiniMax / DashScope）。
+1. **设置 → 连接**：新建并测试支持原生 Tool Calling 的模型连接（`OpenAI Compatible` 或 `Google Gemini`），按需添加搜索（Tavily）、抓取（Jina Reader / Firecrawl）、生图（MiniMax / DashScope）与通知（钉钉支持加签 / 飞书 / Bark）。
 2. **内容准备**：配置**内容身份**（立场与禁忌）、**输入来源**（监控 URL / 关键词）与可选**知识库**。
 3. **内容方案**：绑定内容策略（`ContentStrategy`）、主模型与授权工具。
 4. **发布配置**：选择或复制定制**写作风格**（内置 5 套预设），按需通过对话制作**排版模板**并接入微信公众号账号。
@@ -111,7 +111,7 @@ flowchart TB
   end
 
   subgraph Ext["外部生态（经 Connectors + SSRF 防护）"]
-    LLM["OpenAI 兼容模型"]
+    LLM["OpenAI 兼容 / Google Gemini"]
     SRC["搜索 & 抓取<br/>Tavily / Jina / Firecrawl"]
     IMG["异步生图<br/>MiniMax / DashScope submit-poll"]
     WX["微信公众号 API<br/>直连 / 住宅代理 / 固定 IP Relay"]

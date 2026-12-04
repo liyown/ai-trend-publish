@@ -38,18 +38,20 @@ test("request overrides merge JSON and credentials are applied last", () => {
 });
 
 test("request overrides reject protected headers", async () => {
-  await rejects(
-    async () =>
-      buildConnectorRequest(
-        { url: "https://api.example.com" },
-        { headers: { Authorization: "unsafe" } },
-      ),
-    ConnectorError,
-  );
+  for (const header of ["Authorization", "x-goog-api-key"]) {
+    await rejects(
+      async () =>
+        buildConnectorRequest(
+          { url: "https://api.example.com" },
+          { headers: { [header]: "unsafe" } },
+        ),
+      ConnectorError,
+    );
+  }
 });
 
 test("request overrides reject protected credential query parameters", async () => {
-  for (const key of ["access_token", "secret", "appid", "api_key", "token"]) {
+  for (const key of ["access_token", "secret", "appid", "api_key", "token", "sign"]) {
     await rejects(
       async () =>
         buildConnectorRequest(

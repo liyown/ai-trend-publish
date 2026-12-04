@@ -502,8 +502,8 @@ export function httpStatusError(request: HttpRequest, result: HttpResponse): Con
   ).withContext({ requestId });
 }
 
-const protectedHeaders = new Set(["authorization", "host", "content-length"]);
-/** 凭证常以查询参数携带（如微信 access_token）；禁止覆盖以免替换/泄露凭证。 */
+const protectedHeaders = new Set(["authorization", "host", "content-length", "x-goog-api-key"]);
+/** 凭证常以查询参数携带（如微信 access_token、钉钉加签 sign）；禁止覆盖以免替换/泄露凭证。 */
 const protectedQueryParams = new Set([
   "access_token",
   "authorization",
@@ -516,6 +516,7 @@ const protectedQueryParams = new Set([
   "api_key",
   "apikey",
   "password",
+  "sign",
 ]);
 /** 请求体顶层敏感字段同样禁止覆盖。 */
 const protectedBodyKeys = new Set([
@@ -644,7 +645,7 @@ function safeRequestUrl(value: string): string {
 function redactHttpDetail(value: string): string {
   return value
     .replace(
-      /((?:access_token|api_key|apikey|apiKey|secret|token|password)["'=:\s]+)[^\s"'&,}]+/gi,
+      /((?:access_token|api_key|apikey|apiKey|x-goog-api-key|secret|token|password)["'=:\s]+)[^\s"'&,}]+/gi,
       "$1[REDACTED]",
     )
     .replace(/(Authorization\s*[:=]\s*Bearer\s+)[^\s"']+/gi, "$1[REDACTED]")

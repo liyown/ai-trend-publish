@@ -68,6 +68,17 @@ TrendPublish 把所有外部依赖都收进 `apps/server/src/connectors`：对�
   </Tab>
 </Tabs>
 
+## 内置模型与通知 Connector 要点
+
+- **对话模型（`chat` / `tool-calling` / `embedding`）**：
+  - `openai-compatible`：接入任意兼容 OpenAI Chat Completions 与 Embeddings 协议的服务（也可对接 Gemini 的 OpenAI 兼容网关）。
+  - `gemini`：直连 Google Gemini 官方 `v1beta` API（默认 `https://generativelanguage.googleapis.com` 与 `gemini-2.5-flash`），通过 `x-goog-api-key` 认证，原生支持 Google AI Studio 免费密钥、SSE 流式输出、Tool Calling 与 Embeddings。
+- **运行通知（`notification`）**：
+  - `dingtalk`：支持钉钉群自定义机器人的两种常见安全配置：
+    - **仅 Webhook**（关键词 / IP 白名单模式）：只填写 `Webhook`，直接 POST 消息；
+    - **Webhook + 加签**（推荐）：同时填写 `Webhook` 与 `SEC...` 开头的 `加签密钥（Secret）`，发送前自动计算 `timestamp` 与 HMAC-SHA256 `sign` 并附加到请求查询参数。
+  - `feishu` / `bark`：分别支持飞书机器人 Webhook 与 Bark 推送。
+
 ## 注册与给 Agent 授权
 
 写完 Connector 并在 `apps/server/src/connectors` 注册后，Dashboard 的 **设置 → 连接** 会立刻出现它的配置表单。

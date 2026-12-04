@@ -16,7 +16,7 @@ export async function resolveProfileModel(
   connectionFor: (capability: string, priorities: string[]) => Promise<{ id: string } | undefined>,
   connectors: ConnectorClientResolver,
 ) {
-  const connection = await connectionFor("chat", ["openai-compatible"]);
+  const connection = await connectionFor("chat", ["openai-compatible", "gemini"]);
   if (!connection) throw new Error("没有可用的 ChatBot 模型连接");
   return await connectors.get(connection.id, ChatCapability);
 }

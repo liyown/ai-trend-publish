@@ -68,7 +68,7 @@ export function createWeixinTemplateChatbotProfile(input: {
     (await input.connectionManager.listByCapability(capability, priorities))[0];
   const readiness = async () => {
     const [model, search, fetcher] = await Promise.all([
-      connectionFor("chat", ["openai-compatible"]),
+      connectionFor("chat", ["openai-compatible", "gemini"]),
       connectionFor("source-search", [
         "exa-search",
         "tavily-search",
@@ -137,7 +137,7 @@ export function createWeixinTemplateChatbotProfile(input: {
     },
     readiness,
     async resolveModel() {
-      const connection = await connectionFor("chat", ["openai-compatible"]);
+      const connection = await connectionFor("chat", ["openai-compatible", "gemini"]);
       if (!connection) throw new Error("没有可用的 ChatBot 模型连接");
       return await input.connectors.get(connection.id, ChatCapability);
     },

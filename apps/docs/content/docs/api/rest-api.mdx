@@ -19,16 +19,16 @@ Authorization: Bearer <TRENDPUBLISH_API_KEY>
 
 所有写操作支持乐观锁 `revision` 字段；遇到并发编辑冲突时返回 `409 Conflict`，不会静默覆盖。
 
-| 资源         | 路径                                                                                       | 说明                                                                     |
-| ------------ | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
-| 健康检查     | `GET /api/health`                                                                          | 服务存活检查（无需鉴权）                                                 |
-| 工作区快照   | `GET /api/workspace`                                                                       | 一次拉取全部配置摘要                                                     |
-| 连接与连通性 | `GET\|POST\|PATCH\|DELETE /api/connections[/:id]`                                          | 另提供 `POST /api/connections/test`                                      |
-| 内容准备对象 | `/api/identities`、`/api/knowledge-bases`、`/api/source-collections`、`/api/content-plans` | 标准 CRUD                                                                |
-| 写作风格     | `GET\|POST\|PATCH\|DELETE /api/writing-styles[/:id]`                                       | 5 套内置预设只读，自定义风格完整 CRUD                                    |
-| 发布账号     | `GET\|POST\|PATCH\|DELETE /api/channel-accounts[/:id]`                                     | 内聚维护接入方式、凭证与默认表达策略                                     |
-| 排版模板     | `GET /api/channel-templates?channel=...&publicationType=...`                               | 激活版本：`POST /api/channel-templates/:id/versions/:versionId/activate` |
-| 模板素材上传 | `POST /api/channel-template-assets`                                                        | 校验字节魔数，按 SHA-256 冻结到对象存储                                  |
+| 资源         | 路径                                                                            | 说明                                                                     |
+| ------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| 健康检查     | `GET /api/health`                                                               | 服务存活检查（无需鉴权）                                                 |
+| 工作区快照   | `GET /api/workspace`                                                            | 一次拉取全部配置摘要                                                     |
+| 连接与连通性 | `GET\|POST\|PATCH\|DELETE /api/connections[/:id]`                               | 另提供 `POST /api/connections/test`                                      |
+| 内容准备对象 | `/api/identities`、`/api/knowledge-bases`、`/api/sources`、`/api/content-plans` | 标准 CRUD 与数据源试拉/探测/OPML 导入                                    |
+| 写作风格     | `GET\|POST\|PATCH\|DELETE /api/writing-styles[/:id]`                            | 5 套内置预设只读，自定义风格完整 CRUD                                    |
+| 发布账号     | `GET\|POST\|PATCH\|DELETE /api/channel-accounts[/:id]`                          | 内聚维护接入方式、凭证与默认表达策略                                     |
+| 排版模板     | `GET /api/channel-templates?channel=...&publicationType=...`                    | 激活版本：`POST /api/channel-templates/:id/versions/:versionId/activate` |
+| 模板素材上传 | `POST /api/channel-template-assets`                                             | 校验字节魔数，按 SHA-256 冻结到对象存储                                  |
 
 ### 执行、发布与断点恢复
 

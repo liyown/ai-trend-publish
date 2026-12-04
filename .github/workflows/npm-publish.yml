@@ -1,0 +1,68 @@
+name: Publish CLI to npm
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      dist_tag:
+        description: "npm dist-tag (leave empty to auto-detect latest vs next)"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build & Publish @becomeopc/trendpublish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Ensure npm >= 11.5.1 for Trusted Publishing (OIDC)
+        run: |
+          npm install -g npm@latest
+          npm --version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify workspace
+        run: pnpm run verify
+
+      - name: Build CLI bundle
+        run: pnpm --filter @becomeopc/trendpublish build
+
+      - name: Publish @becomeopc/trendpublish via Trusted Publishing
+        working-directory: apps/cli
+        env:
+          INPUT_DIST_TAG: ${{ inputs.dist_tag }}
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          TAG="$INPUT_DIST_TAG"
+          if [ -z "$TAG" ]; then
+            if echo "$PKG_VERSION" | grep -q "-"; then
+              TAG="next"
+            else
+              TAG="latest"
+            fi
+          fi
+          echo "Publishing @becomeopc/trendpublish@${PKG_VERSION} with tag '${TAG}'..."
+          npm publish --ignore-scripts --provenance --access public --tag "$TAG"

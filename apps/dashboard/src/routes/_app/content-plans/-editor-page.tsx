@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { Play, ScrollText, Settings2 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { DefaultContentStrategyId, type SaveContentPlanPayload } from "#platform/api/types.ts";
+import {
+  DefaultContentStrategyId,
+  EmptySignalPolicy,
+  type SaveContentPlanPayload,
+} from "#platform/api/types.ts";
 import { useWorkspaceSnapshot } from "#platform/api/use-workspace-snapshot.ts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { createContentPlan, updateContentPlan } from "#platform/api/content-plans.ts";
@@ -23,13 +27,15 @@ function emptyPlan(): SaveContentPlanPayload {
     enabled: true,
     identityId: "",
     knowledgeBaseIds: [],
-    sourceCollectionIds: [],
+    sourceIds: [],
+    sourceTags: [],
+    emptySignalPolicy: EmptySignalPolicy.Skip,
     connections: {},
-    researchConnections: { search: [], fetch: [] },
     agent: {
       modelConnectionId: "",
       strategyId: DefaultContentStrategyId,
       toolConnectionIds: [],
+      allowAdHocSearch: true,
     },
     publishing: { destinations: [] },
   };
@@ -85,17 +91,15 @@ export function ContentPlanEditorPage() {
         ...plan,
         revision: plan.revision,
         knowledgeBaseIds: plan.knowledgeBaseIds ?? [],
-        researchConnections: plan.researchConnections ?? { search: [], fetch: [] },
+        sourceIds: plan.sourceIds ?? [],
+        sourceTags: plan.sourceTags ?? [],
+        emptySignalPolicy: plan.emptySignalPolicy ?? EmptySignalPolicy.Skip,
         publishing: plan.publishing ?? { destinations: [] },
         agent: plan.agent ?? {
           modelConnectionId: plan.connections.chat ?? "",
           strategyId: DefaultContentStrategyId,
-          toolConnectionIds: [
-            ...(plan.researchConnections?.search ?? []),
-            ...(plan.researchConnections?.fetch ?? []),
-            ...(plan.researchConnections?.feed ?? []),
-            ...(plan.connections.image ? [plan.connections.image] : []),
-          ].filter((id, index, values) => values.indexOf(id) === index),
+          toolConnectionIds: [],
+          allowAdHocSearch: true,
         },
       });
     } else if (!planId) {

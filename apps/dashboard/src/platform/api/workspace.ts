@@ -6,7 +6,7 @@ export function assertWorkspace(workspace: WorkspaceSnapshot): void {
     "automations",
     "identities",
     "knowledgeBases",
-    "sourceCollections",
+    "sources",
     "contentPlans",
     "channelAccounts",
     "contentPackages",

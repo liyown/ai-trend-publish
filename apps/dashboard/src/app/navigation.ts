@@ -98,9 +98,9 @@ export const navDomains = [
       },
       {
         to: "/sources",
-        label: "输入来源",
-        description: "动态数据输入",
-        detail: "维护运行时需要抓取的网页和数据来源。",
+        label: "数据源",
+        description: "追踪源与信号",
+        detail: "维护独立可复用的 RSS、站点监控、榜单、频道与 Webhook 数据源。",
         icon: Newspaper,
       },
       {

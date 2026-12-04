@@ -53,9 +53,10 @@ function useDuplicateContentPlan() {
         enabled: false,
         identityId: plan.identityId,
         knowledgeBaseIds: plan.knowledgeBaseIds ?? [],
-        sourceCollectionIds: plan.sourceCollectionIds,
+        sourceIds: plan.sourceIds ?? [],
+        sourceTags: plan.sourceTags ?? [],
+        emptySignalPolicy: plan.emptySignalPolicy ?? "skip",
         connections: { ...plan.connections },
-        researchConnections: plan.researchConnections ?? { search: [], fetch: [] },
         agent: plan.agent
           ? {
               ...plan.agent,
@@ -123,7 +124,7 @@ function ContentPlansPage() {
             <EntityRow
               key={plan.id}
               title={plan.name}
-              description={`${identity?.name ?? "身份缺失"} · ${strategy?.name ?? "每日资讯解读"} · ${plan.knowledgeBaseIds?.length ?? 0} 个知识库 · ${plan.sourceCollectionIds.length} 个输入来源 · ${destinations.length ? `${destinations.length} 个发布目的地` : "仅生成内容包"}`}
+              description={`${identity?.name ?? "身份缺失"} · ${strategy?.name ?? "每日资讯解读"} · ${plan.knowledgeBaseIds?.length ?? 0} 个知识库 · ${(plan.sourceIds?.length ?? 0) + (plan.sourceTags?.length ?? 0)} 项数据源绑定 · ${destinations.length ? `${destinations.length} 个发布目的地` : "仅生成内容包"}`}
               status={plan.enabled ? "ready" : "disabled"}
               deleteDescription="方案删除后无法恢复，已有运行记录不会被删除。"
               onDelete={() => remove.mutateAsync(plan.id)}

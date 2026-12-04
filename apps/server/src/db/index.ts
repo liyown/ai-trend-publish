@@ -11,6 +11,7 @@ import {
 } from "./consumed-source-repository.ts";
 import { DrizzleExecutorStore, type ExecutorStore } from "./executor-repository.ts";
 import { DrizzleJobStore, DrizzleRunStore, DrizzleTaskStore } from "./runtime-repository.ts";
+import { DrizzleSourceSignalStore, type SourceSignalStore } from "./source-signal-repository.ts";
 import { DrizzleWorkspaceRepository } from "./workspace-repository.ts";
 
 export * as schema from "./schema.ts";
@@ -26,6 +27,11 @@ export type {
   ExecutorStore,
   StoredPublishDelivery,
 } from "./executor-repository.ts";
+export type {
+  SourceSignalStore,
+  StoredSourceSignal,
+  UpsertSourceSignalInput,
+} from "./source-signal-repository.ts";
 
 export interface SqliteStateDatabase {
   readonly db: DrizzleDatabase;
@@ -38,6 +44,7 @@ export interface SqliteStateDatabase {
   readonly chats: ChatStore;
   readonly executors: ExecutorStore;
   readonly consumedSources: ConsumedSourceStore;
+  readonly sourceSignals: SourceSignalStore;
   ensureSchema(): Promise<void>;
   close(): void;
 }
@@ -55,6 +62,7 @@ export function createSqliteDatabase(databasePath: string): SqliteStateDatabase 
     chats: new DrizzleChatStore(handle),
     executors: new DrizzleExecutorStore(handle.db),
     consumedSources: new DrizzleConsumedSourceStore(handle.db),
+    sourceSignals: new DrizzleSourceSignalStore(handle.db),
     ensureSchema: () => handle.ensureSchema(),
     close: () => handle.close(),
   };

@@ -13,27 +13,47 @@ export interface ArticleReactAgent {
   produce(input: ArticleInput, task: TaskContext): Promise<ContentReactAgentResult>;
 }
 
-export type ResearchSource =
-  | {
-      type: "query";
-      query: string;
-      timeRange?: SourceTimeRange;
-      language?: string;
-      includeDomains?: string[];
-    }
-  | { type: "url"; url: string; preferredFetcher?: string }
-  | {
-      type: "feed";
-      feedType: SourceFeedType;
-      target: string;
-      limit?: number;
-      timeRange?: SourceTimeRange;
-    };
+export interface PreGatheredSignal {
+  title: string;
+  url: string;
+  snippet?: string;
+  publishedAt?: string;
+  author?: string;
+  score?: number;
+  sourceNames: string[];
+  resonanceCount: number;
+  priorityScore: number;
+  preFetchedMaterialId?: string;
+}
 
-export interface ConfiguredResearchSeed {
-  id: string;
-  label?: string;
-  source: ResearchSource;
+export interface RecentArticleMemory {
+  title: string;
+  synopsis?: string;
+  publishedAt: string;
+}
+
+export interface PreGatheredSourceReport {
+  sourceId: string;
+  sourceName: string;
+  status: "ok" | "empty" | "error";
+  count: number;
+  error?: string;
+}
+
+export interface PreGatheredBriefing {
+  gatheredAt: string;
+  totalSourcesChecked: number;
+  failedSourceCount: number;
+  rawCandidateCount: number;
+  freshSignals: PreGatheredSignal[];
+  recentArticles: RecentArticleMemory[];
+  sourceReports: PreGatheredSourceReport[];
+}
+
+export interface PreGatherOutcome {
+  briefing: PreGatheredBriefing;
+  preFetchedMaterials: MaterialSnapshot[];
+  resolvedSourceIds: string[];
 }
 
 interface ResearchToolBase {
@@ -45,7 +65,9 @@ export interface ResearchSearchOptions {
   timeRange?: SourceTimeRange;
   language?: string;
   includeDomains?: string[];
+  excludeDomains?: string[];
   limit?: number;
+  preferredConnectionId?: string;
 }
 
 /** Connector-neutral URL discovery capability supplied by the application layer. */
@@ -63,6 +85,7 @@ export interface ResearchFeedInput {
   target: string;
   limit?: number;
   timeRange?: SourceTimeRange;
+  rsshubConnectionId?: string;
 }
 
 /** Connector-neutral trending/subscription feed discovery capability. */
@@ -71,13 +94,22 @@ export interface ResearchFeedTool extends ResearchToolBase {
   list(input: ResearchFeedInput, context: ArticleOperationContext): Promise<ResearchCandidate[]>;
 }
 
+export interface ResearchFetchOptions {
+  useExtension?: boolean;
+  preferredConnectionId?: string;
+}
+
 /** Connector-neutral source retrieval capability supplied by the application layer. */
 export interface ResearchFetchTool extends ResearchToolBase {
   capability: "fetch";
-  fetch(url: string, context: ArticleOperationContext): Promise<MaterialSnapshot[]>;
+  fetch(
+    url: string,
+    context: ArticleOperationContext,
+    options?: ResearchFetchOptions,
+  ): Promise<MaterialSnapshot[]>;
 }
 
-/** One research connector may expose explicit search, feed, and/or fetch capabilities. */
+/** One research connector or smart router exposing search, feed, and/or fetch capabilities. */
 export type ResearchTool = ResearchSearchTool | ResearchFeedTool | ResearchFetchTool;
 
 /** Search or feed output used only to discover URLs; never valid as evidence by itself. */

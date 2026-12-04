@@ -3,7 +3,7 @@ import {
   type ContentIdentity,
   type ContentPlan,
   type KnowledgeBase,
-  type SourceCollection,
+  type Source,
   type StoredContentPackage,
   type StoredReviewRequest,
   type WorkspaceEntity,
@@ -14,7 +14,7 @@ export type {
   ContentIdentity,
   ContentPlan,
   KnowledgeBase,
-  SourceCollection,
+  Source,
   StoredContentPackage,
   StoredReviewRequest,
 };
@@ -22,7 +22,7 @@ export type {
 interface ArticleWorkspaceDocumentMap {
   [WorkspaceKind.Identity]: ContentIdentity;
   [WorkspaceKind.KnowledgeBase]: KnowledgeBase;
-  [WorkspaceKind.SourceCollection]: SourceCollection;
+  [WorkspaceKind.Source]: Source;
   [WorkspaceKind.ContentPlan]: ContentPlan;
   [WorkspaceKind.ChannelAccount]: import("@trendpublish/contracts").ChannelAccount;
   [WorkspaceKind.ContentPackage]: StoredContentPackage;

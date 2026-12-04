@@ -12,6 +12,7 @@ export interface ConsumedSourceRecord {
   urlHash: string;
   canonicalUrl: string;
   title?: string;
+  embedding?: number[];
   jobId: string;
   packageId: string;
   consumedAt: string;
@@ -20,7 +21,7 @@ export interface ConsumedSourceRecord {
 export interface ConsumedSourceStore {
   record(input: {
     scopes: Array<{ kind: ConsumedSourceScopeKind; id: string }>;
-    urls: Array<{ url: string; title?: string }>;
+    urls: Array<{ url: string; title?: string; embedding?: number[] }>;
     jobId: string;
     packageId: string;
     consumedAt?: string;
@@ -34,6 +35,9 @@ export interface ConsumedSourceStore {
     scopeId: string,
     limit?: number,
   ): Promise<ConsumedSourceRecord[]>;
+  listAllRecent?(limit?: number): Promise<ConsumedSourceRecord[]>;
+  removeById?(id: string): Promise<boolean>;
+  clearAll?(): Promise<number>;
 }
 
 const TRACKING_PARAM_PREFIXES = [
@@ -77,20 +81,27 @@ export class DrizzleConsumedSourceStore implements ConsumedSourceStore {
 
   async record(input: {
     scopes: Array<{ kind: ConsumedSourceScopeKind; id: string }>;
-    urls: Array<{ url: string; title?: string }>;
+    urls: Array<{ url: string; title?: string; embedding?: number[] }>;
     jobId: string;
     packageId: string;
     consumedAt?: string;
   }): Promise<void> {
     if (!input.scopes.length || !input.urls.length) return;
     const consumedAt = input.consumedAt ?? new Date().toISOString();
-    const dedupedUrls = new Map<string, { canonicalUrl: string; title?: string }>();
+    const dedupedUrls = new Map<
+      string,
+      { canonicalUrl: string; title?: string; embedding?: number[] }
+    >();
     for (const item of input.urls) {
       if (!item.url.trim()) continue;
       const canonicalUrl = canonicalizeSourceUrl(item.url);
       const urlHash = hashCanonicalUrl(canonicalUrl);
       if (!dedupedUrls.has(urlHash)) {
-        dedupedUrls.set(urlHash, { canonicalUrl, title: item.title });
+        dedupedUrls.set(urlHash, {
+          canonicalUrl,
+          title: item.title,
+          embedding: item.embedding,
+        });
       }
     }
     for (const scope of input.scopes) {
@@ -112,6 +123,7 @@ export class DrizzleConsumedSourceStore implements ConsumedSourceStore {
             .update(consumedSources)
             .set({
               title: meta.title ?? null,
+              embedding: meta.embedding ?? null,
               jobId: input.jobId,
               packageId: input.packageId,
               consumedAt,
@@ -128,6 +140,7 @@ export class DrizzleConsumedSourceStore implements ConsumedSourceStore {
               urlHash,
               canonicalUrl: meta.canonicalUrl,
               title: meta.title ?? null,
+              embedding: meta.embedding ?? null,
               jobId: input.jobId,
               packageId: input.packageId,
               consumedAt,
@@ -177,16 +190,39 @@ export class DrizzleConsumedSourceStore implements ConsumedSourceStore {
       .orderBy(desc(consumedSources.consumedAt))
       .limit(Math.min(Math.max(limit, 1), 500))
       .all()
-      .map((row) => ({
-        id: row.id,
-        scopeKind: row.scopeKind,
-        scopeId: row.scopeId,
-        urlHash: row.urlHash,
-        canonicalUrl: row.canonicalUrl,
-        ...(row.title ? { title: row.title } : {}),
-        jobId: row.jobId,
-        packageId: row.packageId,
-        consumedAt: row.consumedAt,
-      }));
+      .map(toConsumedRecord);
   }
+
+  async listAllRecent(limit = 200): Promise<ConsumedSourceRecord[]> {
+    return this.db
+      .select()
+      .from(consumedSources)
+      .orderBy(desc(consumedSources.consumedAt))
+      .limit(Math.min(Math.max(limit, 1), 500))
+      .all()
+      .map(toConsumedRecord);
+  }
+
+  async removeById(id: string): Promise<boolean> {
+    return this.db.delete(consumedSources).where(eq(consumedSources.id, id)).run().changes > 0;
+  }
+
+  async clearAll(): Promise<number> {
+    return this.db.delete(consumedSources).run().changes;
+  }
+}
+
+function toConsumedRecord(row: typeof consumedSources.$inferSelect): ConsumedSourceRecord {
+  return {
+    id: row.id,
+    scopeKind: row.scopeKind,
+    scopeId: row.scopeId,
+    urlHash: row.urlHash,
+    canonicalUrl: row.canonicalUrl,
+    ...(row.title ? { title: row.title } : {}),
+    ...(row.embedding ? { embedding: row.embedding } : {}),
+    jobId: row.jobId,
+    packageId: row.packageId,
+    consumedAt: row.consumedAt,
+  };
 }

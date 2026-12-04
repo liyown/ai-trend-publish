@@ -45,7 +45,7 @@ test("shared ReAct researches and submits channel-neutral MasterContent", async 
             toolCalls: [
               {
                 id: "fetch",
-                name: "fetch_source_1",
+                name: "fetch_url",
                 arguments: JSON.stringify({ url: "https://example.com" }),
               },
             ],
@@ -309,7 +309,7 @@ test("fetch_source trims long webpage content in observation while read_material
           toolCalls: [
             {
               id: "fetch-1",
-              name: "fetch_source_1",
+              name: "fetch_url",
               arguments: JSON.stringify({ url: "https://example.com/long" }),
             },
           ],
@@ -430,7 +430,7 @@ test("fetch_source rehydrates materials via observe on crash recovery replay", a
           toolCalls: [
             {
               id: "fetch-1",
-              name: "fetch_source_1",
+              name: "fetch_url",
               arguments: JSON.stringify({ url: "https://example.com/replay" }),
             },
           ],
@@ -466,7 +466,7 @@ test("fetch_source rehydrates materials via observe on crash recovery replay", a
   expect(fetchCalls).toBe(1);
 
   // Second run resumes with a fresh ContentReactAgent instance and same TaskStore.
-  // fetch_source_1 is replayed from checkpoint (fetchCalls stays 1) and must rehydrate materials!
+  // fetch_url is replayed from checkpoint (fetchCalls stays 1) and must rehydrate materials!
   let secondRunTurns = 0;
   let locatedEnglishExcerpt = "";
   const resumedModel: ChatClient = {
@@ -483,7 +483,7 @@ test("fetch_source rehydrates materials via observe on crash recovery replay", a
           toolCalls: [
             {
               id: "fetch-1",
-              name: "fetch_source_1",
+              name: "fetch_url",
               arguments: JSON.stringify({ url: "https://example.com/replay" }),
             },
           ],

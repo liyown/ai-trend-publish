@@ -8,8 +8,7 @@ import type {
   ContentPlan,
   KnowledgeBase,
   KnowledgeDocument,
-  SourceCollection,
-  SourceItem,
+  Source,
   StoredContentPackage,
   StoredPublication,
   StoredReviewRequest,
@@ -28,8 +27,7 @@ import {
   knowledgeDocuments,
   publications,
   reviewRequests,
-  sourceCollections,
-  sourceItems,
+  sources,
   writingStyles,
 } from "./schema.ts";
 
@@ -69,74 +67,21 @@ export function toKnowledgeBase(
   });
 }
 
-export function toSourceCollection(
-  row: typeof sourceCollections.$inferSelect,
-  items: Array<typeof sourceItems.$inferSelect>,
-): SourceCollection {
+export function toSource(row: typeof sources.$inferSelect): Source {
   return structuredClone({
     id: row.id,
     name: row.name,
     enabled: row.enabled,
-    sources: items.map((item): SourceItem => {
-      const config = (item.config ?? {}) as Record<string, unknown>;
-      if (item.kind === "url") {
-        return {
-          id: item.id,
-          kind: "url",
-          enabled: item.enabled,
-          ...(item.title ? { title: item.title } : {}),
-          url: item.url ?? "",
-          ...(typeof config.preferredFetcher === "string" && config.preferredFetcher
-            ? { preferredFetcher: config.preferredFetcher }
-            : {}),
-        };
-      }
-      if (item.kind === "feed") {
-        return {
-          id: item.id,
-          kind: "feed",
-          enabled: item.enabled,
-          ...(item.title ? { title: item.title } : {}),
-          feedType: (typeof config.feedType === "string" ? config.feedType : "rss") as Extract<
-            SourceItem,
-            { kind: "feed" }
-          >["feedType"],
-          target: typeof config.target === "string" ? config.target : "",
-          ...(typeof config.limit === "number" ? { limit: config.limit } : {}),
-          ...(typeof config.timeRange === "string"
-            ? {
-                timeRange: config.timeRange as Extract<SourceItem, { kind: "feed" }>["timeRange"],
-              }
-            : {}),
-        };
-      }
-      return {
-        id: item.id,
-        kind: "query",
-        enabled: item.enabled,
-        ...(item.title ? { title: item.title } : {}),
-        query: item.query ?? "",
-        ...(typeof config.timeRange === "string"
-          ? {
-              timeRange: config.timeRange as Extract<SourceItem, { kind: "query" }>["timeRange"],
-            }
-          : {}),
-        ...(typeof config.language === "string" && config.language
-          ? { language: config.language }
-          : {}),
-        ...(Array.isArray(config.includeDomains) && config.includeDomains.length > 0
-          ? {
-              includeDomains: config.includeDomains.filter(
-                (d): d is string => typeof d === "string",
-              ),
-            }
-          : {}),
-      };
-    }),
+    kind: row.kind,
+    tags: row.tags ?? [],
+    priorityWeight: Number((row.priorityWeight / 1000).toFixed(2)),
+    config: row.config,
+    ...(row.filters ? { filters: row.filters } : {}),
+    ...(row.health ? { health: row.health } : {}),
     revision: row.revision,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
-  });
+  }) as Source;
 }
 
 export function toContentPlan(row: typeof contentPlans.$inferSelect): ContentPlan {
@@ -146,9 +91,10 @@ export function toContentPlan(row: typeof contentPlans.$inferSelect): ContentPla
     enabled: row.enabled,
     identityId: row.identityId,
     knowledgeBaseIds: row.knowledgeBaseIds,
-    sourceCollectionIds: row.sourceCollectionIds,
+    sourceIds: row.sourceIds ?? [],
+    sourceTags: row.sourceTags ?? [],
+    emptySignalPolicy: row.emptySignalPolicy ?? "skip",
     connections: row.connections,
-    ...(row.researchConnections ? { researchConnections: row.researchConnections } : {}),
     ...(row.agent ? { agent: row.agent } : {}),
     publishing: row.publishing,
     revision: row.revision,

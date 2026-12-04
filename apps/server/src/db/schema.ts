@@ -17,6 +17,7 @@ import type {
   ChatTurnRecord,
   ContentPackage,
   ContentPlan,
+  EmptySignalPolicy,
   ExtensionAccountSlot,
   ExtensionCaptureResult,
   ExtensionCaptureStatus,
@@ -33,6 +34,10 @@ import type {
   RunActivity,
   RunRecord,
   RunSession,
+  SourceFilters,
+  SourceHealth,
+  SourceKind,
+  SourceSignalOrigin,
   WorkspaceJson,
   WritingStyleRules,
   WritingStyleSelection,
@@ -118,37 +123,54 @@ export const knowledgeDocuments = sqliteTable(
   ],
 );
 
-export const sourceCollections = sqliteTable(
-  "source_collections",
+export const sources = sqliteTable(
+  "sources",
   {
     id: text("id").primaryKey(),
     name: text("name").notNull(),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    kind: text("kind").$type<SourceKind>().notNull(),
+    tags: text("tags", { mode: "json" }).$type<string[]>().notNull(),
+    priorityWeight: integer("priority_weight_milli").notNull().default(1000),
+    config: text("config", { mode: "json" }).$type<Record<string, WorkspaceJson>>().notNull(),
+    filters: text("filters", { mode: "json" }).$type<SourceFilters>(),
+    health: text("health", { mode: "json" }).$type<SourceHealth>(),
     revision: integer("revision").notNull(),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
-  (table) => [index("idx_source_collections_updated").on(table.updatedAt)],
+  (table) => [
+    index("idx_sources_updated").on(table.updatedAt),
+    index("idx_sources_kind").on(table.kind),
+  ],
 );
 
-export const sourceItems = sqliteTable(
-  "source_items",
+export const sourceSignals = sqliteTable(
+  "source_signals",
   {
-    id: text("id").notNull(),
-    collectionId: text("collection_id")
+    id: text("id").primaryKey(),
+    sourceId: text("source_id")
       .notNull()
-      .references(() => sourceCollections.id, { onDelete: "cascade" }),
-    position: integer("position").notNull(),
-    kind: text("kind").$type<"url" | "query" | "feed">().notNull(),
-    title: text("title"),
-    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
-    url: text("url"),
-    query: text("query"),
-    config: text("config", { mode: "json" }).$type<Record<string, WorkspaceJson>>(),
+      .references(() => sources.id, { onDelete: "cascade" }),
+    sourceName: text("source_name").notNull(),
+    url: text("url").notNull(),
+    canonicalUrl: text("canonical_url").notNull(),
+    urlHash: text("url_hash").notNull(),
+    title: text("title").notNull(),
+    snippet: text("snippet"),
+    content: text("content"),
+    author: text("author"),
+    publishedAt: text("published_at"),
+    score: integer("score"),
+    mediaType: text("media_type").$type<"webpage" | "document" | "video" | "audio">(),
+    origin: text("origin").$type<SourceSignalOrigin>().notNull(),
+    embedding: text("embedding", { mode: "json" }).$type<number[]>(),
+    fetchedAt: text("fetched_at").notNull(),
+    consumedAt: text("consumed_at"),
   },
   (table) => [
-    primaryKey({ columns: [table.collectionId, table.id] }),
-    index("idx_source_items_collection").on(table.collectionId, table.position),
+    uniqueIndex("uq_source_signals_source_url").on(table.sourceId, table.urlHash),
+    index("idx_source_signals_source_fetched").on(table.sourceId, table.fetchedAt),
   ],
 );
 
@@ -160,13 +182,13 @@ export const contentPlans = sqliteTable(
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
     identityId: text("identity_id").notNull(),
     knowledgeBaseIds: text("knowledge_base_ids", { mode: "json" }).$type<string[]>().notNull(),
-    sourceCollectionIds: text("source_collection_ids", { mode: "json" })
-      .$type<string[]>()
-      .notNull(),
+    sourceIds: text("source_ids", { mode: "json" }).$type<string[]>().notNull(),
+    sourceTags: text("source_tags", { mode: "json" }).$type<string[]>().notNull(),
+    emptySignalPolicy: text("empty_signal_policy")
+      .$type<EmptySignalPolicy>()
+      .notNull()
+      .default("skip"),
     connections: text("connections", { mode: "json" }).$type<Record<string, string>>().notNull(),
-    researchConnections: text("research_connections", { mode: "json" }).$type<
-      ContentPlan["researchConnections"]
-    >(),
     agent: text("agent", { mode: "json" }).$type<ContentPlan["agent"]>(),
     publishing: text("publishing", { mode: "json" }).$type<ContentPlan["publishing"]>().notNull(),
     revision: integer("revision").notNull(),
@@ -612,6 +634,7 @@ export const consumedSources = sqliteTable(
     urlHash: text("url_hash").notNull(),
     canonicalUrl: text("canonical_url").notNull(),
     title: text("title"),
+    embedding: text("embedding", { mode: "json" }).$type<number[]>(),
     jobId: text("job_id").notNull(),
     packageId: text("package_id").notNull(),
     consumedAt: text("consumed_at").notNull(),

@@ -49,6 +49,16 @@ test("readRelayCredential treats a truncated file as absent", () => {
   expect(clearRelayCredential()).toBe(false);
 });
 
+test("readRelayCredential rejects wrongly typed fields instead of crashing later", () => {
+  writeFileSync(
+    relayCredentialPath(),
+    JSON.stringify({ token: "a.b.c", expiresAt: 12345, refreshToken: 7, product: "trendpublish" }),
+  );
+  const stored = readRelayCredential();
+  expect(stored).toMatchObject({ token: "a.b.c", expiresAt: "", refreshToken: undefined });
+  expect(() => inspectRelayCredential(stored!)).not.toThrow();
+});
+
 test("inspectRelayCredential flags expired and non-live subscriptions", () => {
   const now = Date.parse("2026-12-04T00:00:00.000Z");
   expect(inspectRelayCredential(credential, now)).toMatchObject({ expired: false, entitled: true });

@@ -112,7 +112,7 @@ test("daemon logs sanitizes the line count", async () => {
   expect(stderr.join("")).toContain("无效的行数");
 
   await runCommand(["daemon", "logs", "-3"], { daemonLogs });
-  expect(daemonLogs).toHaveBeenLastCalledWith(1);
+  expect(daemonLogs).toHaveBeenLastCalledWith(50);
 
   await runCommand(["daemon", "logs", "120"], { daemonLogs });
   expect(daemonLogs).toHaveBeenLastCalledWith(120);
@@ -170,6 +170,35 @@ test("service install fails with instructions when registration is not possible"
   expect(await runCommand(["service", "install"], { daemonStart, serviceInstall })).toBe(1);
   expect(stderr.join("")).toContain("systemd 用户会话不可用");
   expect(output()).toContain("systemctl --user enable --now");
+});
+
+test("service install does not start a daemon on platforms without autostart support", async () => {
+  const daemonStart = vi.fn().mockResolvedValue("started");
+  const serviceInstall = vi.fn().mockResolvedValue({
+    platform: "unsupported",
+    installed: false,
+    detail: "当前平台（win32）不支持自动注册开机自启。",
+    instructions: ["请手动将 `trendpublish daemon start` 加入系统启动项。"],
+  });
+  const code = await runCommand(["service", "install"], {
+    daemonStart,
+    serviceInstall,
+    servicePlatform: () => "unsupported",
+  });
+  expect(code).toBe(1);
+  expect(daemonStart).not.toHaveBeenCalled();
+  expect(output()).toContain("trendpublish daemon start");
+});
+
+test("service uninstall reports a partial removal", async () => {
+  const serviceUninstall = vi.fn().mockResolvedValue({
+    platform: "launchd",
+    removed: true,
+    file: "/tmp/a.plist",
+    detail: "已删除 /tmp/a.plist，但卸载服务失败：Operation not permitted",
+  });
+  expect(await runCommand(["service", "uninstall"], { serviceUninstall })).toBe(1);
+  expect(stderr.join("")).toContain("Operation not permitted");
 });
 
 test("service uninstall is idempotent", async () => {

@@ -98,8 +98,10 @@ async function requestJson(
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(`${label}：网络请求失败（${reason}），请检查网络连接后重试。`);
   }
-  // Error bodies are not always JSON (gateway HTML, empty 502s, ...).
-  const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  // Error bodies are not always JSON (gateway HTML, empty 502s, a bare `null`, ...).
+  const parsed: unknown = await response.json().catch(() => undefined);
+  const data =
+    parsed !== null && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
   return { ok: response.ok, status: response.status, data };
 }
 

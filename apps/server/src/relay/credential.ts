@@ -30,7 +30,9 @@ export interface RelayCredentialSummary {
 const LIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing", "canceling", "past_due"]);
 
 function stateDir(): string {
-  return process.env.TRENDPUBLISH_HOME?.trim() || path.join(homedir(), ".trendpublish");
+  const override = process.env.TRENDPUBLISH_HOME?.trim();
+  // Absolute, like the CLI's own state directory, so the CLI and the server never disagree.
+  return override ? path.resolve(override) : path.join(homedir(), ".trendpublish");
 }
 
 export function relayCredentialPath(): string {
@@ -45,8 +47,8 @@ export function readRelayCredential(): RelayCredential | null {
     if (typeof parsed.token !== "string" || !parsed.token) return null;
     return {
       token: parsed.token,
-      refreshToken: parsed.refreshToken,
-      expiresAt: parsed.expiresAt ?? "",
+      refreshToken: typeof parsed.refreshToken === "string" ? parsed.refreshToken : undefined,
+      expiresAt: typeof parsed.expiresAt === "string" ? parsed.expiresAt : "",
       product: parsed.product ?? "trendpublish",
       plan: typeof parsed.plan === "string" ? parsed.plan : undefined,
       status: typeof parsed.status === "string" ? parsed.status : undefined,

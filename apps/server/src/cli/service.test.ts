@@ -67,7 +67,7 @@ test("buildLaunchdPlist escapes XML metacharacters in every interpolated value",
 test("buildSystemdUnit quotes arguments and doubles percent specifiers", () => {
   const unit = buildSystemdUnit({
     entry: { program: "/usr/local/bin/node", args: ["/opt/my apps/100%/cli.js"] },
-    env: { TRENDPUBLISH_HOME: '/home/o"neil/.trendpublish' },
+    env: { TRENDPUBLISH_HOME: '/home/o"neil/.trendpublish', PATH: "/opt/100%/bin" },
   });
 
   expect(unit).toContain(
@@ -77,6 +77,7 @@ test("buildSystemdUnit quotes arguments and doubles percent specifiers", () => {
     'ExecStop="/usr/local/bin/node" "/opt/my apps/100%%/cli.js" "daemon" "stop"',
   );
   expect(unit).toContain('Environment="TRENDPUBLISH_HOME=/home/o\\"neil/.trendpublish"');
+  expect(unit).toContain('Environment="PATH=/opt/100%%/bin"');
   expect(unit).toContain("WantedBy=default.target");
 });
 
@@ -172,6 +173,48 @@ test("serviceUninstall removes an existing registration and is idempotent", asyn
 
   const second = await serviceUninstall({ platform: "darwin", homeDir: home, uid: 501, run });
   expect(second.removed).toBe(false);
+});
+
+test("serviceUninstall flags a real unload failure but ignores a stale file", async () => {
+  const failing = recorder({
+    bootout: { code: 1, stdout: "", stderr: "Operation not permitted" },
+  });
+  await serviceInstall({
+    platform: "darwin",
+    homeDir: home,
+    uid: 501,
+    entry,
+    env,
+    run: failing.run,
+  });
+  const failed = await serviceUninstall({
+    platform: "darwin",
+    homeDir: home,
+    uid: 501,
+    run: failing.run,
+  });
+  expect(failed).toMatchObject({ removed: true });
+  expect(failed.detail).toContain("Operation not permitted");
+
+  const stale = recorder({
+    bootout: { code: 3, stdout: "", stderr: "Boot-out failed: 3: No such process" },
+  });
+  await serviceInstall({
+    platform: "darwin",
+    homeDir: home,
+    uid: 501,
+    entry,
+    env,
+    run: stale.run,
+  });
+  const benign = await serviceUninstall({
+    platform: "darwin",
+    homeDir: home,
+    uid: 501,
+    run: stale.run,
+  });
+  expect(benign.removed).toBe(true);
+  expect(benign.detail).toBeUndefined();
 });
 
 test("serviceUninstall disables the systemd unit before deleting it", async () => {

@@ -196,6 +196,7 @@ describe("daemonStart and daemonRestart", () => {
       cwd: process.env.TRENDPUBLISH_HOME,
       autorestart: true,
       max_restarts: 10,
+      kill_timeout: 10_000,
     });
   });
 
@@ -430,6 +431,70 @@ describe("daemonStart and daemonRestart", () => {
     expect(calls).toEqual(["connect", "describe", "disconnect"]);
   });
 
+  test("refuses to start when a healthy server already answers on the port", async () => {
+    // e.g. `trendpublish start` in a foreground terminal: pm2's child would die on EADDRINUSE
+    // while the foreground server keeps answering the health check.
+    const { client, calls } = createMockPm2();
+
+    await expect(
+      daemonStart({
+        pm2: client,
+        entry,
+        isReachable: async () => true,
+        isPortInUse: async () => true,
+        delay: async () => {},
+      }),
+    ).rejects.toThrow(/已有健康的 TrendPublish 服务在运行/);
+
+    expect(calls).toEqual(["connect", "describe", "disconnect"]);
+  });
+
+  test("reports the port conflict instead of restarting a stopped registration", async () => {
+    const { client, calls } = createMockPm2({
+      describe: async () => {
+        calls.push("describe");
+        return [{ name: CLI_PROCESS_NAME, pm2_env: { status: "stopped" } }];
+      },
+    });
+
+    await expect(
+      daemonStart({
+        pm2: client,
+        entry,
+        isReachable: async () => false,
+        isPortInUse: async () => true,
+        delay: async () => {},
+      }),
+    ).rejects.toThrow(/已被其他进程占用/);
+
+    expect(calls).toEqual(["connect", "describe", "disconnect"]);
+  });
+
+  test("does not escalate a transient stopped status to a daemon restart", async () => {
+    let polls = 0;
+    const { client, calls } = createMockPm2({
+      describe: async () => {
+        calls.push("describe");
+        polls += 1;
+        return [
+          polls === 1 ? { name: CLI_PROCESS_NAME, pm2_env: { status: "stopped" } } : onlineProcess,
+        ];
+      },
+    });
+
+    const result = await daemonStart({
+      pm2: client,
+      entry,
+      isReachable: async () => true,
+      isPortInUse: async () => false,
+      delay: async () => {},
+    });
+
+    expect(result).toBe("started");
+    expect(calls).not.toContain("killDaemon");
+    expect(calls).not.toContain("list");
+  });
+
   test("reports a friendly error when pm2 cannot be reached", async () => {
     const { client } = createMockPm2({
       connect: async () => {
@@ -464,7 +529,7 @@ describe("daemonStart and daemonRestart", () => {
 
 describe("daemonStop and daemonDelete", () => {
   test("stop is a no-op when nothing is registered or already stopped", async () => {
-    const { client, calls } = createMockPm2();
+    const { client } = createMockPm2();
     expect(await daemonStop({ pm2: client })).toBe(false);
 
     const stopped = createMockPm2({
@@ -503,6 +568,26 @@ describe("daemonStop and daemonDelete", () => {
     expect(await daemonStop({ pm2: client })).toBe(false);
   });
 
+  test("still attempts to stop when the state cannot be read", async () => {
+    const { client, calls } = createMockPm2({
+      describe: async () => {
+        throw new Error("daemon socket closed");
+      },
+    });
+    expect(await daemonStop({ pm2: client })).toBe(true);
+    expect(calls).toContain("stop");
+
+    const missing = createMockPm2({
+      describe: async () => {
+        throw new Error("daemon socket closed");
+      },
+      stop: async () => {
+        throw new Error("process or namespace not found");
+      },
+    });
+    expect(await daemonStop({ pm2: missing.client })).toBe(false);
+  });
+
   test("rethrow unexpected pm2 failures", async () => {
     const { client } = createMockPm2({
       describe: async () => [onlineProcess],
@@ -511,6 +596,15 @@ describe("daemonStop and daemonDelete", () => {
       },
     });
     await expect(daemonStop({ pm2: client })).rejects.toThrow(/EACCES/);
+
+    // "Script not found" is a different failure and must not be mistaken for "not registered".
+    const scriptMissing = createMockPm2({
+      describe: async () => [onlineProcess],
+      stop: async () => {
+        throw new Error("Script not found: /tmp/cli.js");
+      },
+    });
+    await expect(daemonStop({ pm2: scriptMissing.client })).rejects.toThrow(/Script not found/);
   });
 });
 
@@ -540,6 +634,22 @@ describe("daemonStatus", () => {
     });
     expect(status!.uptime).toBeGreaterThanOrEqual(60_000);
     expect(status!.uptime).toBeLessThan(120_000);
+  });
+
+  test("omits uptime for a stopped process (pm2 keeps the old start timestamp)", async () => {
+    const { client } = createMockPm2({
+      describe: async () => [
+        {
+          name: CLI_PROCESS_NAME,
+          pid: 4242,
+          pm2_env: { status: "stopped", pm_uptime: Date.now() - 3_600_000 },
+        },
+      ],
+    });
+    expect(await daemonStatus({ pm2: client })).toMatchObject({
+      status: "stopped",
+      uptime: undefined,
+    });
   });
 
   test("survives a describe failure", async () => {
@@ -610,7 +720,7 @@ describe("daemonLogs", () => {
     expect(await daemonLogs(1)).toBe("out-499\nboom-2");
   });
 
-  test("drops the partial first line when reading from the middle of a large file", async () => {
+  test("keeps complete lines when a line is longer than the read window", async () => {
     const pm2Home = tempDir("tp-pm2-home-");
     process.env.PM2_HOME = pm2Home;
     const logDir = path.join(pm2Home, "logs");
@@ -619,9 +729,30 @@ describe("daemonLogs", () => {
     const lines = Array.from({ length: 20 }, (_, index) => `${long}-${index}`);
     writeFileSync(path.join(logDir, `${CLI_PROCESS_NAME}-out.log`), lines.join("\n"));
 
-    // 2 lines * 1024 bytes only covers the last line, so the first chunk must be discarded.
+    // 2 lines * 1024 bytes only covers the last line, so the window has to grow to fit two.
     const text = await daemonLogs(2);
-    expect(text.split("\n")).toEqual([`${long}-19`]);
+    expect(text.split("\n")).toEqual([`${long}-18`, `${long}-19`]);
+  });
+
+  test("keeps the last line when the window starts exactly on a line boundary", async () => {
+    const pm2Home = tempDir("tp-pm2-home-");
+    process.env.PM2_HOME = pm2Home;
+    const logDir = path.join(pm2Home, "logs");
+    mkdirSync(logDir, { recursive: true });
+    const exact = "y".repeat(1_023);
+    writeFileSync(path.join(logDir, `${CLI_PROCESS_NAME}-out.log`), `first-line\n${exact}\n`);
+
+    expect(await daemonLogs(1)).toBe(exact);
+  });
+
+  test("reports an existing but blank log instead of claiming no log file", async () => {
+    const pm2Home = tempDir("tp-pm2-home-");
+    process.env.PM2_HOME = pm2Home;
+    const logDir = path.join(pm2Home, "logs");
+    mkdirSync(logDir, { recursive: true });
+    writeFileSync(path.join(logDir, `${CLI_PROCESS_NAME}-out.log`), "only\n\n\n");
+
+    expect(await daemonLogs(2)).toBe("日志为空（没有可显示的内容）。");
   });
 
   test("explains when no log files exist", async () => {

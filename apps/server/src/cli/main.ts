@@ -33,7 +33,7 @@ import {
   isServerReachable,
   normalizeLogLines,
 } from "./daemon.ts";
-import { serviceInstall, serviceUninstall } from "./service.ts";
+import { resolveServicePlatform, serviceInstall, serviceUninstall } from "./service.ts";
 
 const out = (text: string): void => {
   process.stdout.write(`${text}\n`);
@@ -191,15 +191,13 @@ async function acquireOAuthCode(
   port: number,
   expectedState: string,
   authorizeUrl: string,
-): Promise<{ code: string; viaRunningServer: boolean }> {
+): Promise<string> {
   try {
-    const code = await waitForLoopbackCode(port, expectedState, authorizeUrl);
-    return { code, viaRunningServer: false };
+    return await waitForLoopbackCode(port, expectedState, authorizeUrl);
   } catch (error) {
     const errno = (error as NodeJS.ErrnoException | null)?.code;
     if (errno !== "EADDRINUSE") throw error;
-    const code = await waitForRunningServerCallback(port, expectedState, authorizeUrl);
-    return { code, viaRunningServer: true };
+    return waitForRunningServerCallback(port, expectedState, authorizeUrl);
   }
 }
 
@@ -239,6 +237,7 @@ export interface RunCommandDeps {
   daemonLogs?: typeof daemonLogs;
   serviceInstall?: typeof serviceInstall;
   serviceUninstall?: typeof serviceUninstall;
+  servicePlatform?: typeof resolveServicePlatform;
   openBrowser?: (url: string) => void;
 }
 
@@ -253,6 +252,7 @@ export async function runCommand(argv: string[], deps: RunCommandDeps = {}): Pro
   const readDaemonLogs = deps.daemonLogs ?? daemonLogs;
   const installService = deps.serviceInstall ?? serviceInstall;
   const uninstallService = deps.serviceUninstall ?? serviceUninstall;
+  const servicePlatform = deps.servicePlatform ?? resolveServicePlatform;
 
   switch (command) {
     case "init": {
@@ -292,7 +292,7 @@ export async function runCommand(argv: string[], deps: RunCommandDeps = {}): Pro
         state,
       });
       out("正在打开浏览器登录 becomeopc…");
-      const { code, viaRunningServer } = await acquireOAuthCode(CLI_PORT, state, authorizeUrl);
+      const code = await acquireOAuthCode(CLI_PORT, state, authorizeUrl);
       const tokens = await exchangeCode({ issuer, redirectUri, code, verifier: pkce.verifier });
       const entitlement = await fetchEntitlement({ issuer, accessToken: tokens.access_token });
       writeRelayCredential({
@@ -305,9 +305,10 @@ export async function runCommand(argv: string[], deps: RunCommandDeps = {}): Pro
         periodEnd: entitlement.period_end,
         trialEnd: entitlement.trial_end,
       });
-      if (viaRunningServer) {
-        await notifyRunningServerRelaySync(CLI_PORT);
-      }
+      // The running server must pick up the new token now rather than at its next 6-hour sync.
+      // On macOS the loopback listener wins over the server's wildcard bind, so this cannot be
+      // conditional on the callback having been delegated. A missing server simply fails fast.
+      await notifyRunningServerRelaySync(CLI_PORT);
       out(
         `已登录，relay 凭证已保存（${entitlement.plan || "未知套餐"}，到期 ${formatExpiry(entitlement.expires_at)}）`,
       );
@@ -406,14 +407,11 @@ export async function runCommand(argv: string[], deps: RunCommandDeps = {}): Pro
         case "logs": {
           const raw = rest[1];
           const requested = raw === undefined ? DEFAULT_LOG_LINES : Number(raw);
-          if (raw !== undefined && (!Number.isFinite(requested) || requested < 1)) {
+          const valid = Number.isFinite(requested) && requested >= 1;
+          if (raw !== undefined && !valid) {
             err(`无效的行数 "${raw}"，已改用默认 ${DEFAULT_LOG_LINES} 行。`);
           }
-          out(
-            await readDaemonLogs(
-              normalizeLogLines(raw === undefined ? DEFAULT_LOG_LINES : requested),
-            ),
-          );
+          out(await readDaemonLogs(valid ? normalizeLogLines(requested) : DEFAULT_LOG_LINES));
           return 0;
         }
         default:
@@ -425,7 +423,8 @@ export async function runCommand(argv: string[], deps: RunCommandDeps = {}): Pro
     case "service": {
       const sub = rest[0];
       if (sub === "install") {
-        await startDaemon();
+        // Start first so the autostart entry's own `daemon start` (launchd runs it on load) is a no-op.
+        if (servicePlatform() !== "unsupported") await startDaemon();
         const result = await installService();
         if (result.installed) {
           out(`已注册开机自启（${result.file}）`);
@@ -437,6 +436,15 @@ export async function runCommand(argv: string[], deps: RunCommandDeps = {}): Pro
       }
       if (sub === "uninstall") {
         const result = await uninstallService();
+        if (result.detail) {
+          out(result.removed ? `已移除开机自启（${result.file}）` : "未注册开机自启，无需移除");
+          err(result.detail);
+          return 1;
+        }
+        if (result.platform === "unsupported") {
+          out("当前平台不支持开机自启，无需移除");
+          return 0;
+        }
         out(result.removed ? `已移除开机自启（${result.file}）` : "未注册开机自启，无需移除");
         return 0;
       }

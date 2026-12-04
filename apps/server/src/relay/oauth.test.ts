@@ -145,3 +145,22 @@ test("every OAuth request carries a timeout signal", async () => {
   );
   expect(signal).toBeInstanceOf(AbortSignal);
 });
+
+test("a JSON null body is reported as a failed request, not as a TypeError", async () => {
+  const nullFetch = ((url: string | URL) =>
+    new Response("null", {
+      status: String(url).includes("/entitlement") ? 500 : 200,
+      headers: { "content-type": "application/json" },
+    })) as typeof fetch;
+  const options = {
+    issuer: "https://becomeopc.com/auth",
+    redirectUri: "http://127.0.0.1:53683/callback",
+    code: "code-1",
+    verifier: "ver-1",
+  };
+
+  await expect(exchangeCode(options, nullFetch)).rejects.toThrow("令牌交换失败：HTTP 200");
+  await expect(
+    fetchEntitlement({ issuer: options.issuer, accessToken: "acc" }, nullFetch),
+  ).rejects.toThrow("获取 entitlement 失败：HTTP 500");
+});

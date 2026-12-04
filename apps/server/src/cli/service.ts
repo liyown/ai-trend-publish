@@ -50,6 +50,8 @@ export interface ServiceUninstallResult {
   platform: ServicePlatform;
   removed: boolean;
   file?: string;
+  /** Set when the registration was removed only partially (e.g. the service is still loaded). */
+  detail?: string;
 }
 
 const execFileAsync = promisify(execFile);
@@ -68,7 +70,7 @@ async function defaultRun(command: string, args: string[]): Promise<CommandResul
   }
 }
 
-function resolvePlatform(deps: ServiceDeps): ServicePlatform {
+export function resolveServicePlatform(deps: ServiceDeps = {}): ServicePlatform {
   const platform = deps.platform ?? process.platform;
   if (platform === "darwin") return "launchd";
   if (platform === "linux") return "systemd";
@@ -111,10 +113,6 @@ function escapeXml(value: string): string {
 /** Quotes one ExecStart/ExecStop argument for a systemd unit (`%` is a specifier prefix). */
 function systemdQuote(value: string): string {
   return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%")}"`;
-}
-
-function systemdEnvValue(value: string): string {
-  return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
 }
 
 export function launchdPlistPath(home: string): string {
@@ -172,8 +170,9 @@ export function buildSystemdUnit(options: {
   const command = [options.entry.program, ...options.entry.args, "daemon"];
   const execStart = [...command, "start"].map(systemdQuote).join(" ");
   const execStop = [...command, "stop"].map(systemdQuote).join(" ");
+  // Specifiers (`%h`, `%n`, ...) are expanded in Environment= too, so `%` must be doubled as well.
   const environment = Object.entries(options.env)
-    .map(([key, value]) => `Environment="${systemdEnvValue(key)}=${systemdEnvValue(value)}"`)
+    .map(([key, value]) => `Environment=${systemdQuote(`${key}=${value}`)}`)
     .join("\n");
   return `[Unit]
 Description=TrendPublish background service
@@ -194,7 +193,7 @@ WantedBy=default.target
 }
 
 export async function serviceInstall(deps: ServiceDeps = {}): Promise<ServiceInstallResult> {
-  const platform = resolvePlatform(deps);
+  const platform = resolveServicePlatform(deps);
   if (platform === "unsupported") {
     return {
       platform,
@@ -212,22 +211,36 @@ export async function serviceInstall(deps: ServiceDeps = {}): Promise<ServiceIns
 }
 
 export async function serviceUninstall(deps: ServiceDeps = {}): Promise<ServiceUninstallResult> {
-  const platform = resolvePlatform(deps);
+  const platform = resolveServicePlatform(deps);
   if (platform === "unsupported") return { platform, removed: false };
   const home = resolveHome(deps);
   const run = resolveRun(deps);
   const file = platform === "launchd" ? launchdPlistPath(home) : systemdUnitPath(home);
   const existed = existsSync(file);
 
+  let unloaded: CommandResult;
   if (platform === "launchd") {
     const domain = `gui/${deps.uid ?? process.getuid?.() ?? 0}`;
-    await run("launchctl", ["bootout", `${domain}/${LAUNCHD_LABEL}`]);
+    unloaded = await run("launchctl", ["bootout", `${domain}/${LAUNCHD_LABEL}`]);
   } else {
-    await run("systemctl", ["--user", "disable", "--now", SYSTEMD_UNIT_NAME]);
+    unloaded = await run("systemctl", ["--user", "disable", "--now", SYSTEMD_UNIT_NAME]);
   }
   rmSync(file, { force: true });
   if (platform === "systemd") await run("systemctl", ["--user", "daemon-reload"]);
-  return { platform, removed: existed, file };
+
+  // Only flag a real failure: "nothing was loaded" is the normal answer for a stale file.
+  const failed =
+    unloaded.code !== 0 &&
+    !/no such process|not find|not loaded|does not exist/i.test(unloaded.stderr);
+  return {
+    platform,
+    removed: existed,
+    file,
+    detail:
+      existed && failed
+        ? `已删除 ${file}，但卸载服务失败：${unloaded.stderr.trim() || `退出码 ${unloaded.code}`}`
+        : undefined,
+  };
 }
 
 async function installLaunchd(context: {

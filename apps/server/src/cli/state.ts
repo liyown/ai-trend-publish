@@ -74,11 +74,12 @@ export function initConfig(): CliConfig {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   }
 
-  // Another invocation created the file first: adopt its config once its write is visible.
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  // Another invocation created the file first: adopt its config once its write is visible. The
+  // generous window matters on filesystems without hard links, where the winner writes in place.
+  for (let attempt = 0; attempt < 10; attempt += 1) {
     const raced = readConfig();
     if (raced) return raced;
-    sleepSync(30);
+    sleepSync(50);
   }
 
   // Unreadable leftover (truncated write, hand edit): keep a copy instead of destroying the only one.
@@ -88,7 +89,16 @@ export function initConfig(): CliConfig {
       `警告：${file} 内容无效，已备份为 ${quarantined}，并重新生成配置（旧 API key 将失效）。\n`,
     );
   }
-  writeFileSync(file, payload, { mode: 0o600 });
+  try {
+    writeFileSync(file, payload, { flag: "wx", mode: 0o600 });
+    return config;
+  } catch (error) {
+    // Someone published between the quarantine and this write: keep their key.
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    const raced = readConfig();
+    if (raced) return raced;
+    writeFileSync(file, payload, { mode: 0o600 });
+  }
   try {
     chmodSync(file, 0o600);
   } catch {
@@ -99,7 +109,7 @@ export function initConfig(): CliConfig {
 
 /**
  * Publishes a complete config file without ever exposing a partial one, failing with EEXIST when
- * another process got there first. Concurrent CLI invocations must never end up with different keys.
+ * another process got there first, so concurrent CLI invocations converge on a single key.
  */
 function publishConfig(file: string, payload: string): void {
   const temp = `${file}.${process.pid}.tmp`;
@@ -129,7 +139,7 @@ function sleepSync(ms: number): void {
 /** Moves an unparseable config aside so a regenerated key never destroys the only copy. */
 function quarantineCorruptConfig(file: string): string | null {
   if (!existsSync(file)) return null;
-  const backup = `${file}.corrupt-${Date.now()}`;
+  const backup = `${file}.corrupt-${process.pid}-${Date.now()}`;
   try {
     renameSync(file, backup);
     return backup;

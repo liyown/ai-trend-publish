@@ -13,6 +13,8 @@ const READY_TIMEOUT_MS = 8_000;
 const HEALTH_REQUEST_TIMEOUT_MS = 1_500;
 const RECONNECT_ATTEMPTS = 5;
 const RECONNECT_DELAY_MS = 300;
+/** Must exceed the server's own graceful-shutdown budget; pm2 SIGKILLs after `kill_timeout` (1.6s by default). */
+const PM2_KILL_TIMEOUT_MS = 10_000;
 export const DEFAULT_LOG_LINES = 50;
 export const MAX_LOG_LINES = 5_000;
 /** Upper bound per log line when deciding how many bytes to read from the tail of a log file. */
@@ -185,8 +187,9 @@ function readProcessStatus(proc: Pm2ProcessDescription | undefined): string {
     : (proc.status ?? "unknown");
 }
 
+/** Matches pm2's own "nothing is registered under this name" errors for stop / delete by name. */
 function isMissingProcessError(error: unknown): boolean {
-  return /not found|does not exist/i.test(messageOf(error));
+  return /process (?:name|or namespace) not found/i.test(messageOf(error));
 }
 
 /** `describe` returns `[]` for unknown names, but a dying daemon can also reject: treat both as "absent". */
@@ -199,18 +202,44 @@ async function describeProcess(client: Pm2Client): Promise<Pm2ProcessDescription
   }
 }
 
-/** Environment handed to the pm2 process; only variables the daemon actually needs are forwarded. */
+/**
+ * Variables the daemon must agree with the invoking CLI on. pm2 merges its own environment into the
+ * child, so this is an explicit override rather than a whitelist.
+ */
 export function buildDaemonEnv(): Record<string, string> {
   const env: Record<string, string> = { TRENDPUBLISH_HOME: stateDir() };
   for (const key of [
     "TRENDPUBLISH_MIGRATIONS_DIR",
     "TRENDPUBLISH_DASHBOARD_DIR",
     "TRENDPUBLISH_BECOMEOPC_ISSUER",
+    "TRENDPUBLISH_MANAGED_RELAY_URL",
     "PM2_HOME",
   ]) {
     if (process.env[key]?.trim()) env[key] = process.env[key]!.trim();
   }
+  // The daemon's cwd is pinned below, so a source checkout can no longer find `dist/dashboard`
+  // by walking up from it; resolve the bundle explicitly from this file's location instead.
+  if (!env.TRENDPUBLISH_DASHBOARD_DIR) {
+    const repoDashboard = resolveRepoDashboardDir();
+    if (repoDashboard) env.TRENDPUBLISH_DASHBOARD_DIR = repoDashboard;
+  }
   return env;
+}
+
+function resolveRepoDashboardDir(startDir = here): string | null {
+  let dir = startDir;
+  for (let depth = 0; depth < 6; depth += 1) {
+    if (
+      existsSync(path.join(dir, "pnpm-workspace.yaml")) &&
+      existsSync(path.join(dir, "package.json"))
+    ) {
+      return path.join(dir, "dist", "dashboard");
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return null;
 }
 
 function buildStartOptions(
@@ -228,6 +257,8 @@ function buildStartOptions(
     cwd: stateDir(),
     autorestart: true,
     max_restarts: 10,
+    // Give SIGTERM enough time for the server's graceful shutdown instead of pm2's 1.6s SIGKILL.
+    kill_timeout: PM2_KILL_TIMEOUT_MS,
   };
 }
 
@@ -278,13 +309,19 @@ async function waitForDaemonReady(
   },
 ): Promise<"ready" | "errored" | "timeout"> {
   const attempts = Math.max(1, Math.ceil(deps.readyTimeoutMs / deps.pollIntervalMs));
+  let stoppedPolls = 0;
   for (let i = 0; i < attempts; i += 1) {
     const described = await describeProcess(client);
     const status = readProcessStatus(described[0]);
-    if (status === "errored" || status === "stopped") {
+    if (status === "errored") {
       return "errored";
     }
-    if (status === "online" && (await deps.isReachable(config))) {
+    if (status === "stopped") {
+      // pm2 can still report "stopped" for a moment right after a restart; one poll is not proof
+      // of failure, and escalating to a daemon restart on it would be destructive.
+      stoppedPolls += 1;
+      if (stoppedPolls >= 2) return "errored";
+    } else if (status === "online" && (await deps.isReachable(config))) {
       return "ready";
     }
     if (i < attempts - 1) {
@@ -370,15 +407,19 @@ export async function daemonStart(deps: DaemonControlDeps = {}): Promise<DaemonS
       return "already-running";
     }
 
-    // Fail fast instead of crash-looping pm2 when an unrelated process holds the port.
-    if (
-      registered.length === 0 &&
-      !(await isReachable(config)) &&
-      (await isPortInUse(config.port))
-    ) {
+    // Fail fast instead of crash-looping pm2 when the port is already taken by something pm2 does
+    // not run (a foreground `trendpublish start`, or an unrelated process). Without this the child
+    // dies on EADDRINUSE while the other server keeps answering the health check.
+    const registeredStatus = readProcessStatus(registered[0]);
+    const oursIsRunning = registeredStatus === "online" || registeredStatus === "launching";
+    if (!oursIsRunning && (await isPortInUse(config.port))) {
+      const reachable = await isReachable(config);
       throw new Error(
-        `端口 ${config.port} 已被其他进程占用，且无法使用当前 API key 访问。` +
-          `请先释放该端口（trendpublish doctor 可查看详情），再重新启动后台服务。`,
+        reachable
+          ? `端口 ${config.port} 已有健康的 TrendPublish 服务在运行（可能是前台运行的 trendpublish start），` +
+              "无需再启动后台服务；请先停止它。"
+          : `端口 ${config.port} 已被其他进程占用，且无法使用当前 API key 访问。` +
+              `请先释放该端口（trendpublish doctor 可查看详情），再重新启动后台服务。`,
       );
     }
 
@@ -401,8 +442,11 @@ export async function daemonStop(deps: DaemonControlDeps = {}): Promise<boolean>
   const client = deps.pm2 ?? defaultPm2Client;
   return withConnection(client, async () => {
     // pm2 treats "stop an already stopped process" as a success, so the state has to be read first.
-    const registered = await describeProcess(client);
-    if (registered.length === 0 || readProcessStatus(registered[0]) === "stopped") return false;
+    // A failed `describe` is not proof that nothing runs: fall through and let pm2 decide.
+    const described = await client.describe(CLI_PROCESS_NAME).catch(() => null);
+    if (described && (described.length === 0 || readProcessStatus(described[0]) === "stopped")) {
+      return false;
+    }
     try {
       await client.stop(CLI_PROCESS_NAME);
       return true;
@@ -439,12 +483,16 @@ export async function daemonStatus(deps: DaemonControlDeps = {}): Promise<Daemon
     if (described.length === 0) return null;
     const proc = described[0];
     const env = proc.pm2_env ?? {};
-    // pm2 reports `pm_uptime` as the start timestamp in ms.
+    const status = readProcessStatus(proc);
+    // pm2 reports `pm_uptime` as the start timestamp in ms and keeps it after the process stops.
     const startedAt = typeof env.pm_uptime === "number" ? env.pm_uptime : Number.NaN;
-    const uptime = Number.isFinite(startedAt) ? Math.max(0, Date.now() - startedAt) : undefined;
+    const uptime =
+      status === "online" && Number.isFinite(startedAt)
+        ? Math.max(0, Date.now() - startedAt)
+        : undefined;
     return {
       name: CLI_PROCESS_NAME,
-      status: readProcessStatus(proc),
+      status,
       pid: proc.pid,
       restarts: typeof env.restart_time === "number" ? env.restart_time : undefined,
       uptime,
@@ -459,23 +507,37 @@ export function normalizeLogLines(value: unknown): number {
   return Math.min(MAX_LOG_LINES, Math.max(1, Math.floor(parsed)));
 }
 
-/** Reads at most the last `lines` lines of a file without loading the whole (possibly huge) log. */
+/**
+ * Reads at most the last `lines` complete lines of a file without loading the whole (possibly
+ * huge) log. The window grows when it holds fewer lines than requested (e.g. very long lines).
+ */
 function readLogTail(file: string, lines: number): string {
   if (!existsSync(file)) return "";
-  const maxBytes = Math.min(lines * LOG_LINE_BYTES, MAX_LOG_TAIL_BYTES);
   let fd: number | undefined;
   try {
     fd = openSync(file, "r");
     const size = fstatSync(fd).size;
-    const start = Math.max(0, size - maxBytes);
-    const buffer = Buffer.alloc(size - start);
-    const read = readSync(fd, buffer, 0, buffer.length, start);
-    const parts = buffer.subarray(0, read).toString("utf8").split("\n");
-    // The first chunk is a partial line (and possibly a split UTF-8 sequence) when we started mid-file.
-    if (start > 0) parts.shift();
-    // A trailing newline must not count as an empty last line.
-    if (parts.length > 0 && parts[parts.length - 1] === "") parts.pop();
-    return parts.slice(-lines).join("\n").trimEnd();
+    let maxBytes = Math.min(lines * LOG_LINE_BYTES, MAX_LOG_TAIL_BYTES);
+    for (;;) {
+      // One extra byte before the window tells whether it starts in the middle of a line.
+      const from = Math.max(0, size - maxBytes - 1);
+      const buffer = Buffer.alloc(size - from);
+      const read = readSync(fd, buffer, 0, buffer.length, from);
+      const bytes = buffer.subarray(0, read);
+      const startsMidLine = from > 0 && bytes[0] !== 0x0a;
+      const parts = bytes
+        .subarray(from > 0 ? 1 : 0)
+        .toString("utf8")
+        .split("\n");
+      // Drop the partial first line (it may also end in a split UTF-8 sequence) and the empty
+      // element a trailing newline produces.
+      if (startsMidLine) parts.shift();
+      if (parts.length > 0 && parts[parts.length - 1] === "") parts.pop();
+      if (from === 0 || parts.length >= lines || maxBytes >= MAX_LOG_TAIL_BYTES) {
+        return parts.slice(-lines).join("\n").trimEnd();
+      }
+      maxBytes = Math.min(maxBytes * 4, MAX_LOG_TAIL_BYTES);
+    }
   } catch {
     return "";
   } finally {
@@ -491,5 +553,8 @@ export async function daemonLogs(lines = DEFAULT_LOG_LINES): Promise<string> {
   const sections = [readLogTail(logPath, lines), readLogTail(errPath, lines)].filter(
     (section) => section.length > 0,
   );
-  return sections.length > 0 ? sections.join("\n") : "暂无日志（PM2 日志文件尚未生成）。";
+  if (sections.length > 0) return sections.join("\n");
+  return existsSync(logPath) || existsSync(errPath)
+    ? "日志为空（没有可显示的内容）。"
+    : "暂无日志（PM2 日志文件尚未生成）。";
 }

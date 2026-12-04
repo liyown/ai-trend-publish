@@ -15,7 +15,7 @@
     "relay": "pnpm --filter @trendpublish/server relay",
     "relay:systemd": "pnpm --filter @trendpublish/server relay:systemd",
     "relay:install": "pnpm --filter @trendpublish/server relay:install",
-    "lint": "oxlint",
+    "lint": "pnpm --filter @trendpublish/extension prepare:wxt && oxlint",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "typecheck": "tsc --noEmit && pnpm --filter @trendpublish/dashboard typecheck && pnpm --filter @trendpublish/docs typecheck && pnpm --filter @trendpublish/extension typecheck",

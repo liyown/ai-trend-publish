@@ -15,15 +15,19 @@ export function baseOptions(): BaseLayoutProps {
         </span>
       ),
     },
-    githubUrl: "https://github.com/caol64/ai-trend-publish",
+    githubUrl: "https://github.com/liyown/ai-trend-publish",
     links: [
       {
         text: "快速开始",
         url: "/docs/getting-started",
       },
       {
-        text: "设计取舍",
-        url: "/docs/architecture",
+        text: "浏览器插件",
+        url: "/docs/browser-extension",
+      },
+      {
+        text: "34 渠道",
+        url: "/docs/connectors",
       },
       {
         text: "部署与代理",

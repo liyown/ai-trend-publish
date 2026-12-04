@@ -4,10 +4,14 @@ import {
   ArrowUpRight,
   Check,
   Copy,
+  Download,
   FileCheck2,
   GitBranch,
+  Globe,
   ImageIcon,
+  KeyRound,
   Lock,
+  Puzzle,
   Radio,
   RefreshCw,
   ShieldCheck,
@@ -20,11 +24,11 @@ import { baseOptions } from "~/lib/layout.shared";
 
 export function meta() {
   return [
-    { title: "TrendPublish — 写一篇有出处的稿子，按每个平台的脾气发出去" },
+    { title: "TrendPublish — 写一篇有出处的稿子，一键分发 34 个平台" },
     {
       name: "description",
       content:
-        "把资料抓取、引用核验、多风格改写、异步配图与微信排版交给本地可恢复的 Agent 运行时。一次研究，多渠道独立投递。",
+        "以 ReAct Agent 为核心的自托管内容生产与多渠道发布工作台：14 个稳定官方 API 渠道 + 官方 MV3 浏览器插件覆盖 20 个国内外平台，内置本地 AES-GCM 多账号加密隔离。",
     },
   ];
 }
@@ -64,6 +68,104 @@ const EVIDENCE_SAMPLES: EvidenceSample[] = [
   },
 ];
 
+type InstallMode = "cli" | "docker" | "source";
+
+const INSTALL_MODES: ReadonlyArray<{
+  id: InstallMode;
+  label: string;
+  badge?: string;
+  command: string;
+  hint: string;
+}> = [
+  {
+    id: "cli",
+    label: "npm CLI",
+    badge: "推荐",
+    command:
+      "npm install -g @becomeopc/trendpublish && trendpublish init && trendpublish daemon start && trendpublish open",
+    hint: "Node.js 20.11+ 开箱即用，自动初始化 ~/.trendpublish、常驻后台并打开工作台",
+  },
+  {
+    id: "docker",
+    label: "Docker 单容器",
+    command: "mkdir -p config data && cp .env.example config/.env && docker compose up -d",
+    hint: "适合服务器 / NAS，官方多架构镜像（amd64 / arm64）同步发布于 GHCR 与 Docker Hub",
+  },
+  {
+    id: "source",
+    label: "源码开发",
+    command: "pnpm install && cp .env.example .env && pnpm run dev",
+    hint: "Node.js 24+ 与 pnpm 10，支持本地同时调试 Server、Dashboard、Docs 与浏览器插件",
+  },
+];
+
+const API_CHANNELS = [
+  "微信公众号（直连 / Relay）",
+  "GitHub Markdown（直推 / PR）",
+  "Ghost",
+  "WordPress",
+  "Dev.to",
+  "Hashnode",
+  "Telegram 频道",
+  "Discord",
+  "Bluesky",
+  "Mastodon",
+  "语雀",
+  "Notion",
+  "通用 Webhook",
+  "Postiz 网关",
+];
+
+const EXTENSION_CHANNELS = [
+  "知乎专栏",
+  "稀土掘金",
+  "小红书",
+  "今日头条",
+  "CSDN",
+  "哔哩哔哩专栏",
+  "微信公众号（网页版）",
+  "微博头条文章",
+  "抖音图文",
+  "百家号",
+  "搜狐号",
+  "简书",
+  "博客园",
+  "思否 SegmentFault",
+  "开源中国",
+  "豆瓣日记",
+  "雪球专栏",
+  "微信视频号图文",
+  "Medium",
+  "Substack",
+];
+
+const EXTENSION_STEPS = [
+  {
+    step: "01",
+    title: "下载并加载 Chrome / Edge 扩展",
+    detail:
+      "在 GitHub Releases 下载 trendpublish-extension-*-chrome.zip 解压到本地固定目录，打开 chrome://extensions/ 开启「开发者模式」并选择「加载已解压的扩展程序」。",
+  },
+  {
+    step: "02",
+    title: "在 Dashboard 新建配对节点",
+    detail:
+      "进入工作台「设置 → 连接 → 发布扩展与网关」，新建「官方浏览器扩展」连接并设置高强度配对令牌（Pairing Token）。",
+  },
+  {
+    step: "03",
+    title: "侧边栏配对并加密入库多账号",
+    detail:
+      "点击浏览器工具栏图标打开侧边栏，填入服务地址与配对令牌；在「平台」页点击「导入当前」或「+ 添加账号」引导扫码，Cookie 仅以 AES-GCM 加密存在本机。",
+  },
+  {
+    step: "04",
+    title: "发布账号一键下拉绑定槽位",
+    detail:
+      "在「发布 → 发布账号」新增知乎、小红书、掘金等平台账号时，下拉即可绑定对应隔离槽位；发布前强制校验实时 platformUserId，彻底防止串号。",
+  },
+];
+
 type ChannelKey = "weixin" | "xiaohongshu" | "zhihu" | "social";
 
 interface ChannelPreview {
@@ -87,21 +189,21 @@ const CHANNELS: ChannelPreview[] = [
     tab: "小红书",
     styleName: "preset:xiaohongshu-card",
     templateLabel: "短句卡片结构",
-    badge: "3 张信息卡 · 去长段",
+    badge: "3 张信息卡 · 扩展草稿同步",
   },
   {
     key: "zhihu",
     tab: "知乎",
     styleName: "preset:zhihu-analysis",
     templateLabel: "结论前置结构",
-    badge: "论点 → 证据 → 边界",
+    badge: "论点 → 证据 · Web API 直写",
   },
   {
     key: "social",
-    tab: "社媒快讯",
+    tab: "Bluesky / 社媒",
     styleName: "preset:social-brief",
-    templateLabel: "高密度短帖",
-    badge: "< 220 字 · 单刀直入",
+    templateLabel: "高密度短帖 / Thread",
+    badge: "< 220 字 · 官方 API 直发",
   },
 ];
 
@@ -133,7 +235,7 @@ const CHECKPOINTS = [
   {
     step: "05",
     name: "防重投递",
-    detail: "按 (packageId, destinationId) 记回执台账，断网转人工核销不重发",
+    detail: "14 官方 API 直发 + 20 扩展渠道带防串号校验投递，断网转人工核销不重发",
     icon: ShieldCheck,
   },
 ];
@@ -142,16 +244,16 @@ const DESIGN_STANCES = [
   {
     tag: "安全边界",
     title: "为什么不把「发草稿」做成 Agent Tool？",
-    body: "大模型遇到网络抖动最喜欢顺手重试一次——放到外部发布接口上，就是公众号草稿箱里凭空多出两篇重复文章。TrendPublish 把所有真实写操作隔离在 PublicationRunner 里，外部副作用标记为 Unsafe；一旦断连导致状态不明，直接进入 needs_attention，等人工核对完再放行。",
+    body: "大模型遇到网络抖动最喜欢顺手重试一次——放到外部发布接口上，就是草稿箱里凭空多出两篇重复文章。TrendPublish 把所有真实写操作隔离在 PublicationRunner 里，外部副作用标记为 Unsafe；一旦断连导致状态不明，直接进入 needs_attention，等人工核对完再放行。",
     href: "/docs/architecture",
     linkLabel: "看发布安全边界",
   },
   {
-    tag: "内容复用",
-    title: "为什么拆出「身份 × 风格 × 模板」三层？",
-    body: "换一套公众号排版，不该重新跑一遍全网检索；同一个选题多发一个小红书账号，也不该让内容身份跑偏。把「你是谁」「怎么说话」「长什么样」拆开之后，母稿只写一次，风格与版式都能按账号独立替换、回滚和预览。",
-    href: "/docs/configuration",
-    linkLabel: "看三层配置方式",
+    tag: "本地零上传",
+    title: "为什么浏览器扩展的 Cookie 绝不上传服务端？",
+    body: "很多云端多平台工具要求上传平台 Cookie 到服务器托管，既容易触发异地风控又存在凭证泄露风险。TrendPublish 扩展把多账号快照以 WebCrypto AES-GCM-256 加密锁死在本机 chrome.storage.local，按平台串行切号并在发前强制核验实时 platformUserId，发完立刻还原主浏览器会话。",
+    href: "/docs/browser-extension",
+    linkLabel: "看多账号隔离原理",
   },
   {
     tag: "崩溃可恢复",
@@ -163,18 +265,19 @@ const DESIGN_STANCES = [
 ];
 
 export default function Home() {
+  const [installMode, setInstallMode] = useState<InstallMode>("cli");
   const [selectedEvidence, setSelectedEvidence] = useState<string>("ev_01");
   const [activeChannel, setActiveChannel] = useState<ChannelKey>("weixin");
   const [copied, setCopied] = useState(false);
 
+  const currentInstall = INSTALL_MODES.find((item) => item.id === installMode) ?? INSTALL_MODES[0]!;
   const activeEv =
     EVIDENCE_SAMPLES.find((item) => item.id === selectedEvidence) ?? EVIDENCE_SAMPLES[0]!;
   const currentChannel = CHANNELS.find((item) => item.key === activeChannel) ?? CHANNELS[0]!;
 
   function handleCopy() {
-    const command = "pnpm install && cp .env.example .env && pnpm run dev";
     if (typeof navigator !== "undefined" && navigator.clipboard) {
-      void navigator.clipboard.writeText(command);
+      void navigator.clipboard.writeText(currentInstall.command);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     }
@@ -190,20 +293,20 @@ export default function Home() {
               <div className="inline-flex flex-wrap items-center gap-2 rounded-full border border-fd-border bg-fd-background/90 px-3 py-1 text-xs text-fd-muted-foreground shadow-2xs backdrop-blur-xs">
                 <span className="size-1.5 rounded-full bg-fd-primary" />
                 <span className="font-mono font-medium text-fd-foreground">v4.0</span>
-                <span>本地优先 · SQLite 检查点 · 原生 Tool Calling</span>
+                <span>34 个发布渠道 · 官方 MV3 浏览器插件 · 本地加密多账号隔离</span>
               </div>
 
               <h1 className="text-3xl font-bold leading-[1.15] tracking-tight text-fd-foreground sm:text-5xl">
                 写一篇有出处的稿子，
                 <br />
-                <span className="text-fd-primary">按每个平台的脾气发出去。</span>
+                <span className="text-fd-primary">按每个平台的脾气安全发出去。</span>
               </h1>
 
               <p className="max-w-2xl text-base leading-relaxed text-fd-muted-foreground sm:text-lg">
                 大多数自动化内容工具卡在两件事上：要么胡编来源、满篇「总而言之」的 AI
-                腔，要么换个平台就得把研究和排版重做一遍。 TrendPublish
-                先把查证过的母稿编译冻结，再按各个账号的写作风格与排版模板独立发出——
-                <span className="text-fd-foreground">不丢出处，不发重，重启能接着跑。</span>
+                腔，要么换个平台就得把研究和排版重做一遍。TrendPublish
+                先把查证过的母稿编译冻结，再通过 14 个官方 API 与 20 个官方浏览器插件渠道独立发出——
+                <span className="text-fd-foreground">不丢出处，不串号，不发重，重启能接着跑。</span>
               </p>
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -211,8 +314,15 @@ export default function Home() {
                   to="/docs/getting-started"
                   className="inline-flex items-center gap-2 rounded-lg bg-fd-primary px-5 py-2.5 text-sm font-semibold text-fd-primary-foreground shadow-xs transition hover:opacity-90"
                 >
-                  10 分钟跑起来
+                  5 分钟快速上手
                   <ArrowRight className="size-4" />
+                </Link>
+                <Link
+                  to="/docs/browser-extension"
+                  className="inline-flex items-center gap-2 rounded-lg border border-fd-border bg-fd-background px-5 py-2.5 text-sm font-medium text-fd-foreground transition hover:bg-fd-accent"
+                >
+                  <Puzzle className="size-4 text-fd-primary" />
+                  安装与接入浏览器插件
                 </Link>
                 <Link
                   to="/docs/architecture"
@@ -222,18 +332,52 @@ export default function Home() {
                 </Link>
               </div>
 
-              {/* Copyable one-liner */}
-              <div className="pt-2">
-                <div className="inline-flex max-w-full items-center gap-3 rounded-lg border border-fd-border bg-fd-background/95 px-3.5 py-2 font-mono text-xs text-fd-muted-foreground shadow-2xs">
+              {/* Multi-mode copyable quickstart switcher */}
+              <div className="max-w-2xl space-y-2 pt-2">
+                <div
+                  role="tablist"
+                  aria-label="选择启动方式"
+                  className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-fd-border bg-fd-card/85 p-1 text-xs"
+                >
+                  {INSTALL_MODES.map((mode) => {
+                    const active = mode.id === installMode;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => {
+                          setInstallMode(mode.id);
+                          setCopied(false);
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 font-medium transition ${
+                          active
+                            ? "bg-fd-background text-fd-foreground shadow-2xs"
+                            : "text-fd-muted-foreground hover:text-fd-foreground"
+                        }`}
+                      >
+                        <span>{mode.label}</span>
+                        {mode.badge ? (
+                          <span className="rounded bg-fd-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-fd-primary">
+                            {mode.badge}
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-3 rounded-lg border border-fd-border bg-fd-background/95 px-3.5 py-2.5 font-mono text-xs text-fd-muted-foreground shadow-2xs">
                   <Terminal className="size-3.5 shrink-0 text-fd-primary" />
-                  <code className="truncate text-fd-foreground">
-                    pnpm install && cp .env.example .env && pnpm run dev
+                  <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap text-fd-foreground">
+                    {currentInstall.command}
                   </code>
                   <button
                     type="button"
                     onClick={handleCopy}
                     aria-label="复制启动命令"
-                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-fd-border bg-fd-card px-2 py-1 text-[11px] font-sans text-fd-foreground transition hover:bg-fd-accent"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-fd-border bg-fd-card px-2 py-1 font-sans text-[11px] text-fd-foreground transition hover:bg-fd-accent"
                   >
                     {copied ? (
                       <>
@@ -248,6 +392,7 @@ export default function Home() {
                     )}
                   </button>
                 </div>
+                <p className="text-xs text-fd-muted-foreground">{currentInstall.hint}</p>
               </div>
             </div>
 
@@ -485,6 +630,152 @@ export default function Home() {
           </div>
         </section>
 
+        {/* 34 Channels & Official Browser Extension Section */}
+        <section className="border-b border-fd-border bg-fd-card/30">
+          <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8">
+            <div className="mb-10 flex flex-wrap items-end justify-between gap-4">
+              <div className="max-w-2xl space-y-2">
+                <p className="font-mono text-xs font-semibold tracking-wider text-fd-primary uppercase">
+                  34 Channels · Hybrid Publishing
+                </p>
+                <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
+                  14 个稳定官方 API + 20 个官方浏览器插件渠道
+                </h2>
+                <p className="text-sm leading-relaxed text-fd-muted-foreground">
+                  有开放 API 的平台走服务端直发（24/7 定时无人值守）；无官方 API
+                  的国内与海外平台，通过官方 Chrome / Edge MV3 发布伴侣复用本机登录态，并内置本地
+                  AES-GCM 多账号加密隔离保险库。
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Link
+                  to="/docs/browser-extension"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-fd-primary px-4 py-2 text-xs font-semibold text-fd-primary-foreground transition hover:opacity-90"
+                >
+                  <Puzzle className="size-3.5" />
+                  查看浏览器插件安装与接入指南
+                </Link>
+                <a
+                  href="https://github.com/liyown/ai-trend-publish/releases/latest"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-fd-border bg-fd-background px-4 py-2 text-xs font-medium text-fd-foreground transition hover:bg-fd-accent"
+                >
+                  <Download className="size-3.5" />
+                  下载扩展包 (.zip)
+                </a>
+              </div>
+            </div>
+
+            <div className="grid gap-5 lg:grid-cols-2">
+              {/* 14 Official API Channels */}
+              <div className="flex flex-col justify-between rounded-2xl border border-fd-border bg-fd-background p-6">
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Globe className="size-4 text-fd-primary" />
+                      <h3 className="text-base font-bold text-fd-foreground">
+                        14 个官方 API 渠道（服务端直发）
+                      </h3>
+                    </div>
+                    <span className="rounded-full bg-fd-accent px-2.5 py-0.5 font-mono text-[11px] font-medium text-fd-muted-foreground">
+                      24/7 无人值守
+                    </span>
+                  </div>
+                  <p className="text-xs leading-relaxed text-fd-muted-foreground">
+                    全部接入统一幂等回执台账与断点恢复：封面与正文插图自动上传、长文按平台规则分段或拆
+                    Thread，支持 GitHub 自动提 PR 与 Webhook HMAC-SHA256 签名。
+                  </p>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {API_CHANNELS.map((name) => (
+                      <span
+                        key={name}
+                        className="rounded-md border border-fd-border bg-fd-card px-2.5 py-1 text-xs text-fd-foreground"
+                      >
+                        {name}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <Link
+                  to="/docs/connectors"
+                  className="mt-6 inline-flex items-center gap-1 text-xs font-medium text-fd-primary hover:underline"
+                >
+                  查看全部 58 个内置连接器与分类说明
+                  <ArrowUpRight className="size-3.5" />
+                </Link>
+              </div>
+
+              {/* 20 Official Browser Extension Channels */}
+              <div className="flex flex-col justify-between rounded-2xl border border-fd-border bg-fd-background p-6">
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Puzzle className="size-4 text-fd-primary" />
+                      <h3 className="text-base font-bold text-fd-foreground">
+                        20 个浏览器插件渠道（MV3 发布伴侣）
+                      </h3>
+                    </div>
+                    <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                      Cookie 仅本地加密
+                    </span>
+                  </div>
+                  <p className="text-xs leading-relaxed text-fd-muted-foreground">
+                    基于 WXT + React 19 + MV3 DNR 构建：知乎、掘金、B 站、简书、博客园走原生 Web API
+                    直写，小红书、抖音、公众号网页版、Medium 等走创作者编辑器注入，默认写入草稿箱。
+                  </p>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {EXTENSION_CHANNELS.map((name) => (
+                      <span
+                        key={name}
+                        className="rounded-md border border-fd-border bg-fd-card px-2.5 py-1 text-xs text-fd-foreground"
+                      >
+                        {name}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-fd-border pt-4 text-xs text-fd-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5">
+                    <KeyRound className="size-3.5 text-fd-primary" />
+                    支持单浏览器 AES-GCM 多账号保险库 + 多 Chrome Profile 矩阵隔离
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* 4-Step Extension Onboarding Strip */}
+            <div className="mt-6 rounded-2xl border border-fd-border bg-fd-background p-5 sm:p-6">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-fd-foreground">
+                  4 步完成浏览器插件安装、配对与多账号绑定
+                </h3>
+                <Link
+                  to="/docs/browser-extension"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-fd-primary hover:underline"
+                >
+                  查看完整图文与排错指南
+                  <ArrowRight className="size-3.5" />
+                </Link>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                {EXTENSION_STEPS.map((item) => (
+                  <div
+                    key={item.step}
+                    className="space-y-1.5 rounded-xl border border-fd-border bg-fd-card/50 p-3.5"
+                  >
+                    <span className="font-mono text-xs font-bold text-fd-primary">{item.step}</span>
+                    <h4 className="text-xs font-semibold text-fd-foreground">{item.title}</h4>
+                    <p className="text-[11px] leading-relaxed text-fd-muted-foreground">
+                      {item.detail}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+
         {/* 5 Real Runtime Checkpoints */}
         <section className="mx-auto max-w-6xl px-5 py-16 sm:px-8">
           <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
@@ -577,10 +868,11 @@ export default function Home() {
             <div className="flex flex-col items-start justify-between gap-6 rounded-2xl border border-fd-border bg-fd-card/60 p-6 sm:flex-row sm:items-center sm:p-8">
               <div className="space-y-1.5">
                 <h2 className="text-lg font-bold text-fd-foreground sm:text-xl">
-                  准备好接入你自己的模型和公众号了吗？
+                  一条命令启动工作台，5 分钟打通 34 个发布渠道
                 </h2>
                 <p className="text-sm text-fd-muted-foreground">
-                  单容器即可运行；支持直连微信住宅代理或独立固定 IP Relay，凭证永不回显到浏览器。
+                  支持 npm CLI 本地常驻、单容器 Docker 部署与官方 Chrome / Edge
+                  发布伴侣，凭证永不回显到浏览器。
                 </p>
               </div>
               <div className="flex flex-wrap gap-2.5">
@@ -588,15 +880,22 @@ export default function Home() {
                   to="/docs/getting-started"
                   className="inline-flex items-center gap-2 rounded-lg bg-fd-primary px-4 py-2 text-sm font-semibold text-fd-primary-foreground transition hover:opacity-90"
                 >
-                  开始部署
+                  快速开始
                   <ArrowRight className="size-4" />
+                </Link>
+                <Link
+                  to="/docs/browser-extension"
+                  className="inline-flex items-center gap-2 rounded-lg border border-fd-border bg-fd-background px-4 py-2 text-sm font-medium text-fd-foreground transition hover:bg-fd-accent"
+                >
+                  <Puzzle className="size-3.5 text-fd-primary" />
+                  安装浏览器插件
                 </Link>
                 <Link
                   to="/docs/api/rest-api"
                   className="inline-flex items-center gap-2 rounded-lg border border-fd-border bg-fd-background px-4 py-2 text-sm font-medium text-fd-foreground transition hover:bg-fd-accent"
                 >
                   <RefreshCw className="size-3.5" />
-                  REST API 与 SSE
+                  REST API
                 </Link>
               </div>
             </div>

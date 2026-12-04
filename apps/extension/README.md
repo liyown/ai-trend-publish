@@ -38,11 +38,18 @@ pnpm run zip:extension
 pnpm --filter @trendpublish/extension build:firefox
 ```
 
-## 加载与配对步骤
+## 安装、配对与接入步骤
 
-1. 执行 `pnpm run build:extension`；
-2. 打开 Chrome / Edge 的 `chrome://extensions/`，开启右上角「开发者模式」；
-3. 点击「加载已解压的扩展程序」，选择 `apps/extension/.output/chrome-mv3`；
-4. 在 TrendPublish Dashboard 的 **设置 → 连接 → 发布扩展与网关** 新建「官方浏览器扩展（Chrome / Edge）」连接并设置配对令牌；
-5. 点击浏览器工具栏上的 TrendPublish 图标打开侧边栏工作台，在「设置」页填入服务地址与同一配对令牌，点击「测试连接」并保存；
-6. 在侧边栏「平台」页点击「导入当前」或「+ 添加账号」完成多账号槽位入库，随后在 Dashboard **发布 → 发布账号** 中即可下拉一键绑定指定隔离账号。
+### 方式一：直接下载预打包扩展（推荐，无需开发环境）
+
+1. 从 [GitHub Releases](https://github.com/liyown/ai-trend-publish/releases/latest) 下载 `trendpublish-extension-*-chrome.zip` 并解压到本地固定目录；
+2. 打开 Chrome 的 `chrome://extensions/`（或 Edge 的 `edge://extensions/`），开启右上角「开发者模式」；
+3. 点击「加载已解压的扩展程序」，选择刚才解压出来的目录（内含 `manifest.json`），并将插件图标固定到工具栏；
+4. 在 TrendPublish Dashboard 的 **设置 → 连接 → 发布扩展与网关** 新建「官方浏览器扩展（Chrome / Edge）」连接，设置节点名与高强度配对令牌（Pairing Token）；
+5. 点击工具栏上的 TrendPublish 图标打开侧边栏工作台，在「设置」页填入服务地址（CLI 默认 `http://127.0.0.1:53683`，Docker/源码默认 `http://127.0.0.1:8000`）与同一配对令牌，点击「测试连接」并保存；
+6. 切换到侧边栏「平台」页，点击 **导入当前** 或 **+ 添加账号** 将平台账号加密存入本机保险库，随后在 Dashboard **发布 → 发布账号** 中即可下拉一键绑定指定隔离账号。
+
+### 方式二：从源码本地构建
+
+1. 在仓库根目录执行 `pnpm install && pnpm run build:extension`；
+2. 加载 `apps/extension/.output/chrome-mv3` 目录，后续配对与多账号入库步骤同上。

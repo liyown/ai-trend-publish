@@ -1,6 +1,6 @@
 ---
 title: 排错手册
-description: 启动失败、401 鉴权、微信代理/Relay 报错、质量告警与 needs_attention 的处理办法
+description: 启动失败、401 鉴权、浏览器插件配对与防串号拦截、微信代理/Relay 报错、质量告警与 needs_attention 的处理办法
 ---
 
 遇到报错先别急着重跑，下面按最常踩的坑把原因和直接解法列清楚。
@@ -56,6 +56,16 @@ description: 启动失败、401 鉴权、微信代理/Relay 报错、质量告�
 
   </Accordion>
 
+<Accordion title="浏览器扩展配对失败、显示离线，或提示 ACCOUNT_MISMATCH 防串号拦截">
+  - **测试连接报 401 / 无法连接**：确认服务地址端口正确（npm CLI 默认
+  `http://127.0.0.1:53683`，Docker/源码默认 `http://127.0.0.1:8000`，末尾不带
+  `/dashboard`），且填写的是该扩展节点专属的 **Pairing Token**（不是全局 `TRENDPUBLISH_API_KEY`）；
+  - **提示 `ACCOUNT_MISMATCH`**：说明扩展恢复隔离槽位后检测到实时 `platformUserId`
+  与任务绑定账号不一致，系统已自动中止同步并还原主会话以防发错号。在扩展侧边栏「平台」页对对应槽位点
+  **重登** 后再重试即可； - **提示
+  `EDITOR_NOT_FOUND`**：多为平台触发了滑块/短信验证或小红书/抖音缺少封面图，请先打开对应平台完成验证或补充封面图后重试。
+</Accordion>
+
   <Accordion title="保存或运行来源时提示「来源类型不受支持」">
     两种来源需要对应授权的工具：
 
@@ -75,4 +85,4 @@ description: 启动失败、401 鉴权、微信代理/Relay 报错、质量告�
 pnpm run verify
 ```
 
-它会依次跑完 `oxlint`、`oxfmt --check`、服务端 / Dashboard / 文档站三端 TypeScript 类型检查、全仓 Vitest 单元测试，以及三端生产构建。
+它会依次跑完 `oxlint`、`oxfmt --check`、服务端 / Dashboard / 文档站 / 浏览器扩展四端 TypeScript 类型检查、全仓 Vitest 单元测试，以及 Dashboard / 文档站 / Chrome MV3 扩展全量生产构建。

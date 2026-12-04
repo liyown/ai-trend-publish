@@ -192,12 +192,20 @@ TrendPublish 采用「**官方 API 优先 + 官方浏览器扩展补齐无 API �
 
 ### 2. 20 个官方浏览器扩展渠道（`apps/extension`）
 
-基于 **WXT + React 19 + Tailwind CSS v4 + Manifest V3** 构建，内置 **本地 AES-GCM-256 加密多账号隔离保险库（Session Vault）** 与 **引导式扫码登录流**：
+基于 **WXT + React 19 + Tailwind CSS v4 + Manifest V3** 构建，内置 **本地 AES-GCM-256 加密多账号隔离保险库（Session Vault）** 与 **引导式扫码登录流**，无需申请平台开放 API：
 
 - **内容大站（9 个）**：知乎专栏、哔哩哔哩专栏（Web API 直写）；小红书、今日头条、微信公众号网页版、微博头条文章、抖音图文、百家号、搜狐号（创作者编辑器注入）
 - **技术社区（6 个）**：稀土掘金、简书、博客园（Web API 直写）；CSDN、思否 SegmentFault、开源中国 OSChina（Markdown 编辑器注入）
 - **垂类与海外（5 个）**：豆瓣日记、雪球专栏、微信视频号图文、Medium、Substack
-- **多账号安全与防串号**：Cookie 仅以 AES-GCM 加密存在本机 `chrome.storage.local` 绝不上传服务端；切换槽位同步时强制校验实时 `platformUserId` 防串号并在 `finally` 还原主浏览器会话；同时支持多 Chrome Profile + 多扩展节点物理隔离高风控矩阵账号。详见 [官方浏览器发布伴侣文档](apps/docs/content/docs/browser-extension.mdx) 与 [扩展 README](apps/extension/README.md)。
+
+#### 4 步安装与接入官方浏览器插件（Chrome / Edge，无需开发环境）
+
+1. **下载并加载扩展**：从 [GitHub Releases](https://github.com/liyown/ai-trend-publish/releases/latest) 下载 `trendpublish-extension-*-chrome.zip` 并解压到固定目录（或源码执行 `pnpm run build:extension` 生成 `apps/extension/.output/chrome-mv3`）→ 打开 `chrome://extensions/`（Edge 打开 `edge://extensions/`）→ 开启右上角「开发者模式」→ 点击「加载已解压的扩展程序」选中解压目录，并固定图标到工具栏。
+2. **新建配对节点**：在 TrendPublish Dashboard 进入 **设置 → 连接 → 发布扩展与网关** → 新建 **官方浏览器扩展（Chrome / Edge）** → 填节点名并设置高强度 `Pairing Token`（配对令牌）。
+3. **侧边栏配对与多账号入库**：点击浏览器工具栏上的 TrendPublish 图标打开侧边栏 → 在 **设置** 页填入服务地址（npm CLI 默认 `http://127.0.0.1:53683`，Docker / 源码默认 `http://127.0.0.1:8000`）与同一个配对令牌 → 测试连接并保存 → 切到 **平台** 页，对目标平台点击 **导入当前**（一键加密导入当前登录态）或 **+ 添加账号**（自动隔离主会话引导扫码登录，完成后立即还原主会话）。
+4. **一键下拉绑定隔离账号**：回到 Dashboard **发布 → 发布账号 → 新增发布账号**，选择对应平台后，在「接入配置」顶部下拉框直接选择刚同步的隔离账号槽位即可绑定。
+
+> **安全与防串号保证**：Cookie 仅以 WebCrypto AES-GCM-256 加密保存在本机 `chrome.storage.local`，**绝不上传服务端**；每次同步均按平台串行锁执行事务切换，并在发前强制校验实时 `platformUserId` 防串号、`finally` 自动还原主会话。高风控平台（小红书 / 抖音 / 视频号 / 头条号）矩阵运营同时支持多 Chrome Profile + 多配对节点物理隔离。完整说明见 [官方浏览器发布伴侣文档](apps/docs/content/docs/browser-extension.mdx) 与 [扩展 README](apps/extension/README.md)。
 
 ---
 
@@ -221,7 +229,7 @@ TrendPublish v4.0 是面向自托管长期运行场景的彻底重写，**与 v1
 | ---------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | **部署运行时**   | Cloudflare Workers / Wrangler / D1 / R2 + `vite-plus` | 标准 Node.js + SQLite (Drizzle ORM) + npm CLI / Docker 单容器                        |
 | **配置方式**     | `trendpublish.config.ts` + 环境变量混存业务密钥       | 环境变量仅管基础设施；模型、连接、身份、账号全部通过 Dashboard 写入运行时存储        |
-| **数据存储**     | `node:sqlite` + JSON blob 旧迁移链                    | `better-sqlite3` + Drizzle ORM 29 张规范化表（**不支持旧库就地迁移**）               |
+| **数据存储**     | `node:sqlite` + JSON blob 旧迁移链                    | `better-sqlite3` + Drizzle ORM 31 张规范化表（**不支持旧库就地迁移**）               |
 | **内容生产模型** | 固定流水线（`researcher / writer / transformer`）     | 原生 Tool Calling ReAct 主笔 + `ContentPackage v5` + `WritingStyle` + 确定性发布器   |
 | **微信 Relay**   | 旧版透传接口                                          | 新版协议（`/api/weixin/validate-ip` 版本核验、SHA-256 校验、SSRF 防护、Entitlement） |
 

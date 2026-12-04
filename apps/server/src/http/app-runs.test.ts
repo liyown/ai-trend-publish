@@ -47,7 +47,8 @@ test("article generation returns a queued job before background execution", asyn
       enabled: true,
       identityId: "identity-live",
       knowledgeBaseIds: [],
-      sourceCollectionIds: [],
+      sourceIds: [],
+      sourceTags: [],
       connections: { chat: "chat-live" },
       publishing: {
         destinations: [{ accountId: "account-plan-live", publicationType: "article" }],

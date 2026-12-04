@@ -23,6 +23,7 @@ import {
   WEIXIN_CHANNEL_DEFINITION,
   type ChannelAdapter,
 } from "#publishing";
+import { ResearchRouter, SourceGatherer } from "#article/application";
 import type { ApplicationRuntime } from "../application/runtime.ts";
 import type { AppVariables, HttpDeps } from "./deps.ts";
 import { MemoryObjectStorage } from "#storage";
@@ -51,7 +52,91 @@ export function buildTestDeps(overrides: Partial<ApplicationRuntime> = {}): Http
   const credentials = new MemoryCredentialStore();
   const connectors = new ConnectorClientResolver({ registry, connections, credentials });
   const connectionManager = new ConnectorManager(connectors, registry, connections, credentials);
-  const runtime = {
+  const consumedRecords: import("#db").ConsumedSourceRecord[] = [];
+  const consumedSources: import("#db").ConsumedSourceStore = {
+    async record(input) {
+      for (const scope of input.scopes) {
+        for (const item of input.urls) {
+          consumedRecords.push({
+            id: `cs_${crypto.randomUUID().slice(0, 12)}`,
+            scopeKind: scope.kind,
+            scopeId: scope.id,
+            urlHash: item.url,
+            canonicalUrl: item.url,
+            title: item.title,
+            jobId: input.jobId,
+            packageId: input.packageId,
+            consumedAt: input.consumedAt ?? new Date().toISOString(),
+          });
+        }
+      }
+    },
+    async findCoveredUrlHashes() {
+      return new Set<string>();
+    },
+    async listRecent() {
+      return [];
+    },
+    async listAllRecent(limit = 200) {
+      return consumedRecords.slice(0, limit);
+    },
+    async removeById(id) {
+      const idx = consumedRecords.findIndex((r) => r.id === id);
+      if (idx < 0) return false;
+      consumedRecords.splice(idx, 1);
+      return true;
+    },
+    async clearAll() {
+      const n = consumedRecords.length;
+      consumedRecords.length = 0;
+      return n;
+    },
+  };
+  const storedSignals: import("#db").StoredSourceSignal[] = [];
+  const sourceSignals: import("#db").SourceSignalStore = {
+    async upsertMany(inputs) {
+      const created = inputs.map((item) => ({
+        id: `sig_${crypto.randomUUID().slice(0, 12)}`,
+        sourceId: item.sourceId,
+        sourceName: item.sourceName,
+        url: item.url,
+        canonicalUrl: item.url,
+        urlHash: item.url,
+        title: item.title,
+        snippet: item.snippet,
+        content: item.content,
+        author: item.author,
+        publishedAt: item.publishedAt,
+        score: item.score,
+        mediaType: item.mediaType,
+        origin: item.origin,
+        fetchedAt: item.fetchedAt ?? new Date().toISOString(),
+      }));
+      storedSignals.push(...created);
+      return created;
+    },
+    async listBySource(sourceId, opts) {
+      return storedSignals
+        .filter((s) => s.sourceId === sourceId && (!opts?.unconsumedOnly || !s.consumedAt))
+        .slice(0, opts?.limit ?? 50);
+    },
+    async hasSeenUrlHashes() {
+      return new Set<string>();
+    },
+    async markConsumed() {},
+    async pruneOlderThan() {
+      return 0;
+    },
+  };
+  const researchRouter = new ResearchRouter({ connectors, connectionManager });
+  const sourceGatherer = new SourceGatherer({
+    workspace,
+    connectors,
+    router: researchRouter,
+    consumedSources,
+    sourceSignals,
+  });
+  const runtime: ApplicationRuntime = {
     workspace,
     jobs,
     tasks,
@@ -67,11 +152,10 @@ export function buildTestDeps(overrides: Partial<ApplicationRuntime> = {}): Http
     background: new InProcessBackgroundTasks(),
     objects: new MemoryObjectStorage(),
     chatbots: new ChatbotApplication(new MemoryChatStore(), new ChatbotProfileRegistry(), events),
-    consumedSources: {
-      record: async () => {},
-      findCoveredUrlHashes: async () => new Set<string>(),
-      listRecent: async () => [],
-    },
+    consumedSources,
+    sourceSignals,
+    researchRouter,
+    sourceGatherer,
     executors: {
       upsertHeartbeat: async () => {
         throw new Error("not implemented in mock runtime");

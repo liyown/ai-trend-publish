@@ -339,11 +339,40 @@ test("browser extension reverse capture, one-click web clipper, and consumed sou
   expect(resolved.result?.title).toBe("公众号深度实测");
   expect(resolved.result?.content).toContain("本地登录态安全采集");
 
-  // 3. One-click Web Clipper creates/appends to the "浏览器剪藏" KnowledgeBase.
+  // 3a. One-click Web Clipper defaults to pushing into the "浏览器剪藏信号源" webhook Source.
+  const clipSourceRes = await app.request("/api/executors/clips", {
+    method: "POST",
+    headers: { ...extHeaders, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      url: "https://zhuanlan.zhihu.com/p/999888?utm_source=wechat",
+      title: "知乎深度专栏推流",
+      content: "这是一篇一键剪藏推入数据源的高价值素材。",
+      author: "专栏作者",
+    }),
+  });
+  expect(clipSourceRes.status).toBe(201);
+  const clipSourceBody = (await clipSourceRes.json()) as {
+    ok: boolean;
+    target: string;
+    sourceId: string;
+    sourceName: string;
+    signalId: string;
+  };
+  expect(clipSourceBody.ok).toBe(true);
+  expect(clipSourceBody.target).toBe("source");
+  expect(clipSourceBody.sourceName).toBe("浏览器剪藏信号源");
+  expect(clipSourceBody.signalId).toBeTruthy();
+
+  const bufferedSignals = await runtime.sourceSignals.listBySource(clipSourceBody.sourceId);
+  expect(bufferedSignals).toHaveLength(1);
+  expect(bufferedSignals[0]?.title).toBe("知乎深度专栏推流");
+
+  // 3b. Web Clipper also supports explicitly clipping into a KnowledgeBase.
   const clipRes = await app.request("/api/executors/clips", {
     method: "POST",
     headers: { ...extHeaders, "Content-Type": "application/json" },
     body: JSON.stringify({
+      target: "knowledge-base",
       url: "https://zhuanlan.zhihu.com/p/123456?utm_source=wechat",
       title: "知乎深度专栏文章",
       content: "这是一篇一键剪藏进入知识库的参考素材。",
@@ -353,11 +382,13 @@ test("browser extension reverse capture, one-click web clipper, and consumed sou
   expect(clipRes.status).toBe(201);
   const clipBody = (await clipRes.json()) as {
     ok: boolean;
+    target: string;
     knowledgeBaseId: string;
     knowledgeBaseName: string;
     documentId: string;
   };
   expect(clipBody.ok).toBe(true);
+  expect(clipBody.target).toBe("knowledge-base");
   expect(clipBody.knowledgeBaseName).toBe("浏览器剪藏");
 
   const kbs = await runtime.workspace.list(WorkspaceKind.KnowledgeBase);

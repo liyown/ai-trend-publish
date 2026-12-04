@@ -1,26 +1,34 @@
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import {
+  applySourcePackSchema,
+  importOpmlSchema,
+  ingestWebhookPayloadSchema,
   objectIdParam,
+  probeSourceSchema,
   PublicationLayoutMode,
   RunKind,
   saveContentPlanSchema,
   saveIdentitySchema,
   saveKnowledgeBaseSchema,
-  saveSourceCollectionSchema,
+  saveSourceSchema,
+  SourceKind,
   WorkspaceKind,
   WritingStyleMode,
+  type ConsumedSourceItem,
   type RunRecord,
+  type Source,
 } from "@trendpublish/contracts";
+import { findSourcePack, parseOpmlFeeds, SOURCE_PACKS } from "#article/application";
 import { findBuiltInWritingStyle, parseLayoutSelection } from "#publishing";
 import {
   createWorkspaceEntity,
   type ContentIdentity,
   type ContentPlan,
   type KnowledgeBase,
-  type SourceCollection,
 } from "#workspace";
 import { factory, type AppVariables } from "../deps.ts";
+import { safeEqual } from "../middleware/auth.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
 import {
   paginate,
@@ -143,64 +151,285 @@ const deleteKnowledgeBase = factory.createHandlers(
 
 const listSources = factory.createHandlers(async (c) => {
   const { page, pageSize } = parsePage(c.req.queries());
-  const all = await (await c.var.deps.getRuntime()).workspace.list(WorkspaceKind.SourceCollection);
-  return c.json(paginate(all, page, pageSize));
+  const tag = c.req.query("tag")?.trim().toLowerCase();
+  const kind = c.req.query("kind")?.trim();
+  const q = c.req.query("q")?.trim().toLowerCase();
+  const all = await (await c.var.deps.getRuntime()).workspace.list(WorkspaceKind.Source);
+  const allTags = [...new Set(all.flatMap((source) => source.tags))].sort((a, b) =>
+    a.localeCompare(b),
+  );
+  const filtered = all.filter((source) => {
+    if (tag && !source.tags.some((t) => t.toLowerCase() === tag)) return false;
+    if (kind && kind !== "all" && source.kind !== kind) return false;
+    if (q) {
+      const hay =
+        `${source.name} ${source.tags.join(" ")} ${JSON.stringify(source.config)}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  return c.json({
+    ...paginate(filtered, page, pageSize),
+    allTags,
+    packs: SOURCE_PACKS,
+  });
 });
 
-const createSources = factory.createHandlers(
-  zValidator("json", saveSourceCollectionSchema, jsonValidator),
+const createSource = factory.createHandlers(
+  zValidator("json", saveSourceSchema, jsonValidator),
   async (c) => {
     const runtime = await c.var.deps.getRuntime();
     const body = c.req.valid("json");
-    const sourceCollection = createWorkspaceEntity({
-      id: `sources-${crypto.randomUUID()}`,
-      ...withoutRevision(body),
-      sources: body.sources.map((source) => ({
-        ...source,
-        id: source.id ?? `source-${crypto.randomUUID()}`,
-      })),
-    }) as SourceCollection;
-    await runtime.workspace.save(WorkspaceKind.SourceCollection, sourceCollection);
-    return c.json({ sourceCollection }, 201);
+    const prepared = prepareSourceInput(body);
+    const source = createWorkspaceEntity({
+      id: `source-${crypto.randomUUID()}`,
+      ...prepared,
+    }) as Source;
+    await runtime.workspace.save(WorkspaceKind.Source, source);
+    return c.json({ source }, 201);
   },
 );
 
-const updateSources = factory.createHandlers(
+const updateSource = factory.createHandlers(
   zValidator("param", objectIdParam, jsonValidator),
-  zValidator("json", saveSourceCollectionSchema, jsonValidator),
+  zValidator("json", saveSourceSchema, jsonValidator),
   async (c) => {
     const runtime = await c.var.deps.getRuntime();
+    const id = c.req.valid("param").id;
+    const existing = await runtime.workspace.get(WorkspaceKind.Source, id);
     const body = c.req.valid("json");
-    const sourceCollection = await updateWorkspaceDocument(
-      runtime.workspace,
-      WorkspaceKind.SourceCollection,
-      c.req.valid("param").id,
-      {
-        ...body,
-        sources: body.sources.map((source) => ({
-          ...source,
-          id: source.id ?? `source-${crypto.randomUUID()}`,
-        })),
-      },
-    );
-    return c.json({ sourceCollection });
+    const prepared = prepareSourceInput(body, existing);
+    const source = await updateWorkspaceDocument(runtime.workspace, WorkspaceKind.Source, id, {
+      revision: body.revision,
+      ...prepared,
+      ...(existing?.health ? { health: existing.health } : {}),
+    } as Parameters<typeof updateWorkspaceDocument>[3]);
+    return c.json({ source });
   },
 );
 
-const deleteSources = factory.createHandlers(
+const deleteSource = factory.createHandlers(
   zValidator("param", objectIdParam, jsonValidator),
   async (c) => {
     const runtime = await c.var.deps.getRuntime();
     const id = c.req.valid("param").id;
     if (
       (await runtime.workspace.list(WorkspaceKind.ContentPlan)).some((plan) =>
-        plan.sourceCollectionIds.includes(id),
+        (plan.sourceIds ?? []).includes(id),
       )
     ) {
-      throw new HttpError("来源集合正在被内容方案使用", 409);
+      throw new HttpError("数据源正在被内容方案直接引用，请先在方案中解绑", 409);
     }
-    await removeWorkspaceDocument(runtime.workspace, WorkspaceKind.SourceCollection, id);
+    await removeWorkspaceDocument(runtime.workspace, WorkspaceKind.Source, id);
     return c.json({ success: true });
+  },
+);
+
+const probeSource = factory.createHandlers(
+  zValidator("json", probeSourceSchema, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const { input } = c.req.valid("json");
+    const result = await runtime.sourceGatherer.probeSource(input, c.req.raw.signal);
+    return c.json({ probe: result });
+  },
+);
+
+const previewDraftSource = factory.createHandlers(
+  zValidator("json", saveSourceSchema, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const body = c.req.valid("json");
+    const preview = await runtime.sourceGatherer.previewSource(body, c.req.raw.signal);
+    return c.json({ preview });
+  },
+);
+
+const previewSavedSource = factory.createHandlers(
+  zValidator("param", objectIdParam, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const source = await runtime.workspace.get(WorkspaceKind.Source, c.req.valid("param").id);
+    if (!source) throw new HttpError("数据源不存在", 404);
+    const preview = await runtime.sourceGatherer.previewSource(source, c.req.raw.signal);
+    return c.json({ preview });
+  },
+);
+
+const listSourceSignals = factory.createHandlers(
+  zValidator("param", objectIdParam, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const id = c.req.valid("param").id;
+    const source = await runtime.workspace.get(WorkspaceKind.Source, id);
+    if (!source) throw new HttpError("数据源不存在", 404);
+    const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 30) || 30, 1), 200);
+    const items = await runtime.sourceSignals.listBySource(id, { limit });
+    return c.json({ items });
+  },
+);
+
+const listConsumedSources = factory.createHandlers(async (c) => {
+  const runtime = await c.var.deps.getRuntime();
+  const q = c.req.query("q")?.trim().toLowerCase();
+  const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 100) || 100, 1), 300);
+  const rows = runtime.consumedSources.listAllRecent
+    ? await runtime.consumedSources.listAllRecent(limit)
+    : [];
+  const filtered: ConsumedSourceItem[] = rows
+    .filter((row) => {
+      if (!q) return true;
+      return `${row.title ?? ""} ${row.canonicalUrl} ${row.scopeId}`.toLowerCase().includes(q);
+    })
+    .map((row) => ({
+      id: row.id,
+      scopeKind: row.scopeKind,
+      scopeId: row.scopeId,
+      canonicalUrl: row.canonicalUrl,
+      ...(row.title ? { title: row.title } : {}),
+      jobId: row.jobId,
+      packageId: row.packageId,
+      consumedAt: row.consumedAt,
+    }));
+  return c.json({ items: filtered, total: filtered.length });
+});
+
+const removeConsumedSource = factory.createHandlers(
+  zValidator("param", objectIdParam, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const id = c.req.valid("param").id;
+    const removed = runtime.consumedSources.removeById
+      ? await runtime.consumedSources.removeById(id)
+      : false;
+    if (!removed) throw new HttpError("去重记录不存在", 404);
+    return c.json({ success: true });
+  },
+);
+
+const clearConsumedSources = factory.createHandlers(async (c) => {
+  const runtime = await c.var.deps.getRuntime();
+  const removed = runtime.consumedSources.clearAll ? await runtime.consumedSources.clearAll() : 0;
+  return c.json({ success: true, removed });
+});
+
+const listSourcePacks = factory.createHandlers(async (c) => {
+  return c.json({ packs: SOURCE_PACKS });
+});
+
+const applySourcePack = factory.createHandlers(
+  zValidator("json", applySourcePackSchema, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const { packId } = c.req.valid("json");
+    const pack = findSourcePack(packId);
+    if (!pack) throw new HttpError(`行业来源包不存在：${packId}`, 404);
+    const existing = await runtime.workspace.list(WorkspaceKind.Source);
+    const existingNames = new Set(existing.map((item) => item.name.trim().toLowerCase()));
+    const created: Source[] = [];
+    let skipped = 0;
+    for (const draft of pack.sources) {
+      if (existingNames.has(draft.name.trim().toLowerCase())) {
+        skipped += 1;
+        continue;
+      }
+      const prepared = prepareSourceInput(draft);
+      const source = createWorkspaceEntity({
+        id: `source-${crypto.randomUUID()}`,
+        ...prepared,
+      }) as Source;
+      await runtime.workspace.save(WorkspaceKind.Source, source);
+      created.push(source);
+      existingNames.add(source.name.trim().toLowerCase());
+    }
+    return c.json({ created, skipped, packName: pack.name }, 201);
+  },
+);
+
+const importOpml = factory.createHandlers(
+  zValidator("json", importOpmlSchema, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const { opml, tags } = c.req.valid("json");
+    const parsed = parseOpmlFeeds(opml, tags);
+    if (!parsed.length) {
+      throw new HttpError("未在 OPML 中解析到任何有效的 RSS 订阅链接", 400);
+    }
+    const existing = await runtime.workspace.list(WorkspaceKind.Source);
+    const existingRssUrls = new Set(
+      existing
+        .filter((item): item is Extract<Source, { kind: "rss" }> => item.kind === SourceKind.Rss)
+        .map((item) => item.config.url.trim().toLowerCase()),
+    );
+    const created: Source[] = [];
+    let skipped = 0;
+    for (const draft of parsed) {
+      const url = draft.kind === SourceKind.Rss ? draft.config.url.trim().toLowerCase() : "";
+      if (url && existingRssUrls.has(url)) {
+        skipped += 1;
+        continue;
+      }
+      const source = createWorkspaceEntity({
+        id: `source-${crypto.randomUUID()}`,
+        ...prepareSourceInput(draft),
+      }) as Source;
+      await runtime.workspace.save(WorkspaceKind.Source, source);
+      created.push(source);
+      if (url) existingRssUrls.add(url);
+    }
+    return c.json({ created, skipped, totalParsed: parsed.length }, 201);
+  },
+);
+
+const ingestWebhookSignal = factory.createHandlers(
+  zValidator("param", objectIdParam, jsonValidator),
+  zValidator("json", ingestWebhookPayloadSchema, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const id = c.req.valid("param").id;
+    const source = await runtime.workspace.get(WorkspaceKind.Source, id);
+    if (!source || source.kind !== SourceKind.Webhook) {
+      throw new HttpError("Webhook 数据源不存在", 404);
+    }
+    if (!source.enabled) {
+      throw new HttpError("Webhook 数据源已停用", 403);
+    }
+    const provided =
+      c.req.header("X-Source-Token")?.trim() ||
+      (c.req.header("Authorization")?.startsWith("Bearer ")
+        ? c.req.header("Authorization")!.slice("Bearer ".length).trim()
+        : "");
+    if (!provided) {
+      throw new HttpError("缺少 Webhook 认证令牌（X-Source-Token 或 Authorization: Bearer）", 401);
+    }
+    const apiKey = await c.var.deps.getApiKey();
+    const tokenOk =
+      (source.config.ingestToken && safeEqual(provided, source.config.ingestToken)) ||
+      safeEqual(provided, apiKey);
+    if (!tokenOk) {
+      throw new HttpError("Webhook 认证令牌无效", 401);
+    }
+
+    const payload = c.req.valid("json");
+    const rawItems = "items" in payload ? payload.items : [payload];
+    const nowIso = new Date().toISOString();
+    const stored = await runtime.sourceSignals.upsertMany(
+      rawItems.map((item) => ({
+        sourceId: source.id,
+        sourceName: source.name,
+        url: item.url,
+        title: item.title,
+        snippet: item.snippet,
+        content: item.content,
+        author: item.author,
+        publishedAt: item.publishedAt,
+        score: item.score,
+        mediaType: item.mediaType,
+        origin: "webhook",
+        fetchedAt: nowIso,
+      })),
+    );
+    return c.json({ ok: true, ingested: stored.length, signals: stored }, 201);
   },
 );
 
@@ -298,10 +527,21 @@ export const contentConfigRoutes = new Hono<{ Variables: AppVariables }>()
   .post("/api/knowledge-bases", ...createKnowledgeBase)
   .patch("/api/knowledge-bases/:id", ...updateKnowledgeBase)
   .delete("/api/knowledge-bases/:id", ...deleteKnowledgeBase)
-  .get("/api/source-collections", ...listSources)
-  .post("/api/source-collections", ...createSources)
-  .patch("/api/source-collections/:id", ...updateSources)
-  .delete("/api/source-collections/:id", ...deleteSources)
+  .get("/api/sources", ...listSources)
+  .post("/api/sources", ...createSource)
+  .post("/api/sources/probe", ...probeSource)
+  .post("/api/sources/preview", ...previewDraftSource)
+  .get("/api/sources/packs", ...listSourcePacks)
+  .post("/api/sources/packs/apply", ...applySourcePack)
+  .post("/api/sources/import-opml", ...importOpml)
+  .get("/api/sources/consumed", ...listConsumedSources)
+  .delete("/api/sources/consumed", ...clearConsumedSources)
+  .delete("/api/sources/consumed/:id", ...removeConsumedSource)
+  .patch("/api/sources/:id", ...updateSource)
+  .delete("/api/sources/:id", ...deleteSource)
+  .post("/api/sources/:id/preview", ...previewSavedSource)
+  .get("/api/sources/:id/signals", ...listSourceSignals)
+  .post("/api/webhooks/sources/:id", ...ingestWebhookSignal)
   .get("/api/content-plans", ...listContentPlans)
   .post("/api/content-plans", ...createContentPlan)
   .patch("/api/content-plans/:id", ...updateContentPlan)
@@ -325,13 +565,11 @@ async function validateContentPlan(
 ) {
   const identity = await runtime.workspace.get(WorkspaceKind.Identity, body.identityId);
   if (!identity) throw new HttpError("内容方案绑定的内容身份不存在", 400);
-  const sourceCollections: SourceCollection[] = [];
-  for (const sourceId of body.sourceCollectionIds) {
-    const collection = await runtime.workspace.get(WorkspaceKind.SourceCollection, sourceId);
-    if (!collection) {
-      throw new HttpError(`内容方案绑定的来源集合不存在：${sourceId}`, 400);
+  for (const sourceId of body.sourceIds ?? []) {
+    const source = await runtime.workspace.get(WorkspaceKind.Source, sourceId);
+    if (!source) {
+      throw new HttpError(`内容方案绑定的数据源不存在：${sourceId}`, 400);
     }
-    sourceCollections.push(collection);
   }
   for (const knowledgeBaseId of body.knowledgeBaseIds ?? []) {
     if (!(await runtime.workspace.get(WorkspaceKind.KnowledgeBase, knowledgeBaseId))) {
@@ -416,57 +654,58 @@ async function validateContentPlan(
     throw new HttpError(`连接 ${modelConnection.name} 不支持原生 Tool Calling`, 400);
   }
   if (body.agent) {
-    for (const connectionId of body.agent.toolConnectionIds) {
+    for (const connectionId of body.agent.toolConnectionIds ?? []) {
       const connection = connections.get(connectionId);
       if (!connection?.enabled) throw new HttpError(`工具连接不存在或已禁用：${connectionId}`, 400);
       const capabilities = definitions.get(connection.connectorId)?.capabilities ?? [];
       if (
         !capabilities.some((capability) =>
-          ["source-search", "source-fetch", "image"].includes(capability),
+          [
+            "source-search",
+            "source-fetch",
+            "source-feed",
+            "browser-extension",
+            "audio-transcribe",
+            "image",
+          ].includes(capability),
         )
       ) {
         throw new HttpError(`连接 ${connection.name} 没有可供内容 Agent 使用的工具能力`, 400);
       }
     }
   }
-  const enabledSources = sourceCollections
-    .filter((collection) => collection.enabled)
-    .flatMap((collection) => collection.sources)
-    .filter((source) => source.enabled);
-  const needsSearch = enabledSources.some((source) => source.kind === "query");
-  const needsFetch = enabledSources.length > 0;
-  const selected = body.researchConnections ?? { search: [], fetch: [] };
-  if (body.agent) return;
-  validateResearchConnections("source-search", selected.search ?? [], needsSearch);
-  validateResearchConnections("source-fetch", selected.fetch ?? [], needsFetch);
+}
 
-  function validateResearchConnections(
-    capability: "source-search" | "source-fetch",
-    connectionIds: string[],
-    required: boolean,
-  ): void {
-    for (const connectionId of connectionIds) {
-      const connection = connections.get(connectionId);
-      if (!connection?.enabled) throw new HttpError(`连接不存在或已禁用：${connectionId}`, 400);
-      if (!definitions.get(connection.connectorId)?.capabilities.includes(capability)) {
-        throw new HttpError(`连接 ${connection.name} 不支持 ${capability} 能力`, 400);
-      }
-    }
-    if (
-      required &&
-      !connectionIds.length &&
-      ![...connections.values()].some(
-        (connection) =>
-          connection.enabled &&
-          definitions.get(connection.connectorId)?.capabilities.includes(capability),
-      )
-    ) {
-      throw new HttpError(
-        capability === "source-search"
-          ? "查询来源需要至少一个可用的搜索连接"
-          : "来源需要至少一个可用的网页抓取连接",
-        400,
-      );
+function prepareSourceInput(
+  body: Record<string, any>,
+  existing?: Source | null,
+): Omit<Source, "id" | "revision" | "createdAt" | "updatedAt"> {
+  const clean = withoutRevision(body) as Record<string, any>;
+  const tags = [
+    ...new Set(
+      (Array.isArray(clean.tags) ? clean.tags : [])
+        .map((t: unknown) => (typeof t === "string" ? t.trim() : ""))
+        .filter(Boolean),
+    ),
+  ];
+  const config = structuredClone(clean.config ?? {});
+  if (clean.kind === SourceKind.Webhook) {
+    const existingToken =
+      existing?.kind === SourceKind.Webhook ? existing.config.ingestToken : undefined;
+    if (!config.ingestToken) {
+      config.ingestToken = existingToken ?? `whk_${crypto.randomUUID().replaceAll("-", "")}`;
     }
   }
+  return {
+    name: String(clean.name ?? "").trim(),
+    enabled: clean.enabled !== false,
+    kind: clean.kind,
+    tags,
+    priorityWeight:
+      typeof clean.priorityWeight === "number" && Number.isFinite(clean.priorityWeight)
+        ? clean.priorityWeight
+        : 1,
+    config,
+    ...(clean.filters ? { filters: clean.filters } : {}),
+  } as Omit<Source, "id" | "revision" | "createdAt" | "updatedAt">;
 }

@@ -2,11 +2,17 @@ import { Cron } from "croner";
 import { RunKind, RunTriggerKind, WorkspaceKind } from "@trendpublish/contracts";
 import type { BackgroundTasks, JobStore, RunManager } from "#runtime";
 import { Logger } from "#shared/logging";
-import type { WorkspaceRepository } from "#workspace";
+import type { Automation, ContentPlan, WorkspaceRepository } from "#workspace";
 import type { AutomationApplication } from "./automation-application.ts";
 import { createPublicationSessions } from "./publication-sessions.ts";
 
 const logger = new Logger("automation-scheduler");
+
+export interface HotspotProbeResult {
+  triggered: boolean;
+  topic?: string;
+  reason?: string;
+}
 
 export interface AutomationSchedulerOptions {
   workspace: WorkspaceRepository;
@@ -14,6 +20,12 @@ export interface AutomationSchedulerOptions {
   runs: RunManager;
   automations: AutomationApplication;
   background: BackgroundTasks;
+  hotspotProbe?: (
+    automation: Automation,
+    plan: ContentPlan,
+    now: Date,
+  ) => Promise<HotspotProbeResult>;
+  onHourlyMaintenance?: (now: Date) => Promise<void>;
   now?: () => Date;
   /** 扫描间隔；默认 30 秒。 */
   intervalMs?: number;
@@ -31,6 +43,8 @@ export class AutomationScheduler {
   private readonly catchUpWindowMs: number;
   private timer?: ReturnType<typeof setInterval>;
   private ticking = false;
+  private readonly probedHotspotBuckets = new Map<string, number>();
+  private lastMaintenanceAtMs = 0;
 
   constructor(private readonly options: AutomationSchedulerOptions) {
     this.now = options.now ?? (() => new Date());
@@ -59,28 +73,83 @@ export class AutomationScheduler {
     try {
       const now = this.now();
       const automations = await this.options.workspace.list(WorkspaceKind.Automation);
+      const activeIds = new Set(automations.map((a) => a.id));
+      for (const id of this.probedHotspotBuckets.keys()) {
+        if (!activeIds.has(id)) this.probedHotspotBuckets.delete(id);
+      }
+      if (
+        this.options.onHourlyMaintenance &&
+        now.getTime() - this.lastMaintenanceAtMs >= 60 * 60_000
+      ) {
+        this.lastMaintenanceAtMs = now.getTime();
+        void this.options.onHourlyMaintenance(now).catch((error) => {
+          logger.error("定时维护任务失败:", error instanceof Error ? error.message : String(error));
+        });
+      }
       for (const automation of automations) {
-        if (!automation.enabled || automation.trigger.type !== "schedule") continue;
-        const fireAt = previousFireTime(automation.trigger.cron, automation.trigger.timezone, now);
-        if (!fireAt) continue;
-        if (now.getTime() - fireAt.getTime() > this.catchUpWindowMs) continue;
-        const jobId = scheduledJobId(automation.id, fireAt);
-        if (await this.options.jobs.get(jobId)) continue;
-        await this.fire(automation.id, automation.contentPlanId, jobId);
+        if (!automation.enabled) continue;
+        if (automation.trigger.type === "schedule") {
+          const fireAt = previousFireTime(
+            automation.trigger.cron,
+            automation.trigger.timezone,
+            now,
+          );
+          if (!fireAt) continue;
+          if (now.getTime() - fireAt.getTime() > this.catchUpWindowMs) continue;
+          const jobId = scheduledJobId(automation.id, fireAt);
+          if (await this.options.jobs.get(jobId)) continue;
+          await this.fire(automation.id, automation.contentPlanId, jobId);
+          continue;
+        }
+        if (automation.trigger.type === "hotspot" && this.options.hotspotProbe) {
+          const intervalMs = Math.max(5, automation.trigger.intervalMinutes) * 60_000;
+          const bucketMs = Math.floor(now.getTime() / intervalMs) * intervalMs;
+          if (this.probedHotspotBuckets.get(automation.id) === bucketMs) continue;
+          const jobId = hotspotJobId(automation.id, new Date(bucketMs));
+          if (await this.options.jobs.get(jobId)) {
+            this.probedHotspotBuckets.set(automation.id, bucketMs);
+            continue;
+          }
+          const plan = await this.options.workspace.get(
+            WorkspaceKind.ContentPlan,
+            automation.contentPlanId,
+          );
+          if (!plan || !plan.enabled) continue;
+          this.probedHotspotBuckets.set(automation.id, bucketMs);
+          try {
+            const probe = await this.options.hotspotProbe(automation, plan, now);
+            if (!probe.triggered) continue;
+            await this.fire(automation.id, automation.contentPlanId, jobId, probe.topic);
+          } catch (error) {
+            logger.error(
+              `热点探测失败 (${automation.name}):`,
+              error instanceof Error ? error.message : String(error),
+            );
+          }
+        }
       }
     } finally {
       this.ticking = false;
     }
   }
 
-  private async fire(automationId: string, contentPlanId: string, jobId: string): Promise<void> {
+  private async fire(
+    automationId: string,
+    contentPlanId: string,
+    jobId: string,
+    requestedTopic?: string,
+  ): Promise<void> {
     const plan = await this.options.workspace.get(WorkspaceKind.ContentPlan, contentPlanId);
     if (!plan || !plan.enabled) return;
     const runId = `run-${crypto.randomUUID()}`;
     try {
       // 先以确定性 jobId 抢占执行权，冲突时直接跳过，避免留下孤儿 Run/Session。
       await this.options.automations.createRunJob(
-        { automationId, destinations: plan.publishing.destinations },
+        {
+          automationId,
+          destinations: plan.publishing.destinations,
+          ...(requestedTopic ? { requestedTopic } : {}),
+        },
         { runId, jobId },
       );
     } catch {
@@ -109,6 +178,10 @@ export class AutomationScheduler {
 
 export function scheduledJobId(automationId: string, fireAt: Date): string {
   return `scheduled:${automationId}:${fireAt.toISOString()}`;
+}
+
+export function hotspotJobId(automationId: string, bucketStart: Date): string {
+  return `hotspot:${automationId}:${bucketStart.toISOString()}`;
 }
 
 /** 计算不晚于 now 的最近一次 cron 触发时刻；cron 或时区无效时返回 null。 */

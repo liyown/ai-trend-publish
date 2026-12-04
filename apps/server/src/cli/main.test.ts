@@ -159,6 +159,22 @@ test("service install starts the daemon, then registers autostart", async () => 
   expect(output()).toContain("已注册开机自启");
 });
 
+test("service install shows notes when autostart takes effect later", async () => {
+  const serviceInstall = vi.fn().mockResolvedValue({
+    platform: "systemd",
+    installed: true,
+    file: "/home/me/.config/systemd/user/trendpublish.service",
+    instructions: ["当前 systemd 用户会话不可用，开机自启将在下次登录时生效。"],
+  });
+  expect(
+    await runCommand(["service", "install"], {
+      daemonStart: async () => "started",
+      serviceInstall,
+    }),
+  ).toBe(0);
+  expect(output()).toContain("下次登录时生效");
+});
+
 test("service install fails with instructions when registration is not possible", async () => {
   const daemonStart = vi.fn().mockResolvedValue("started");
   const serviceInstall = vi.fn().mockResolvedValue({

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -56,16 +56,23 @@ export interface ServiceUninstallResult {
 
 const execFileAsync = promisify(execFile);
 
-async function defaultRun(command: string, args: string[]): Promise<CommandResult> {
+/** Runs `launchctl` / `systemctl`, reporting spawn failures (missing binary) instead of a bare exit code. */
+export async function runServiceCommand(command: string, args: string[]): Promise<CommandResult> {
   try {
     const { stdout, stderr } = await execFileAsync(command, args, { timeout: 15_000 });
     return { code: 0, stdout, stderr };
   } catch (error) {
     const failure = error as { code?: number | string; stdout?: string; stderr?: string };
+    // ENOENT ("spawn systemctl ENOENT") arrives in `message`, with an empty `stderr`.
+    const stderr = failure.stderr?.trim()
+      ? failure.stderr
+      : error instanceof Error
+        ? error.message
+        : String(error);
     return {
       code: typeof failure.code === "number" ? failure.code : 1,
       stdout: failure.stdout ?? "",
-      stderr: failure.stderr ?? (error instanceof Error ? error.message : String(error)),
+      stderr,
     };
   }
 }
@@ -98,7 +105,7 @@ function resolveEnv(deps: ServiceDeps): Record<string, string> {
 function resolveRun(
   deps: ServiceDeps,
 ): (command: string, args: string[]) => Promise<CommandResult> {
-  return deps.run ?? defaultRun;
+  return deps.run ?? runServiceCommand;
 }
 
 function escapeXml(value: string): string {
@@ -121,6 +128,33 @@ export function launchdPlistPath(home: string): string {
 
 export function systemdUnitPath(home: string): string {
   return path.join(home, ".config", "systemd", "user", SYSTEMD_UNIT_NAME);
+}
+
+function systemdUserDir(home: string): string {
+  return path.join(home, ".config", "systemd", "user");
+}
+
+/** `systemd enable` works by placing this symlink; written directly when no user manager is running. */
+function systemdWantsLink(home: string): string {
+  return path.join(systemdUserDir(home), "default.target.wants", SYSTEMD_UNIT_NAME);
+}
+
+/** Every wants-symlink that could enable the unit (the one we write plus any created by systemctl). */
+function systemdWantsEntries(home: string): string[] {
+  const userDir = systemdUserDir(home);
+  if (!existsSync(userDir)) return [];
+  return readdirSync(userDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name.endsWith(".wants"))
+    .map((entry) => path.join(userDir, entry.name, SYSTEMD_UNIT_NAME));
+}
+
+/** systemctl without a reachable user manager prints a bus error; anything else is a real failure. */
+function isUserManagerUnavailable(result: CommandResult): boolean {
+  return /failed to connect to bus|cannot autolaunch|cannot connect to bus/i.test(result.stderr);
+}
+
+function runDetail(result: CommandResult): string {
+  return result.stderr.trim() || `退出码 ${result.code}`;
 }
 
 export function buildLaunchdPlist(options: {
@@ -223,23 +257,26 @@ export async function serviceUninstall(deps: ServiceDeps = {}): Promise<ServiceU
     const domain = `gui/${deps.uid ?? process.getuid?.() ?? 0}`;
     unloaded = await run("launchctl", ["bootout", `${domain}/${LAUNCHD_LABEL}`]);
   } else {
-    unloaded = await run("systemctl", ["--user", "disable", "--now", SYSTEMD_UNIT_NAME]);
+    // Only stop the autostart registration; `--now` would also stop a service the user is using.
+    unloaded = await run("systemctl", ["--user", "disable", SYSTEMD_UNIT_NAME]);
+    // Drop the wants symlinks even if systemctl could not run (no user manager): that is the
+    // registration itself, so removing it offline is equivalent to `disable`.
+    for (const link of systemdWantsEntries(home)) rmSync(link, { force: true });
   }
   rmSync(file, { force: true });
   if (platform === "systemd") await run("systemctl", ["--user", "daemon-reload"]);
 
-  // Only flag a real failure: "nothing was loaded" is the normal answer for a stale file.
+  // Only flag a real failure: "nothing was loaded" and "no user manager" are normal for a stale file.
   const failed =
     unloaded.code !== 0 &&
+    !isUserManagerUnavailable(unloaded) &&
     !/no such process|not find|not loaded|does not exist/i.test(unloaded.stderr);
   return {
     platform,
     removed: existed,
     file,
     detail:
-      existed && failed
-        ? `已删除 ${file}，但卸载服务失败：${unloaded.stderr.trim() || `退出码 ${unloaded.code}`}`
-        : undefined,
+      existed && failed ? `已删除 ${file}，但卸载服务失败：${runDetail(unloaded)}` : undefined,
   };
 }
 
@@ -299,20 +336,57 @@ async function installSystemd(context: {
   writeFileSync(file, buildSystemdUnit({ entry, env }), { mode: 0o644 });
 
   const reloaded = await run("systemctl", ["--user", "daemon-reload"]);
-  // `enable` (without `--now`) only registers the unit; the caller starts the daemon itself.
   const enabled =
     reloaded.code === 0
       ? await run("systemctl", ["--user", "enable", SYSTEMD_UNIT_NAME])
       : reloaded;
   if (enabled.code !== 0) {
+    // A missing systemctl means this is not a systemd host; the unit file alone cannot autostart.
+    if (enabled.stderr.includes("ENOENT")) {
+      return {
+        platform: "systemd",
+        installed: false,
+        file,
+        detail: `已写入 ${file}，但当前系统没有可用的 systemctl：${runDetail(enabled)}`,
+        instructions: [
+          "请改用发行版自带的服务管理器注册开机自启，命令为：trendpublish daemon start",
+        ],
+      };
+    }
+    // No user manager is running (ssh/container): `enable` is only a symlink, so write it directly.
+    // It takes effect at the next login, when systemd starts the user manager.
+    if (isUserManagerUnavailable(enabled)) {
+      const link = systemdWantsLink(home);
+      mkdirSync(path.dirname(link), { recursive: true });
+      rmSync(link, { force: true });
+      symlinkSync(`../${SYSTEMD_UNIT_NAME}`, link);
+      return {
+        platform: "systemd",
+        installed: true,
+        file,
+        instructions: ["当前 systemd 用户会话不可用，开机自启将在下次登录时生效。"],
+      };
+    }
     return {
       platform: "systemd",
       installed: false,
       file,
-      detail: `已写入 ${file}，但 systemd 用户会话不可用：${enabled.stderr.trim() || `退出码 ${enabled.code}`}`,
+      detail: `已写入 ${file}，但注册开机自启失败：${runDetail(enabled)}`,
+      instructions: [`在登录会话中执行：systemctl --user enable ${SYSTEMD_UNIT_NAME}`],
+    };
+  }
+
+  // Activate the unit so `systemctl --user stop/start` reflects reality right away. ExecStart is
+  // `trendpublish daemon start`, which is a no-op here because the daemon is already running.
+  const started = await run("systemctl", ["--user", "start", SYSTEMD_UNIT_NAME]);
+  if (started.code !== 0) {
+    return {
+      platform: "systemd",
+      installed: true,
+      file,
       instructions: [
-        `在登录会话中执行：systemctl --user enable --now ${SYSTEMD_UNIT_NAME}`,
-        "若需要在未登录时也运行：sudo loginctl enable-linger $USER",
+        `开机自启已注册，但启动单元失败：${runDetail(started)}`,
+        `可手动执行：systemctl --user start ${SYSTEMD_UNIT_NAME}`,
       ],
     };
   }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -7,6 +7,7 @@ import {
   buildSystemdUnit,
   LAUNCHD_LABEL,
   launchdPlistPath,
+  runServiceCommand,
   serviceInstall,
   serviceUninstall,
   SYSTEMD_UNIT_NAME,
@@ -135,22 +136,53 @@ test("serviceInstall writes a systemd user unit and enables it on Linux", async 
   expect(calls).toEqual([
     ["systemctl", "--user", "daemon-reload"],
     ["systemctl", "--user", "enable", SYSTEMD_UNIT_NAME],
+    ["systemctl", "--user", "start", SYSTEMD_UNIT_NAME],
   ]);
 });
 
-test("serviceInstall explains how to enable the unit when no systemd user session exists", async () => {
+test("serviceInstall registers the unit offline when no systemd user session exists", async () => {
   const { run } = recorder({
     "daemon-reload": { code: 1, stdout: "", stderr: "Failed to connect to bus" },
   });
   const result = await serviceInstall({ platform: "linux", homeDir: home, entry, env, run });
 
-  expect(result.installed).toBe(false);
-  expect(result.detail).toContain("Failed to connect to bus");
-  expect(result.instructions.join("\n")).toContain(
-    `systemctl --user enable --now ${SYSTEMD_UNIT_NAME}`,
-  );
-  expect(result.instructions.join("\n")).toContain("loginctl enable-linger");
+  expect(result.installed).toBe(true);
+  expect(result.instructions.join("\n")).toContain("下次登录时生效");
   expect(existsSync(systemdUnitPath(home))).toBe(true);
+  const link = path.join(
+    home,
+    ".config",
+    "systemd",
+    "user",
+    "default.target.wants",
+    SYSTEMD_UNIT_NAME,
+  );
+  expect(lstatSync(link).isSymbolicLink()).toBe(true);
+});
+
+test("serviceInstall fails with instructions when systemctl is not installed", async () => {
+  const { run } = recorder({
+    "daemon-reload": { code: 1, stdout: "", stderr: "spawn systemctl ENOENT" },
+  });
+  const result = await serviceInstall({ platform: "linux", homeDir: home, entry, env, run });
+  expect(result.installed).toBe(false);
+  expect(result.detail).toContain("没有可用的 systemctl");
+  expect(result.instructions.join("\n")).toContain("trendpublish daemon start");
+});
+
+test("serviceInstall reports when the unit cannot be started", async () => {
+  const { run } = recorder({
+    start: { code: 1, stdout: "", stderr: "Job failed" },
+  });
+  const result = await serviceInstall({ platform: "linux", homeDir: home, entry, env, run });
+  expect(result.installed).toBe(true);
+  expect(result.instructions.join("\n")).toContain("启动单元失败");
+});
+
+test("runServiceCommand reports a missing binary instead of a bare exit code", async () => {
+  const result = await runServiceCommand("trendpublish-missing-command-xyz", []);
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("ENOENT");
 });
 
 test("serviceInstall refuses unsupported platforms without touching the filesystem", async () => {
@@ -217,6 +249,31 @@ test("serviceUninstall flags a real unload failure but ignores a stale file", as
   expect(benign.detail).toBeUndefined();
 });
 
+test("serviceUninstall removes an offline wants symlink without a user manager", async () => {
+  const link = path.join(
+    home,
+    ".config",
+    "systemd",
+    "user",
+    "default.target.wants",
+    SYSTEMD_UNIT_NAME,
+  );
+  const offline = recorder({
+    "daemon-reload": { code: 1, stdout: "", stderr: "Failed to connect to bus" },
+  });
+  await serviceInstall({ platform: "linux", homeDir: home, entry, env, run: offline.run });
+  expect(existsSync(link)).toBe(true);
+
+  const removed = await serviceUninstall({
+    platform: "linux",
+    homeDir: home,
+    run: offline.run,
+  });
+  expect(removed).toMatchObject({ removed: true, detail: undefined });
+  expect(existsSync(link)).toBe(false);
+  expect(existsSync(systemdUnitPath(home))).toBe(false);
+});
+
 test("serviceUninstall disables the systemd unit before deleting it", async () => {
   const { run, calls } = recorder();
   await serviceInstall({ platform: "linux", homeDir: home, entry, env, run });
@@ -225,7 +282,7 @@ test("serviceUninstall disables the systemd unit before deleting it", async () =
   expect(result).toMatchObject({ platform: "systemd", removed: true });
   expect(existsSync(systemdUnitPath(home))).toBe(false);
   expect(calls.slice(-2)).toEqual([
-    ["systemctl", "--user", "disable", "--now", SYSTEMD_UNIT_NAME],
+    ["systemctl", "--user", "disable", SYSTEMD_UNIT_NAME],
     ["systemctl", "--user", "daemon-reload"],
   ]);
 });

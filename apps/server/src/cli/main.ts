@@ -428,6 +428,8 @@ export async function runCommand(argv: string[], deps: RunCommandDeps = {}): Pro
         const result = await installService();
         if (result.installed) {
           out(`已注册开机自启（${result.file}）`);
+          // e.g. "takes effect at next login" or "the unit could not be started".
+          for (const line of result.instructions) out(`  ${line}`);
           return 0;
         }
         err(result.detail ?? "注册开机自启失败");

@@ -272,10 +272,17 @@ async function handleCommand(command: BackgroundCommand): Promise<BackgroundResp
         serverUrl: settings.serverUrl,
         pairingToken: settings.pairingToken,
       });
-      const clipped = await clipActiveTabToServer(client, command.knowledgeBaseId);
+      const clipped = await clipActiveTabToServer(client, {
+        target: command.target,
+        sourceId: command.sourceId,
+        knowledgeBaseId: command.knowledgeBaseId,
+      });
       return {
         ok: true,
-        message: `已剪藏《${clipped.title}》至知识库「${clipped.knowledgeBaseName}」`,
+        message:
+          clipped.target === "source"
+            ? `已剪藏《${clipped.title}》推入数据源「${clipped.sourceName}」，下次定时任务将自动消费`
+            : `已剪藏《${clipped.title}》至知识库「${clipped.knowledgeBaseName}」`,
       };
     }
   }

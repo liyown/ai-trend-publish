@@ -1,30 +1,70 @@
 import { expect, test } from "vitest";
 import {
+  ingestWebhookSignalItemSchema,
   publishContentSchema,
   saveChannelAccountSchema,
   saveContentPlanSchema,
-  saveSourceCollectionSchema,
+  saveSourceSchema,
 } from "./schemas.ts";
 
-test("source collections accept explicit URL and query seeds", () => {
-  const parsed = saveSourceCollectionSchema.safeParse({
-    name: "主动研究来源",
+test("sources accept structured RSS, feed, site-monitor, and webhook configurations", () => {
+  const rss = saveSourceSchema.safeParse({
+    name: "OpenAI Blog",
     enabled: true,
-    sources: [
-      {
-        kind: "url",
-        url: "https://example.com/news",
-        enabled: true,
-      },
-      {
-        kind: "query",
-        query: "AI agent runtime release",
-        enabled: true,
-      },
-    ],
+    kind: "rss",
+    tags: ["AI"],
+    priorityWeight: 1.5,
+    config: { url: "https://openai.com/blog/rss.xml" },
+    filters: { includeKeywords: ["GPT"], minScore: 10, limit: 15 },
+  });
+  const feed = saveSourceSchema.safeParse({
+    name: "GitHub Trending",
+    enabled: true,
+    kind: "feed",
+    tags: ["开源"],
+    config: { provider: "github-trending", githubLanguage: "typescript", githubSince: "daily" },
+  });
+  const webhook = saveSourceSchema.safeParse({
+    name: "浏览器剪藏信号源",
+    enabled: true,
+    kind: "webhook",
+    tags: ["剪藏"],
+    config: { description: "来自浏览器扩展" },
   });
 
-  expect(parsed.success).toBe(true);
+  expect(rss.success).toBe(true);
+  expect(feed.success).toBe(true);
+  expect(webhook.success).toBe(true);
+});
+
+test("sources and webhook signals reject non-HTTP URL schemes such as javascript: and file:", () => {
+  const jsRss = saveSourceSchema.safeParse({
+    name: "Bad RSS",
+    enabled: true,
+    kind: "rss",
+    tags: [],
+    config: { url: "javascript:alert(1)" },
+  });
+  const fileMonitor = saveSourceSchema.safeParse({
+    name: "Bad Monitor",
+    enabled: true,
+    kind: "site-monitor",
+    tags: [],
+    config: { url: "file:///etc/passwd" },
+  });
+  const jsWebhook = ingestWebhookSignalItemSchema.safeParse({
+    title: "XSS payload",
+    url: "javascript:alert(document.cookie)",
+  });
+  const validWebhook = ingestWebhookSignalItemSchema.safeParse({
+    title: "Valid signal",
+    url: "https://example.com/post/1",
+  });
+
+  expect(jsRss.success).toBe(false);
+  expect(fileMonitor.success).toBe(false);
+  expect(jsWebhook.success).toBe(false);
+  expect(validWebhook.success).toBe(true);
 });
 
 test("channel accounts retain publisher connector references", () => {
@@ -60,7 +100,9 @@ test("content plans retain only the turn budget from payloads", () => {
     name: "每日简报",
     enabled: true,
     identityId: "identity-1",
-    sourceCollectionIds: [],
+    sourceIds: [],
+    sourceTags: ["AI"],
+    emptySignalPolicy: "skip",
     connections: { chat: "model-1" },
     agent: {
       modelConnectionId: "model-1",

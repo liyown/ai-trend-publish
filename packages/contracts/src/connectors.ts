@@ -37,6 +37,8 @@ export interface PublicConnectorDefinition {
   description: string;
   category: ConnectorCategory;
   group?: string;
+  /** True for zero-config system built-in capabilities that work without creating a Connection row. */
+  builtIn?: boolean;
   capabilities: string[];
   fields: ConnectorField[];
   requestOverrides: boolean;

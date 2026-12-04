@@ -54,8 +54,9 @@ const CONNECTION_CATEGORY_TABS: Array<{
   },
   {
     id: ConnectorCategory.Source,
-    label: "信息来源",
-    description: "联网搜索、网页抓取与开放社区数据源。",
+    label: "信息来源增强",
+    description:
+      "配置需要 API Key 或自建地址的增强引擎（博查/Tavily/Firecrawl/Jina/RSSHub/Whisper）；零配置内置采集能力无需建连接，已自动就绪。",
   },
   {
     id: ConnectorCategory.Notification,

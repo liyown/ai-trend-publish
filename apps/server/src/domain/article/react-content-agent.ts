@@ -16,7 +16,7 @@ import type {
   MaterialSnapshot,
   WorkingArticle,
 } from "./domain.ts";
-import type { ConfiguredResearchSeed, ResearchTool } from "./extensions.ts";
+import type { PreGatheredBriefing, ResearchTool } from "./extensions.ts";
 import type { TaskContext } from "#runtime";
 import { ArticleCompiler } from "./compiler.ts";
 import { isBlockingDiagnostic } from "./domain.ts";
@@ -36,7 +36,7 @@ export interface ContentReactAgentOptions {
   strategyInstructions: string;
   titleRange?: { minLength: number; maxLength: number };
   tools?: ResearchTool[];
-  seeds?: ConfiguredResearchSeed[];
+  briefing?: PreGatheredBriefing;
   budget?: { maxTurns?: number };
 }
 
@@ -51,6 +51,9 @@ export class ContentReactAgent {
   async produce(input: ArticleInput, task: TaskContext): Promise<ContentReactAgentResult> {
     const materials = deduplicateMaterials(structuredClone(input.materials ?? []));
     const tools = this.createTools(materials);
+    const briefingFromMeta =
+      (input.metadata?.preGatheredBriefing as unknown as PreGatheredBriefing | undefined) ??
+      this.options.briefing;
     return await new ReactAgent(this.options.model).run({
       system: this.systemPrompt(input),
       user: JSON.stringify({
@@ -58,7 +61,7 @@ export class ContentReactAgent {
         requestedAt: input.requestedAt,
         instructions: input.metadata?.instructions,
         keywords: input.metadata?.keywords,
-        configuredSources: this.options.seeds ?? [],
+        ...(briefingFromMeta ? { preGatheredBriefing: briefingFromMeta } : {}),
         initialMaterialIds: materials.map((material) => material.id),
       }),
       tools,
@@ -212,12 +215,16 @@ export class ContentReactAgent {
         },
       });
     }
-    for (const [index, researchTool] of (this.options.tools ?? []).entries()) {
+    const toolCounts = { search: 0, feed: 0, fetch: 0 };
+    for (const researchTool of this.options.tools ?? []) {
       if (researchTool.capability === "search") {
+        toolCounts.search += 1;
+        const name = toolCounts.search === 1 ? "search_web" : `search_web_${toolCounts.search}`;
         tools.push({
-          name: `search_sources_${index + 1}`,
+          name,
           version: researchTool.version,
-          description: `使用授权连接 ${researchTool.id} 搜索新闻、来源和证据候选 URL（支持 timeRange 时间窗口与 includeDomains 域名过滤）。搜索摘要不能直接作为证据；已报道过的条目会标注 alreadyCovered: true。`,
+          description:
+            "智能联网搜索新闻、来源和证据候选 URL（自动按语言路由最优搜索引擎并降级兜底；支持 timeRange 时间窗口与 includeDomains/excludeDomains 域名过滤）。搜索摘要不能直接作为证据；已报道条目会标注 alreadyCovered: true。",
           inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -229,6 +236,10 @@ export class ContentReactAgent {
                 enum: ["24h", "72h", "7d", "30d", "all"],
               },
               includeDomains: {
+                type: "array",
+                items: { type: "string", minLength: 1 },
+              },
+              excludeDomains: {
                 type: "array",
                 items: { type: "string", minLength: 1 },
               },
@@ -248,6 +259,13 @@ export class ContentReactAgent {
                       ),
                     }
                   : {}),
+                ...(Array.isArray(value.excludeDomains)
+                  ? {
+                      excludeDomains: value.excludeDomains.filter(
+                        (item): item is string => typeof item === "string",
+                      ),
+                    }
+                  : {}),
                 ...(typeof value.limit === "number" ? { limit: value.limit } : {}),
               })
             ).map((candidate) => ({
@@ -263,10 +281,13 @@ export class ContentReactAgent {
             })),
         });
       } else if (researchTool.capability === "feed") {
+        toolCounts.feed += 1;
+        const name = toolCounts.feed === 1 ? "browse_feed" : `browse_feed_${toolCounts.feed}`;
         tools.push({
-          name: `list_feed_${index + 1}`,
+          name,
           version: researchTool.version,
-          description: `使用授权榜单/订阅连接 ${researchTool.id} 拉取最新热榜或 RSS 候选清单（带热度分与 alreadyCovered 去重标记）。筛选有价值的 3-8 条后，再调用 fetch_source_* 抓全文核验。`,
+          description:
+            "按需拉取最新榜单或 RSS/RSSHub 候选清单（自动路由到对应内置或自建引擎，带热度分与 alreadyCovered 去重标记）。筛选高价值条目后，调 fetch_url 精读原文核验。",
           inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -327,20 +348,29 @@ export class ContentReactAgent {
             })),
         });
       } else {
+        toolCounts.fetch += 1;
+        const name = toolCounts.fetch === 1 ? "fetch_url" : `fetch_url_${toolCounts.fetch}`;
         tools.push({
-          name: `fetch_source_${index + 1}`,
+          name,
           version: researchTool.version,
-          description: `使用授权连接 ${researchTool.id} 抓取 URL 正文并冻结素材。返回材料 ID 与摘要预览；需细读全文请调 read_material_content，定位证据请调 locate_material_quotes。`,
+          description:
+            "智能抓取任意 URL 正文并冻结素材（自动识别并路由普通网页、PDF 论文、YouTube/B站字幕、播客音频及需登录的微信/知乎/小红书页面，并自动降级兜底）。返回材料 ID 与摘要预览；细读全文请调 read_material_content，定位证据请调 locate_material_quotes。",
           inputSchema: {
             type: "object",
             additionalProperties: false,
             required: ["url"],
-            properties: { url: { type: "string", minLength: 1 } },
+            properties: {
+              url: { type: "string", minLength: 1 },
+              useExtension: { type: "boolean" },
+            },
           },
           execute: async (value, context) => {
             const fetched = await researchTool.fetch(
               requiredText(value.url, "来源 URL"),
               operation(context),
+              typeof value.useExtension === "boolean"
+                ? { useExtension: value.useExtension }
+                : undefined,
             );
             return fetched as unknown as JsonValue;
           },
@@ -367,7 +397,8 @@ export class ContentReactAgent {
     return [
       "你是内容生产 ReAct Agent。自主决定研究、抓取、证据核验与写作的顺序，写稿中若发现缺少事实或反例可随时补搜，不遵循固定流水线。",
       "搜索摘要不能作为证据；具体外部事实必须引用抓取材料中的可定位证据。没有证据时可以写分析框架和行动建议，但不得虚构事实。",
-      "若方案配置了热榜/订阅源（feed），先调用 list_feed_* 浏览候选池，优先挑选未标记 alreadyCovered: true 的新鲜高价值条目，再调 fetch_source_* 深读全文核验。",
+      "若输入中已提供 preGatheredBriefing（系统已完成所有数据源并发预采集、跨源聚类与去重），优先从 freshSignals 中挑选高优先级、多源共振（resonanceCount > 1）的新鲜选题，直接调用 fetch_url 精读原文核验，必要时调用 search_web 补充背景或反例。",
+      "preGatheredBriefing.recentArticles 列出了近 7 天该身份/方案已发布文章；除非有实质新进展，请勿重复写相同题材。",
       "写作风格铁律：保持自然、克制、具体的人类编辑表达；禁止机械总分总套话、刻意升华和空洞过渡词（如“总而言之”“综上所述”“值得注意的是”“不仅如此”“毫无疑问”）。",
       "不要输出隐藏推理。通过工具获取 observation，完成后调用 submit_master_content。",
       "submit_master_content 中 claims、evidence、outline 必须是数组。每条 claim 必须有非空且唯一的 id、statement 和 evidenceIds。",

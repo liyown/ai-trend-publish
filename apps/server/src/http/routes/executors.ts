@@ -7,13 +7,16 @@ import {
   ExtensionDeliveryStatus,
   PublicationBatchStatus,
   PublicationTargetStatus,
+  SourceKind,
   WorkspaceKind,
   type ExtensionClipResponse,
+  type ExtensionClipSourceOption,
   type ExtensionDeliveryRecord,
   type ExtensionPingResponse,
   type ExtensionPlatformId,
   type KnowledgeBase,
   type PublishReceipt,
+  type Source,
 } from "@trendpublish/contracts";
 import { verifyContentAssetChecksum } from "#article";
 import { FetchPublicationAssetLoader } from "#publishing";
@@ -93,7 +96,9 @@ const clipSchema = z.object({
   author: z.string().trim().max(200).optional(),
   publishedAt: z.string().trim().max(100).optional(),
   siteName: z.string().trim().max(200).optional(),
+  target: z.enum(["knowledge-base", "source"]).default("source"),
   knowledgeBaseId: z.string().trim().min(1).max(200).optional(),
+  sourceId: z.string().trim().min(1).max(200).optional(),
   tags: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
 });
 
@@ -422,13 +427,85 @@ const submitCaptureResult = factory.createHandlers(
   },
 );
 
-const clipToKnowledgeBase = factory.createHandlers(
+const listClipSources = factory.createHandlers(async (c) => {
+  await authenticateExecutor(c);
+  const runtime = await c.var.deps.getRuntime();
+  const all = await runtime.workspace.list(WorkspaceKind.Source);
+  const items: ExtensionClipSourceOption[] = all
+    .filter((source) => source.enabled && source.kind === SourceKind.Webhook)
+    .map((source) => ({ id: source.id, name: source.name, tags: source.tags }));
+  return c.json({ items });
+});
+
+const clipPage = factory.createHandlers(
   zValidator("json", clipSchema, jsonValidator),
   async (c) => {
     await authenticateExecutor(c);
     const body = c.req.valid("json");
     const runtime = await c.var.deps.getRuntime();
     const now = new Date();
+
+    if (body.target === "source" && !body.knowledgeBaseId) {
+      let targetSource: Source | null = null;
+      if (body.sourceId) {
+        const candidate = await runtime.workspace.get(WorkspaceKind.Source, body.sourceId);
+        if (!candidate || candidate.kind !== SourceKind.Webhook) {
+          throw new HttpError("指定的剪藏数据源不存在", 404);
+        }
+        targetSource = candidate;
+      } else {
+        const allSources = await runtime.workspace.list(WorkspaceKind.Source);
+        targetSource =
+          allSources.find(
+            (source) =>
+              source.enabled &&
+              source.kind === SourceKind.Webhook &&
+              source.name === "浏览器剪藏信号源",
+          ) ??
+          allSources.find((source) => source.enabled && source.kind === SourceKind.Webhook) ??
+          null;
+      }
+
+      if (!targetSource) {
+        targetSource = createWorkspaceEntity({
+          id: `source-clip-${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`,
+          name: "浏览器剪藏信号源",
+          enabled: true,
+          kind: SourceKind.Webhook,
+          tags: ["剪藏"],
+          priorityWeight: 2,
+          config: {
+            ingestToken: `whk_${crypto.randomUUID().replaceAll("-", "")}`,
+            description: "接收浏览器扩展一键剪藏的高价值文章，供定时任务优先消费。",
+          },
+          filters: { limit: 20 },
+        }) as Source;
+        await runtime.workspace.save(WorkspaceKind.Source, targetSource);
+      }
+
+      const [stored] = await runtime.sourceSignals.upsertMany([
+        {
+          sourceId: targetSource.id,
+          sourceName: targetSource.name,
+          url: body.url,
+          title: body.title,
+          snippet: body.content.slice(0, 400),
+          content: body.content,
+          author: body.author,
+          publishedAt: body.publishedAt,
+          origin: "clip",
+          fetchedAt: now.toISOString(),
+        },
+      ]);
+      const response: ExtensionClipResponse = {
+        ok: true,
+        target: "source",
+        sourceId: targetSource.id,
+        sourceName: targetSource.name,
+        signalId: stored?.id,
+      };
+      return c.json(response, 201);
+    }
 
     let targetKb: KnowledgeBase | null = null;
     if (body.knowledgeBaseId) {
@@ -469,6 +546,7 @@ const clipToKnowledgeBase = factory.createHandlers(
       await runtime.workspace.save(WorkspaceKind.KnowledgeBase, updated);
       const response: ExtensionClipResponse = {
         ok: true,
+        target: "knowledge-base",
         knowledgeBaseId: updated.id,
         knowledgeBaseName: updated.name,
         documentId: docId,
@@ -490,6 +568,7 @@ const clipToKnowledgeBase = factory.createHandlers(
     await runtime.workspace.save(WorkspaceKind.KnowledgeBase, created);
     const response: ExtensionClipResponse = {
       ok: true,
+      target: "knowledge-base",
       knowledgeBaseId: created.id,
       knowledgeBaseName: created.name,
       documentId: docId,
@@ -509,4 +588,5 @@ export const executorRoutes = new Hono<{ Variables: AppVariables }>()
   .post("/api/executors/deliveries/:id/receipt", ...submitReceipt)
   .get("/api/executors/captures", ...listCaptures)
   .post("/api/executors/captures/:id/result", ...submitCaptureResult)
-  .post("/api/executors/clips", ...clipToKnowledgeBase);
+  .get("/api/executors/sources", ...listClipSources)
+  .post("/api/executors/clips", ...clipPage);

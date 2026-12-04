@@ -152,12 +152,12 @@ export function SidepanelApp() {
               <Button
                 variant="ghost"
                 size="sm"
-                title="一键剪藏当前浏览网页到 TrendPublish 知识库"
+                title="一键剪藏当前浏览网页推入 TrendPublish 数据源（供定时任务消费）"
                 disabled={state.busyAction === "clip-page"}
-                onClick={() => void state.clipCurrentPage()}
+                onClick={() => void state.clipCurrentPage({ target: "source" })}
               >
                 <BookmarkPlus className="size-3.5" />
-                剪藏
+                剪藏入源
               </Button>
             ) : null}
             {state.settings.serverUrl ? (

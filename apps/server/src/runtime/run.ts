@@ -372,6 +372,45 @@ export class RunManager implements RunTaskActivityObserver {
     });
   }
 
+  /** Settles a run cleanly when upstream generation finishes with no publishable output. */
+  async completeWithoutPublication(runId: string, summary: string): Promise<void> {
+    const run = await this.store.getRun(runId);
+    if (!run) return;
+    const timestamp = this.now().toISOString();
+    const sessions = await this.store.listSessions(runId);
+    for (const session of sessions) {
+      if (
+        session.kind === RunSessionKind.Publication &&
+        (session.status === RunStatus.Queued || session.status === RunStatus.Running)
+      ) {
+        await this.store.updateSession({
+          ...session,
+          status: RunStatus.Succeeded,
+          currentActivity: summary,
+          finishedAt: timestamp,
+          updatedAt: timestamp,
+        });
+      } else if (session.kind === RunSessionKind.Main) {
+        await this.store.updateSession({
+          ...session,
+          status: RunStatus.Succeeded,
+          currentActivity: summary,
+          finishedAt: session.finishedAt ?? timestamp,
+          updatedAt: timestamp,
+        });
+      }
+    }
+    const updatedRun = await this.store.getRun(runId);
+    if (updatedRun) {
+      await this.store.updateRun({
+        ...updatedRun,
+        title: updatedRun.title || summary,
+        updatedAt: timestamp,
+      });
+    }
+    await this.reconcileRun(runId);
+  }
+
   private async ensureSession(input: {
     id: string;
     runId: string;

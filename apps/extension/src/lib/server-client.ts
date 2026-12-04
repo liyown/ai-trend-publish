@@ -3,6 +3,7 @@ import type {
   ExtensionCaptureResultPayload,
   ExtensionClipPayload,
   ExtensionClipResponse,
+  ExtensionClipSourceOption,
   ExtensionDeliveryRecord,
   ExtensionHeartbeatPayload,
   ExtensionNodeStatus,
@@ -133,6 +134,14 @@ export class TrendPublishServerClient {
       },
     );
     return data.capture;
+  }
+
+  async listClipSources(signal?: AbortSignal): Promise<ExtensionClipSourceOption[]> {
+    const data = await this.requestJson<{ items: ExtensionClipSourceOption[] }>(
+      "/api/executors/sources",
+      { method: "GET", signal },
+    );
+    return data.items ?? [];
   }
 
   async clipPage(

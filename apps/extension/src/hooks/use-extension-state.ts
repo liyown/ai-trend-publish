@@ -141,8 +141,17 @@ export function useExtensionState() {
   );
 
   const clipCurrentPage = useCallback(
-    (knowledgeBaseId?: string) =>
-      runAction("clip-page", { type: "CLIP_CURRENT_PAGE", knowledgeBaseId }),
+    (options?: {
+      target?: "source" | "knowledge-base";
+      sourceId?: string;
+      knowledgeBaseId?: string;
+    }) =>
+      runAction("clip-page", {
+        type: "CLIP_CURRENT_PAGE",
+        target: options?.target ?? "source",
+        sourceId: options?.sourceId,
+        knowledgeBaseId: options?.knowledgeBaseId,
+      }),
     [runAction],
   );
 

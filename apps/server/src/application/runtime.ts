@@ -11,6 +11,7 @@ import {
   HashnodePublishCapability,
   ImageCapability,
   MastodonPublishCapability,
+  NotificationCapability,
   NotionPublishCapability,
   PostizGatewayCapability,
   PostizPublishCapability,
@@ -28,7 +29,12 @@ import {
   recoverBackgroundJobs,
   type BackgroundTasks,
 } from "#shared/background-tasks";
-import { ArticleApplication, WorkspaceContentPlanResolver } from "#article/application";
+import {
+  ArticleApplication,
+  ResearchRouter,
+  SourceGatherer,
+  WorkspaceContentPlanResolver,
+} from "#article/application";
 import type { WorkspaceRepository } from "#workspace";
 import { JobType, WorkspaceKind } from "@trendpublish/contracts";
 import {
@@ -53,7 +59,12 @@ import {
   type TaskStore,
 } from "#runtime";
 import type { ObjectStorage } from "#storage";
-import { createSqliteDatabase, type ConsumedSourceStore, type ExecutorStore } from "#db";
+import {
+  createSqliteDatabase,
+  type ConsumedSourceStore,
+  type ExecutorStore,
+  type SourceSignalStore,
+} from "#db";
 import {
   ChatbotApplication,
   ChatbotProfileRegistry,
@@ -78,6 +89,9 @@ export interface ApplicationRuntime {
   chatbots: ChatbotApplication;
   executors: ExecutorStore;
   consumedSources: ConsumedSourceStore;
+  sourceSignals: SourceSignalStore;
+  researchRouter: ResearchRouter;
+  sourceGatherer: SourceGatherer;
   close?: () => void;
 }
 
@@ -97,6 +111,7 @@ export async function createLocalApplicationRuntime(
     chats,
     executors,
     consumedSources,
+    sourceSignals,
   } = database;
   const registry = createBuiltInConnectorRegistry();
   const events = new RuntimeEventHub();
@@ -204,11 +219,44 @@ export async function createLocalApplicationRuntime(
       },
     }),
   ]);
+  const notifySourceAlert = async (alert: {
+    sourceName: string;
+    kind: string;
+    consecutiveFailures: number;
+    error: string;
+  }) => {
+    const notificationConnections = await connectionManager.listByCapability("notification");
+    if (!notificationConnections.length) return;
+    await Promise.allSettled(
+      notificationConnections.map(async (conn) => {
+        const client = await connectors.get(conn.id, NotificationCapability);
+        await client.send({
+          title: `数据源异常告警：${alert.sourceName}`,
+          content: `类型：${alert.kind}\n已连续失败 ${alert.consecutiveFailures} 次\n最近报错：${alert.error}`,
+          level: "timeSensitive",
+        });
+      }),
+    );
+  };
+  const researchRouter = new ResearchRouter({
+    connectors,
+    connectionManager,
+    executors,
+  });
+  const sourceGatherer = new SourceGatherer({
+    workspace,
+    connectors,
+    router: researchRouter,
+    consumedSources,
+    sourceSignals,
+    onSourceAlert: notifySourceAlert,
+  });
   const planResolver = new WorkspaceContentPlanResolver({
     workspace,
     connectors,
     connectionManager,
     consumedSources,
+    sourceSignals,
     executors,
   });
   const articles = new ArticleApplication({
@@ -217,6 +265,7 @@ export async function createLocalApplicationRuntime(
     tasks,
     planResolver,
     consumedSources,
+    sourceGatherer,
     events,
     runs,
   });
@@ -277,6 +326,18 @@ export async function createLocalApplicationRuntime(
     runs,
     automations,
     background,
+    hotspotProbe: async (automation, plan, now) => {
+      if (automation.trigger.type !== "hotspot") return { triggered: false };
+      return await sourceGatherer.detectHotspot(plan, {
+        query: automation.trigger.query,
+        keywords: automation.keywords,
+        now,
+      });
+    },
+    onHourlyMaintenance: async (now) => {
+      const cutoff = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
+      await sourceSignals.pruneOlderThan(cutoff);
+    },
   });
   const runtime: ApplicationRuntime = {
     workspace,
@@ -296,6 +357,9 @@ export async function createLocalApplicationRuntime(
     chatbots,
     executors,
     consumedSources,
+    sourceSignals,
+    researchRouter,
+    sourceGatherer,
     close() {
       scheduler.stop();
       database.close();

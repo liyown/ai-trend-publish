@@ -1,6 +1,10 @@
 import { BookOpen, CircleCheck, Fingerprint, Globe2, RadioTower, Settings2 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import type { SaveContentPlanPayload, WorkspaceSnapshot } from "#platform/api/types.ts";
+import {
+  EmptySignalPolicy,
+  type SaveContentPlanPayload,
+  type WorkspaceSnapshot,
+} from "#platform/api/types.ts";
 import { Button } from "#components/ui/button.tsx";
 import { Input } from "#components/ui/input.tsx";
 import { NativeSelect } from "#components/ui/select.tsx";
@@ -15,7 +19,7 @@ const sections = [
   ["basic", "Agent 设置", "策略、模型与预算", Settings2],
   ["identity", "内容身份", "定位、受众和语气", Fingerprint],
   ["knowledge", "知识库", "长期参考材料", BookOpen],
-  ["sources", "输入来源", "运行时内容输入", Globe2],
+  ["sources", "数据源", "订阅源与去重策略", Globe2],
   ["publishing", "发布账号", "多渠道发布目的地", RadioTower],
 ] as const;
 
@@ -127,10 +131,12 @@ export function ConfigView({
 function SectionHeader({ section }: { section: SectionId }) {
   const item = sections.find(([id]) => id === section)!;
   const descriptions: Record<SectionId, string> = {
-    basic: "选择 ReAct 策略和原生 Tool Calling 模型；策略不规定工具顺序。",
+    basic:
+      "选择 ReAct 策略和原生 Tool Calling 模型；系统内置全部零配置采集引擎，外部增强连接自动按优先级路由并降级。",
     identity: "选择内容表达主体；身份只负责定位、受众、语气和边界。",
     knowledge: "选择已上传的长期参考材料，不会在运行时重新抓取。",
-    sources: "选择 URL、查询等来源集合；工具连接统一在 Agent 设置中授权。",
+    sources:
+      "按标签自动订阅或直接勾选独立数据源；定时任务启动前并发预采集、跨源去重，无新信号时可静默跳过。",
     publishing: "直接选择一个或多个账号；系统按渠道和发布类型启动独立 ReAct 会话。",
   };
   return (
@@ -162,14 +168,22 @@ function SectionContent({
     );
   const enabledIdentities = workspace.identities.filter((item) => item.enabled);
   const enabledKnowledgeBases = workspace.knowledgeBases.filter((item) => item.enabled);
-  const enabledSources = workspace.sourceCollections.filter((item) => item.enabled);
+  const enabledSources = workspace.sources.filter((item) => item.enabled);
   if (section === "basic") {
     const agent = resolvedAgent(form);
     const toolConnections = workspace.connections.filter((connection) => {
       if (!connection.enabled) return false;
-      const capabilities = definitions.get(connection.connectorId)?.capabilities ?? [];
+      const definition = definitions.get(connection.connectorId);
+      if (definition?.builtIn) return false;
+      const capabilities = definition?.capabilities ?? [];
       return capabilities.some((capability) =>
-        ["source-search", "source-fetch", "source-feed", "browser-extension"].includes(capability),
+        [
+          "source-search",
+          "source-fetch",
+          "source-feed",
+          "browser-extension",
+          "audio-transcribe",
+        ].includes(capability),
       );
     });
     const connectionOption = (id: string) => {
@@ -230,40 +244,64 @@ function SectionContent({
             ))}
           </NativeSelect>
         </FormField>
-        <section className="grid gap-2 border-t border-[var(--border)] pt-4 md:col-span-2">
-          <div>
-            <h4 className="text-sm font-semibold">Agent 工具权限</h4>
-            <p className="mt-1 text-xs leading-5 text-[var(--muted-strong)]">
-              搜索、榜单订阅、网页/多模态抓取与浏览器扩展连接都会成为内容 Agent
-              的可调用工具；发布器工具由发布账号单独引用。
-            </p>
+        <section className="grid gap-3 border-t border-[var(--border)] pt-4 md:col-span-2">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h4 className="text-sm font-semibold">智能研究路由</h4>
+              <p className="mt-1 text-xs leading-5 text-[var(--muted-strong)]">
+                内置网页清洗、PDF/视频字幕提取、榜单和搜索开箱即用；你在「连接」里配置的博查、Tavily、Firecrawl、Jina、RSSHub、Whisper
+                与浏览器扩展会自动参与路由和降级兜底，无需逐个授权。
+              </p>
+            </div>
+            <label className="flex shrink-0 items-center gap-2 text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={agent.allowAdHocSearch !== false}
+                onChange={(event) =>
+                  update({
+                    ...form,
+                    agent: { ...agent, allowAdHocSearch: event.target.checked },
+                  })
+                }
+              />
+              允许写稿时自主联网补证
+            </label>
           </div>
-          <AssociationList
-            items={agent.toolConnectionIds.flatMap((id) => {
-              const option = connectionOption(id);
-              return option ? [option] : [];
-            })}
-            available={toolConnections
-              .filter((item) => !agent.toolConnectionIds.includes(item.id))
-              .map((item) => connectionOption(item.id)!)}
-            empty="尚未授权搜索或抓取工具"
-            addLabel="添加工具连接"
-            onAdd={(id) =>
-              update({
-                ...form,
-                agent: { ...agent, toolConnectionIds: [...agent.toolConnectionIds, id] },
-              })
-            }
-            onRemove={(id) =>
-              update({
-                ...form,
-                agent: {
-                  ...agent,
-                  toolConnectionIds: agent.toolConnectionIds.filter((item) => item !== id),
-                },
-              })
-            }
-          />
+          {toolConnections.length > 0 ? (
+            <details className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] p-3">
+              <summary className="cursor-pointer text-xs font-medium text-[var(--muted-strong)]">
+                高级：指定本方案优先使用的外部引擎（可选，留空自动继承全站默认路由）
+              </summary>
+              <div className="mt-3">
+                <AssociationList
+                  items={agent.toolConnectionIds.flatMap((id) => {
+                    const option = connectionOption(id);
+                    return option ? [option] : [];
+                  })}
+                  available={toolConnections
+                    .filter((item) => !agent.toolConnectionIds.includes(item.id))
+                    .map((item) => connectionOption(item.id)!)}
+                  empty="默认继承全站最优路由链"
+                  addLabel="添加优先引擎"
+                  onAdd={(id) =>
+                    update({
+                      ...form,
+                      agent: { ...agent, toolConnectionIds: [...agent.toolConnectionIds, id] },
+                    })
+                  }
+                  onRemove={(id) =>
+                    update({
+                      ...form,
+                      agent: {
+                        ...agent,
+                        toolConnectionIds: agent.toolConnectionIds.filter((item) => item !== id),
+                      },
+                    })
+                  }
+                />
+              </div>
+            </details>
+          ) : null}
         </section>
         <details className="border-t border-[var(--border)] pt-4 md:col-span-2">
           <summary className="cursor-pointer text-sm font-medium">运行预算</summary>
@@ -379,37 +417,131 @@ function SectionContent({
     );
   }
   if (section === "sources") {
+    const allTags = [...new Set(enabledSources.flatMap((item) => item.tags))].sort((a, b) =>
+      a.localeCompare(b),
+    );
+    const selectedTags = form.sourceTags ?? [];
+    const selectedIds = form.sourceIds ?? [];
+    const toggleTag = (tag: string) => {
+      const next = selectedTags.includes(tag)
+        ? selectedTags.filter((t) => t !== tag)
+        : [...selectedTags, tag];
+      update({ ...form, sourceTags: next });
+    };
+    const matchedByTagsCount = enabledSources.filter(
+      (item) => !selectedIds.includes(item.id) && item.tags.some((t) => selectedTags.includes(t)),
+    ).length;
+
+    if (!enabledSources.length) {
+      return (
+        <EmptyState
+          className="min-h-48 border-y border-[var(--border)]"
+          title="还没有数据源"
+          description="前往「数据源」页一键导入行业预设包，或粘贴任意网址自动识别创建。"
+          action={
+            <Button size="sm" onClick={() => (window.location.href = "/dashboard/sources")}>
+              配置数据源
+            </Button>
+          }
+        />
+      );
+    }
+
     return (
-      <AssociationList
-        items={form.sourceCollectionIds.flatMap((id) => {
-          const item = workspace.sourceCollections.find((candidate) => candidate.id === id);
-          return item
-            ? [
-                {
-                  id: item.id,
-                  name: item.name,
-                  detail: `${item.sources.filter((source) => source.enabled).length} 个动态来源`,
-                },
-              ]
-            : [];
-        })}
-        available={enabledSources
-          .filter((item) => !form.sourceCollectionIds.includes(item.id))
-          .map((item) => ({
-            id: item.id,
-            name: item.name,
-            detail: `${item.sources.filter((source) => source.enabled).length} 个动态来源`,
-          }))}
-        empty="还没有添加输入来源"
-        addLabel="添加来源集合"
-        onAdd={(id) => update({ ...form, sourceCollectionIds: [...form.sourceCollectionIds, id] })}
-        onRemove={(id) =>
-          update({
-            ...form,
-            sourceCollectionIds: form.sourceCollectionIds.filter((item) => item !== id),
-          })
-        }
-      />
+      <div className="grid gap-6">
+        {allTags.length > 0 ? (
+          <section className="grid gap-2">
+            <div>
+              <h4 className="text-sm font-semibold">按标签动态订阅</h4>
+              <p className="mt-1 text-xs text-[var(--muted-strong)]">
+                选中标签后，未来新增并打上该标签的数据源会自动纳入本方案
+                {matchedByTagsCount > 0 ? `（当前额外匹配 ${matchedByTagsCount} 个源）` : ""}。
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {allTags.map((tag) => {
+                const active = selectedTags.includes(tag);
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => toggleTag(tag)}
+                    className={cn(
+                      "rounded-[var(--radius-sm)] border px-2.5 py-1 text-xs font-medium transition-colors",
+                      active
+                        ? "border-[var(--ink)] bg-[var(--ink)] text-white"
+                        : "border-[var(--border)] bg-[var(--surface-2)] text-[var(--muted-strong)] hover:text-[var(--ink)]",
+                    )}
+                  >
+                    #{tag}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ) : null}
+
+        <section className="grid gap-2">
+          <div>
+            <h4 className="text-sm font-semibold">指定数据源</h4>
+            <p className="mt-1 text-xs text-[var(--muted-strong)]">
+              直接绑定具体数据源；可与上方标签订阅叠加使用，运行时自动去重。
+            </p>
+          </div>
+          <AssociationList
+            items={selectedIds.flatMap((id) => {
+              const item = workspace.sources.find((candidate) => candidate.id === id);
+              return item
+                ? [
+                    {
+                      id: item.id,
+                      name: item.name,
+                      detail: `${item.kind}${item.tags.length ? ` · ${item.tags.map((t) => `#${t}`).join(" ")}` : ""}`,
+                    },
+                  ]
+                : [];
+            })}
+            available={enabledSources
+              .filter((item) => !selectedIds.includes(item.id))
+              .map((item) => ({
+                id: item.id,
+                name: item.name,
+                detail: `${item.kind}${item.tags.length ? ` · ${item.tags.map((t) => `#${t}`).join(" ")}` : ""}`,
+              }))}
+            empty="还没有直接指定数据源"
+            addLabel="添加数据源"
+            onAdd={(id) => update({ ...form, sourceIds: [...selectedIds, id] })}
+            onRemove={(id) =>
+              update({
+                ...form,
+                sourceIds: selectedIds.filter((item) => item !== id),
+              })
+            }
+          />
+        </section>
+
+        <section className="border-t border-[var(--border)] pt-4">
+          <FormField
+            label="定时无新信号策略"
+            helper="当所有绑定的数据源去重后没有新增高价值信号时如何处理（指定主题手动跑不受此限制）"
+          >
+            <NativeSelect
+              value={form.emptySignalPolicy ?? EmptySignalPolicy.Skip}
+              onChange={(event) =>
+                update({
+                  ...form,
+                  emptySignalPolicy: event.target.value as EmptySignalPolicy,
+                })
+              }
+            >
+              <option value={EmptySignalPolicy.Skip}>
+                静默跳过本次定时任务（省 Token，不发水文）
+              </option>
+              <option value={EmptySignalPolicy.Force}>仍强制进入 Agent 联网检索并产出内容</option>
+            </NativeSelect>
+          </FormField>
+        </section>
+      </div>
     );
   }
   if (section === "publishing") {
@@ -451,12 +583,8 @@ function resolvedAgent(form: SaveContentPlanPayload): NonNullable<SaveContentPla
     form.agent ?? {
       modelConnectionId: form.connections.chat ?? "",
       strategyId: "daily-brief",
-      toolConnectionIds: [
-        ...(form.researchConnections?.search ?? []),
-        ...(form.researchConnections?.fetch ?? []),
-        ...(form.researchConnections?.feed ?? []),
-        ...(form.connections.image ? [form.connections.image] : []),
-      ].filter((id, index, values) => values.indexOf(id) === index),
+      toolConnectionIds: [],
+      allowAdHocSearch: true,
     }
   );
 }

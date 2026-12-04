@@ -4,12 +4,15 @@ import {
   type ArticleExecutionPlan,
 } from "../pipeline.ts";
 import type { ArticleInput, ArticleMetadataValue, MaterialSnapshot } from "../domain.ts";
+import type { PreGatherOutcome } from "../extensions.ts";
 import {
   ArticleResultKind,
+  EmptySignalPolicy,
   JobType,
   MaterialMediaType,
   WorkspaceKind,
 } from "@trendpublish/contracts";
+import type { SourceGatherer } from "./source-gatherer.ts";
 import {
   createJob,
   describeUnknown,
@@ -45,10 +48,15 @@ export interface GenerateArticleInput {
   metadata?: Record<string, ArticleMetadataValue>;
 }
 
-export type ArticleJobOutput = {
-  resultKind: typeof ArticleResultKind.ContentPackage;
-  artifactId: string;
-};
+export type ArticleJobOutput =
+  | {
+      resultKind: typeof ArticleResultKind.ContentPackage;
+      artifactId: string;
+    }
+  | {
+      resultKind: typeof ArticleResultKind.NoContent;
+      reason: string;
+    };
 
 export interface ArticleApplicationOptions {
   workspace: WorkspaceRepository;
@@ -56,10 +64,11 @@ export interface ArticleApplicationOptions {
   tasks: TaskStore;
   planResolver: ContentPlanResolver;
   consumedSources?: ConsumedSourceStore;
+  sourceGatherer?: SourceGatherer;
   pipeline?: ArticlePipeline;
   now?: () => Date;
   events?: RuntimeEventPublisher;
-  runs?: Pick<RunManager, "onTaskActivity" | "completeContent">;
+  runs?: Pick<RunManager, "onTaskActivity" | "completeContent" | "completeWithoutPublication">;
 }
 
 export class ArticleApplication {
@@ -127,7 +136,59 @@ export class ArticleApplication {
       const identity = await this.options.workspace.get(WorkspaceKind.Identity, plan.identityId);
       if (!identity || !identity.enabled) throw new Error("内容方案绑定的内容身份不存在或已禁用");
       const executionPlan = await this.options.planResolver.resolve(plan);
-      const materials = await this.loadKnowledgeMaterials(plan);
+      const knowledgeMaterials = await this.loadKnowledgeMaterials(plan);
+      const taskContext = this.taskRunner.forJob(job.id);
+
+      let preGather: PreGatherOutcome | undefined;
+      const hasBoundSources =
+        (plan.sourceIds?.length ?? 0) > 0 || (plan.sourceTags?.length ?? 0) > 0;
+      if (this.options.sourceGatherer && hasBoundSources) {
+        preGather = await taskContext.run(
+          {
+            id: "research/pre-gather",
+            version: "2",
+            input: {
+              planId: plan.id,
+              planRevision: plan.revision,
+              sourceIds: plan.sourceIds ?? [],
+              sourceTags: plan.sourceTags ?? [],
+            },
+          },
+          async (signal) =>
+            await this.options.sourceGatherer!.gatherForPlan(plan, {
+              task: taskContext,
+              signal,
+              now: this.now,
+            }),
+        );
+
+        const emptyPolicy = plan.emptySignalPolicy ?? EmptySignalPolicy.Skip;
+        if (
+          emptyPolicy === EmptySignalPolicy.Skip &&
+          !job.input.requestedTopic?.trim() &&
+          preGather.resolvedSourceIds.length > 0 &&
+          preGather.briefing.freshSignals.length === 0 &&
+          preGather.preFetchedMaterials.length === 0
+        ) {
+          const reason =
+            preGather.briefing.failedSourceCount === preGather.briefing.totalSourcesChecked
+              ? "所有数据源本次拉取均失败，已跳过写稿（可前往「数据源」检查健康状态）"
+              : "今日数据源去重后无新增高价值信号，已静默跳过本次生成";
+          if (running.runId) {
+            await this.options.runs?.completeWithoutPublication?.(running.runId, reason);
+          }
+          return await this.options.jobs.update(
+            finishJob(
+              running,
+              JobStatus.Succeeded,
+              { output: { resultKind: ArticleResultKind.NoContent, reason } },
+              this.now(),
+            ),
+          );
+        }
+      }
+
+      const materials = [...knowledgeMaterials, ...(preGather?.preFetchedMaterials ?? [])];
       const articleInput: ArticleInput = {
         identity: {
           id: identity.id,
@@ -138,16 +199,27 @@ export class ArticleApplication {
           forbiddenTopics: identity.forbiddenTopics,
           revision: identity.revision,
         },
-        sourceSetId: [...(plan.knowledgeBaseIds ?? []), ...plan.sourceCollectionIds].join(","),
+        sourceSetId: [
+          ...(plan.knowledgeBaseIds ?? []),
+          ...(plan.sourceIds ?? []),
+          ...(plan.sourceTags ?? []).map((tag) => `#${tag}`),
+        ].join(","),
         materials,
         requestedTopic: job.input.requestedTopic,
         requestedAt: job.createdAt,
-        metadata: job.input.metadata,
+        metadata: {
+          ...job.input.metadata,
+          ...(preGather
+            ? {
+                preGatheredBriefing: preGather.briefing as unknown as ArticleMetadataValue,
+              }
+            : {}),
+        },
       };
       const result = await this.pipeline.run({
         input: articleInput,
         plan: executionPlan,
-        task: this.taskRunner.forJob(job.id),
+        task: taskContext,
       });
       return await this.finishArticleJob(running, plan, result);
     } catch (error) {
@@ -178,7 +250,15 @@ export class ArticleApplication {
       this.now(),
     );
     await saveFinalArtifact(this.options.workspace, WorkspaceKind.ContentPackage, stored);
-    if (this.options.consumedSources) {
+    if (this.options.sourceGatherer) {
+      await this.options.sourceGatherer.recordConsumedMaterials(
+        plan,
+        result.contentPackage,
+        running.id,
+        stored.id,
+        this.now().toISOString(),
+      );
+    } else if (this.options.consumedSources) {
       const urls = result.contentPackage.materials
         .filter((material) => typeof material.sourceUrl === "string" && material.sourceUrl.trim())
         .map((material) => ({

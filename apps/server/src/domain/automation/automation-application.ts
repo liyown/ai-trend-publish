@@ -1,4 +1,5 @@
 import {
+  ArticleResultKind,
   JobType,
   WorkspaceKind,
   type PublicationDestinationSelection,
@@ -41,6 +42,7 @@ export interface AutomationRunOutput {
   articleResultKind: ArticleJobOutput["resultKind"];
   packageId?: string;
   publicationJobId?: string;
+  skippedReason?: string;
 }
 
 interface AutomationRunCheckpoint {
@@ -161,6 +163,11 @@ export class AutomationApplication {
         return await this.finishFromChild(running, completedArticleJob, "内容生成", output);
       }
       if (!output || !completedArticleJob.output) throw new Error("内容生成未返回有效结果");
+      if (output.articleResultKind === ArticleResultKind.NoContent) {
+        return await this.options.jobs.update(
+          finishJob(running, JobStatus.Succeeded, { output }, this.now()),
+        );
+      }
       if (!output.packageId) throw new Error("内容生成未返回内容包");
       const destinations = input.destinations ?? plan.publishing.destinations;
       if (destinations.length) {
@@ -393,7 +400,11 @@ function automationOutputFromArticle(
     articleJobId: articleJob.id,
     articleResultKind: article.resultKind,
   };
-  output.packageId = article.artifactId;
+  if (article.resultKind === ArticleResultKind.ContentPackage) {
+    output.packageId = article.artifactId;
+  } else if (article.resultKind === ArticleResultKind.NoContent) {
+    output.skippedReason = article.reason;
+  }
   return output;
 }
 

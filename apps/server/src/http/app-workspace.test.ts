@@ -38,36 +38,96 @@ test("content identities use optimistic revisions", async () => {
   assertEquals(staleResponse.status, 409);
 });
 
-test("source collections store URL and query inputs without connector routing", async () => {
+test("sources support CRUD, industry packs, OPML import, and scoped webhook ingestion", async () => {
   const app = createHttpApp(buildTestDeps());
-  const accepted = await app.request("/api/source-collections", {
+  const createdRes = await app.request("/api/sources", {
     method: "POST",
     headers: { ...auth, "Content-Type": "application/json" },
     body: JSON.stringify({
-      name: "Search and fetch sources",
+      name: "AI 剪藏通道",
       enabled: true,
-      sources: [
-        {
-          kind: "query",
-          query: "AI release",
-          enabled: true,
-        },
-        {
-          kind: "url",
-          url: "https://example.com",
-          enabled: true,
-        },
-      ],
+      kind: "webhook",
+      tags: ["AI", "剪藏"],
+      priorityWeight: 2,
+      config: { description: "测试推流" },
     }),
   });
-  assertEquals(accepted.status, 201);
-  const body = (await accepted.json()) as {
-    sourceCollection: { sources: Array<{ kind: string }> };
+  assertEquals(createdRes.status, 201);
+  const { source } = (await createdRes.json()) as {
+    source: { id: string; kind: string; config: { ingestToken?: string } };
   };
-  assertEquals(
-    body.sourceCollection.sources.map((source) => source.kind),
-    ["query", "url"],
-  );
+  assertEquals(source.kind, "webhook");
+  const token = source.config.ingestToken ?? "";
+  assertEquals(token.startsWith("whk_"), true);
+
+  // Scoped webhook push works without master API key
+  const ingestRes = await app.request(`/api/webhooks/sources/${source.id}`, {
+    method: "POST",
+    headers: { "X-Source-Token": token, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: "重大模型发布",
+      url: "https://example.com/model-release",
+      snippet: "核心指标提升 50%",
+    }),
+  });
+  assertEquals(ingestRes.status, 201);
+
+  const signalsRes = await app.request(`/api/sources/${source.id}/signals`, {
+    headers: auth,
+  });
+  assertEquals(signalsRes.status, 200);
+  const signalsBody = (await signalsRes.json()) as { items: Array<{ title: string }> };
+  assertEquals(signalsBody.items.length, 1);
+  assertEquals(signalsBody.items[0]?.title, "重大模型发布");
+
+  // Industry source pack apply + OPML import
+  const packRes = await app.request("/api/sources/packs/apply", {
+    method: "POST",
+    headers: { ...auth, "Content-Type": "application/json" },
+    body: JSON.stringify({ packId: "cn-tech-express" }),
+  });
+  assertEquals(packRes.status, 201);
+  const packBody = (await packRes.json()) as { created: Array<{ id: string }> };
+  assertEquals(packBody.created.length >= 4, true);
+
+  const opmlRes = await app.request("/api/sources/import-opml", {
+    method: "POST",
+    headers: { ...auth, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      opml: `<opml version="2.0"><body><outline text="工程"><outline text="Blog A" xmlUrl="https://blog-a.example.com/rss.xml"/></outline></body></opml>`,
+      tags: ["导入"],
+    }),
+  });
+  assertEquals(opmlRes.status, 201);
+  const opmlBody = (await opmlRes.json()) as { created: Array<{ tags: string[] }> };
+  assertEquals(opmlBody.created.length, 1);
+  assertEquals(opmlBody.created[0]?.tags, ["导入", "工程"]);
+
+  // Consumed-sources dedup memory listing & revocation endpoints
+  const deps = buildTestDeps();
+  const runtime = await deps.getRuntime();
+  await runtime.consumedSources.record({
+    scopes: [{ kind: "plan", id: "plan-1" }],
+    urls: [{ url: "https://example.com/covered-story", title: "已报道头条" }],
+    jobId: "job-1",
+    packageId: "pkg-1",
+  });
+  const app2 = createHttpApp(deps);
+  const consumedListRes = await app2.request("/api/sources/consumed?q=头条", { headers: auth });
+  assertEquals(consumedListRes.status, 200);
+  const consumedList = (await consumedListRes.json()) as {
+    items: Array<{ id: string; title?: string }>;
+  };
+  assertEquals(consumedList.items.length, 1);
+  const revokeRes = await app2.request(`/api/sources/consumed/${consumedList.items[0]!.id}`, {
+    method: "DELETE",
+    headers: auth,
+  });
+  assertEquals(revokeRes.status, 200);
+  const afterRevoke = (await (
+    await app2.request("/api/sources/consumed", { headers: auth })
+  ).json()) as { items: unknown[] };
+  assertEquals(afterRevoke.items.length, 0);
 });
 
 test("Weixin content plans preserve channel-owned publication configuration", async () => {
@@ -110,7 +170,8 @@ test("Weixin content plans preserve channel-owned publication configuration", as
     enabled: true,
     identityId: "identity-weixin-plan",
     knowledgeBaseIds: [],
-    sourceCollectionIds: [],
+    sourceIds: [],
+    sourceTags: [],
     connections: { chat: "chat-plan" },
     agent: {
       modelConnectionId: "chat-plan",

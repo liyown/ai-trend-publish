@@ -3,7 +3,7 @@ import type { ProductProofScene } from "./-landing-proof.tsx";
 
 export const trustedTerms = [
   "Identity",
-  "SourceCollection",
+  "Source",
   "Generation",
   "Run stages",
   "ContentPackage",

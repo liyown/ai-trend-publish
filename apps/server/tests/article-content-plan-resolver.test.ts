@@ -8,25 +8,15 @@ import { WorkspaceContentPlanResolver } from "#article/application";
 test("content plan resolver keeps channel assets out of the shared ReAct plan", async () => {
   const workspace = new MemoryWorkspaceRepository();
   await workspace.save(
-    "source-collection",
+    "source",
     createWorkspaceEntity({
-      id: "sources-daily",
-      name: "每日来源",
+      id: "source-release",
+      name: "每日发布来源",
       enabled: true,
-      sources: [
-        {
-          id: "source-release",
-          kind: "url" as const,
-          url: "https://example.com/releases",
-          enabled: true,
-        },
-        {
-          id: "source-query",
-          kind: "query" as const,
-          query: "AI runtime release",
-          enabled: true,
-        },
-      ],
+      kind: "url" as const,
+      tags: ["每日"],
+      priorityWeight: 1,
+      config: { url: "https://example.com/releases" },
     }),
   );
   await workspace.save(
@@ -46,9 +36,9 @@ test("content plan resolver keeps channel assets out of the shared ReAct plan", 
     enabled: true,
     identityId: "identity-1",
     knowledgeBaseIds: [],
-    sourceCollectionIds: ["sources-daily"],
+    sourceIds: ["source-release"],
+    sourceTags: [],
     connections: { chat: "chat-main", image: "image-main" },
-    researchConnections: { search: ["source-search"], fetch: ["source-web"] },
     publishing: { destinations: [] },
   });
   const chat: ChatClient = {

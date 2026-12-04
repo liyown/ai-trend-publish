@@ -8,8 +8,7 @@ import {
   type ContentIdentity,
   type ContentPlan,
   type KnowledgeBase,
-  type SourceCollection,
-  type SourceItem,
+  type Source,
   type StoredContentPackage,
   type StoredPublication,
   type StoredReviewRequest,
@@ -36,8 +35,7 @@ import {
   knowledgeDocuments,
   publications,
   reviewRequests,
-  sourceCollections,
-  sourceItems,
+  sources,
   writingStyles,
 } from "./schema.ts";
 import {
@@ -52,7 +50,7 @@ import {
   toKnowledgeBase,
   toPublication,
   toReviewRequest,
-  toSourceCollection,
+  toSource,
   toWritingStyle,
 } from "./workspace-row-mappers.ts";
 
@@ -98,8 +96,8 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
       case WorkspaceKind.KnowledgeBase:
         changes = db.delete(knowledgeBases).where(eq(knowledgeBases.id, id)).run().changes;
         break;
-      case WorkspaceKind.SourceCollection:
-        changes = db.delete(sourceCollections).where(eq(sourceCollections.id, id)).run().changes;
+      case WorkspaceKind.Source:
+        changes = db.delete(sources).where(eq(sources.id, id)).run().changes;
         break;
       case WorkspaceKind.ContentPlan:
         changes = db.delete(contentPlans).where(eq(contentPlans.id, id)).run().changes;
@@ -159,16 +157,8 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
         const byBase = groupBy(docs, (doc) => doc.knowledgeBaseId);
         return bases.map((base) => toKnowledgeBase(base, byBase.get(base.id) ?? []));
       }
-      case WorkspaceKind.SourceCollection: {
-        const cols = db
-          .select()
-          .from(sourceCollections)
-          .orderBy(desc(sourceCollections.updatedAt))
-          .all();
-        const items = db.select().from(sourceItems).orderBy(asc(sourceItems.position)).all();
-        const byCol = groupBy(items, (item) => item.collectionId);
-        return cols.map((col) => toSourceCollection(col, byCol.get(col.id) ?? []));
-      }
+      case WorkspaceKind.Source:
+        return db.select().from(sources).orderBy(desc(sources.updatedAt)).all().map(toSource);
       case WorkspaceKind.ContentPlan:
         return db
           .select()
@@ -260,16 +250,9 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
           .all();
         return toKnowledgeBase(row, docs);
       }
-      case WorkspaceKind.SourceCollection: {
-        const row = db.select().from(sourceCollections).where(eq(sourceCollections.id, id)).get();
-        if (!row) return null;
-        const items = db
-          .select()
-          .from(sourceItems)
-          .where(eq(sourceItems.collectionId, id))
-          .orderBy(asc(sourceItems.position))
-          .all();
-        return toSourceCollection(row, items);
+      case WorkspaceKind.Source: {
+        const row = db.select().from(sources).where(eq(sources.id, id)).get();
+        return row ? toSource(row) : null;
       }
       case WorkspaceKind.ContentPlan: {
         const row = db.select().from(contentPlans).where(eq(contentPlans.id, id)).get();
@@ -343,13 +326,10 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
             .where(eq(knowledgeBases.id, id))
             .get()?.revision ?? null
         );
-      case WorkspaceKind.SourceCollection:
+      case WorkspaceKind.Source:
         return (
-          tx
-            .select({ revision: sourceCollections.revision })
-            .from(sourceCollections)
-            .where(eq(sourceCollections.id, id))
-            .get()?.revision ?? null
+          tx.select({ revision: sources.revision }).from(sources).where(eq(sources.id, id)).get()
+            ?.revision ?? null
         );
       case WorkspaceKind.ContentPlan:
         return (
@@ -484,38 +464,23 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
         }
         return;
       }
-      case WorkspaceKind.SourceCollection: {
-        const value = raw as SourceCollection;
+      case WorkspaceKind.Source: {
+        const value = raw as Source;
         const row = {
           id: value.id,
           name: value.name,
           enabled: value.enabled,
+          kind: value.kind,
+          tags: value.tags ?? [],
+          priorityWeight: Math.round((value.priorityWeight ?? 1) * 1000),
+          config: value.config as unknown as Record<string, WorkspaceJson>,
+          filters: value.filters ?? null,
+          health: value.health ?? null,
           revision: value.revision,
           createdAt: value.createdAt,
           updatedAt: value.updatedAt,
         };
-        tx.insert(sourceCollections)
-          .values(row)
-          .onConflictDoUpdate({ target: sourceCollections.id, set: row })
-          .run();
-        tx.delete(sourceItems).where(eq(sourceItems.collectionId, value.id)).run();
-        if (value.sources.length > 0) {
-          tx.insert(sourceItems)
-            .values(
-              value.sources.map((item, index) => ({
-                id: item.id,
-                collectionId: value.id,
-                position: index,
-                kind: item.kind,
-                title: item.title ?? null,
-                enabled: item.enabled,
-                url: item.kind === "url" ? item.url : null,
-                query: item.kind === "query" ? item.query : null,
-                config: serializeSourceItemConfig(item),
-              })),
-            )
-            .run();
-        }
+        tx.insert(sources).values(row).onConflictDoUpdate({ target: sources.id, set: row }).run();
         return;
       }
       case WorkspaceKind.ContentPlan: {
@@ -526,9 +491,10 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
           enabled: value.enabled,
           identityId: value.identityId,
           knowledgeBaseIds: value.knowledgeBaseIds,
-          sourceCollectionIds: value.sourceCollectionIds,
+          sourceIds: value.sourceIds ?? [],
+          sourceTags: value.sourceTags ?? [],
+          emptySignalPolicy: value.emptySignalPolicy ?? "skip",
           connections: value.connections,
-          researchConnections: value.researchConnections ?? null,
           agent: value.agent ?? null,
           publishing: value.publishing,
           revision: value.revision,
@@ -726,23 +692,4 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
       }
     }
   }
-}
-
-function serializeSourceItemConfig(item: SourceItem): Record<string, WorkspaceJson> | null {
-  if (item.kind === "url") {
-    return item.preferredFetcher ? { preferredFetcher: item.preferredFetcher } : null;
-  }
-  if (item.kind === "feed") {
-    return {
-      feedType: item.feedType,
-      target: item.target,
-      ...(item.limit !== undefined ? { limit: item.limit } : {}),
-      ...(item.timeRange ? { timeRange: item.timeRange } : {}),
-    };
-  }
-  const config: Record<string, WorkspaceJson> = {};
-  if (item.timeRange) config.timeRange = item.timeRange;
-  if (item.language) config.language = item.language;
-  if (item.includeDomains?.length) config.includeDomains = item.includeDomains;
-  return Object.keys(config).length ? config : null;
 }

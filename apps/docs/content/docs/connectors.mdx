@@ -25,15 +25,21 @@ TrendPublish 把所有外部依赖都收进 `apps/server/src/connectors`：对�
 
 原因很实际：请求执行器已经统一接管了连接级 `Headers / Query / Body` 覆盖、认证保留头保护、网页抓取的 SSRF 地址拦截、`AbortSignal` 取消和 OpenTelemetry 埋点。重试、回退与断点恢复全部归 Runtime 管，Connector 越薄越好测。
 
-## 为什么「发现流 / 搜索」和「抓取」必须拆成三种能力
+## 零配置内置引擎 + 智能研究路由器（`ResearchRouter`）
 
-| 能力            | 接口                 | 职责边界                                                                                                                                           | 内容方案里的执行策略                                   |
-| --------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `source-feed`   | `SourceFeedClient`   | 拉取榜单或订阅流（GitHub Trending / HF Papers / HN / Reddit / RSS / RSSHub / 中文热榜），返回带热度分与「跨期去重标记 `alreadyCovered`」的候选清单 | Agent 先浏览榜单候选，只挑 3–8 条未报道高价值 URL 精读 |
-| `source-search` | `SourceSearchClient` | 按关键词、时效窗口（`24h`/`72h`/`7d`/`30d`）与限定域名返回候选清单；摘要只做初筛，**绝不直接当事实证据入库**                                       | 授权多个搜索连接时，**全部并行检索、过滤并合并去重**   |
-| `source-fetch`  | `SourceFetchClient`  | 吃 URL，吐完整原文（网页正文 Readability Markdown / PDF / YouTube / B 站字幕 / 播客音频转写 / 浏览器扩展反向采集）；内置 SSRF 防护                 | 授权多个抓取连接时，**按配置顺序回退，抓到原文即停**   |
+Datasource v2 把「采集引擎」与「业务数据源」彻底解耦：
 
-来源集合支持 **网址（`url`）**、**搜索词（`query`，支持时效与域名过滤）** 和 **榜单/订阅（`feed`，支持一键添加热门榜单）**，且本身不和某个具体供应商绑定。每次生成完成后，已引用 URL 会按内容身份与方案规范化落库到 `consumed_sources`，下次运行自动标记 `alreadyCovered: true` 避免重复写同一条旧闻。
+1. **零配置能力开箱即用**：所有无需 API Key 的 15 项内置能力（`auto` 网页清洗、`duckduckgo`、`rss`、`github-trending`、`hf-papers`、`hn-top`、`reddit`、`producthunt`、`cn-hotlist`、`pdf-document`、`youtube-transcript`、`bilibili-subtitle`、`arxiv`、`gdelt`、`hackernews`）已直接内置为系统默认能力，**无需在「设置 → 连接」新建空连接，也无需在内容方案里逐个勾选授权**。
+2. **「设置 → 连接 → 信息来源增强」只管理付费或自建服务**：博查（Bocha）、Tavily、Exa、Serper、Brave、SearXNG、Firecrawl、Jina、RSSHub、Whisper ASR 与浏览器扩展。配好后自动接入全局优先级路由与降级链。
+3. **统一 3 工具面**：主内容 Agent 只需调用 `fetch_url`（按 URL 自动分流 PDF/视频/播客/登录态扩展/Firecrawl/Jina/Auto 降级）、`search_web`（按中英文自动路由并降级）、`browse_feed`。
+
+| 能力            | 接口                 | 职责边界                                                                                                                       | 智能路由与预采集策略                                                                                  |
+| --------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| `source-feed`   | `SourceFeedClient`   | 拉取榜单或订阅流（GitHub Trending / HF Papers / HN / Reddit / RSS / RSSHub / 中文热榜），返回带热度分的候选清单                | 定时任务启动前并发预采集、单源过滤权重打分、跨源聚类与 3 层去重                                       |
+| `source-search` | `SourceSearchClient` | 按关键词、时效窗口（`24h`/`72h`/`7d`/`30d`）与限定/排除域名返回候选清单；摘要只做初筛，**绝不直接当事实证据入库**              | 中文优先博查、英文优先 Tavily/Exa/Serper/Brave，未配置时自动降级内置 DuckDuckGo                       |
+| `source-fetch`  | `SourceFetchClient`  | 吃 URL，吐完整原文（网页 Readability Markdown / PDF / YouTube / B 站字幕 / 播客音频转写 / 浏览器扩展反向采集）；内置 SSRF 防护 | 按 URL 类型自动路由，微信/知乎/小红书等需登录页优先走在线扩展，失败逐级降级至 Firecrawl / Jina / Auto |
+
+独立「数据源（`Source`）」实体支持 **8 种结构化类型**：`rss`、`site-monitor`（无 RSS 官博/新闻列表页增量监控）、`feed`、`search`、`media-channel`（YouTube 频道 / B 站 UP / 播客 RSS）、`url`、`custom-api`（JSON 路径映射）与 `webhook`（独立令牌推流 + 浏览器扩展一键「剪藏入源」）。支持万能粘贴自动探测、一键试拉预览、行业预设包、OPML 导入、3 层跨源/跨天去重（URL + 标题聚类 + 可选 Embedding 向量语义去重 + 近 7 天历史避重）、无新信号静默跳过，以及单源连续失败 ≥ 3 次自动触发飞书/钉钉/Bark 告警。
 
 ## 生图契约：同步直出 vs 异步 `submit / poll`
 
@@ -101,8 +107,9 @@ TrendPublish 把所有外部依赖都收进 `apps/server/src/connectors`：对�
     - **Webhook + 加签**（推荐）：同时填写 `Webhook` 与 `SEC...` 开头的 `加签密钥（Secret）`，发送前自动计算 `timestamp` 与 HMAC-SHA256 `sign` 并附加到请求查询参数。
   - `feishu` / `bark`：分别支持飞书机器人 Webhook 与 Bark 推送。
 
-## 注册与给 Agent 授权
+## 注册与智能路由集成
 
-写完 Connector 并在 `apps/server/src/connectors` 注册后，Dashboard 的 **设置 → 连接** 会立刻出现它的配置表单。
+写完 Connector 并在 `apps/server/src/connectors` 注册后：
 
-如果你还希望主内容 Agent 在写作时能调用它，还需要单独写一个窄的 Tool Adapter（显式声明 JSON Schema 和副作用级别）。**只有被某个内容方案显式勾选授权的连接，才会装配进该次运行的工具列表**——模型永远碰不到原始凭证，也调用不到未授权的接口。
+- 若声明了 `builtIn: true`（零配置无凭证能力），会直接成为系统内置能力并接入 `ResearchRouter`，不污染「设置 → 连接」列表；
+- 若需要 API Key 或自建地址，Dashboard 的 **设置 → 连接** 会立刻出现它的配置表单，用户配置并启用后会自动参与全站智能路由与降级链（内容方案高级区也支持按方案覆盖优先引擎）——模型永远碰不到原始凭证。

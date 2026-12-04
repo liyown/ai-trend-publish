@@ -186,8 +186,8 @@ test("library and sources consume the current content HTTP contract", async () =
   assertEquals(runActivity.includes("ref.current.scrollTop = 0"), true);
   assertEquals(packagePreview.includes('label="生成运行"'), true);
   assertEquals(library.includes("document.blocks"), false);
-  assertEquals(sources.includes('<option value="url">网址</option>'), true);
-  assertEquals(sources.includes('<option value="query">搜索词</option>'), true);
-  assertEquals(sources.includes("item.url.trim()"), true);
-  assertEquals(sources.includes("item.query.trim()"), true);
+  assertEquals(sources.includes("智能识别"), true);
+  assertEquals(sources.includes("测试拉取"), true);
+  assertEquals(sources.includes("行业预设包"), true);
+  assertEquals(sources.includes("导入 OPML"), true);
 });

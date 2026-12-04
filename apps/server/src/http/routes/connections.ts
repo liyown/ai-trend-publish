@@ -24,6 +24,7 @@ const list = factory.createHandlers(async (c) => {
     .definitions()
     .filter(
       (definition) =>
+        !definition.builtIn &&
         !channelConnectorIds.has(definition.id) &&
         definition.category !== ConnectorCategory.Channel,
     );
@@ -103,9 +104,7 @@ const remove = factory.createHandlers(
         (plan) =>
           Object.values(plan.connections).includes(id) ||
           plan.agent?.modelConnectionId === id ||
-          plan.agent?.toolConnectionIds.includes(id) ||
-          plan.researchConnections?.search.includes(id) ||
-          plan.researchConnections?.fetch.includes(id),
+          plan.agent?.toolConnectionIds.includes(id),
       )
     ) {
       throw new HttpError("连接正在被内容方案使用", 409);

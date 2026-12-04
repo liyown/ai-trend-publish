@@ -200,9 +200,10 @@ function AutomationDialog({
 
   const plan = workspace?.contentPlans.find((item) => item.id === form.contentPlanId);
   const identity = workspace?.identities.find((item) => item.id === plan?.identityId);
-  const sourceNames = (plan?.sourceCollectionIds ?? [])
-    .map((id) => workspace?.sourceCollections.find((item) => item.id === id)?.name)
-    .filter(Boolean);
+  const sourceNames = [
+    ...(plan?.sourceTags ?? []).map((tag) => `#${tag}`),
+    ...(plan?.sourceIds ?? []).map((id) => workspace?.sources.find((item) => item.id === id)?.name),
+  ].filter(Boolean);
 
   return (
     <AppDialog
@@ -336,9 +337,14 @@ function AutomationDialog({
           ) : null}
           {form.trigger.type === "hotspot" ? (
             <div className="grid gap-4 md:grid-cols-2">
-              <FormField label="监控关键词" required>
+              <FormField
+                label="监控关键词"
+                required
+                helper="逗号或空格分隔；轮询绑定数据源，命中多源共振或高热新信号时自动成文，无热点不耗写稿 Token。"
+              >
                 <Input
                   value={form.trigger.query}
+                  placeholder="例如：OpenAI, Claude, Agent, 开源模型"
                   onChange={(event) =>
                     setForm({
                       ...form,
@@ -352,7 +358,11 @@ function AutomationDialog({
                   }
                 />
               </FormField>
-              <FormField label="检查间隔（分钟）" required>
+              <FormField
+                label="检查间隔（分钟）"
+                required
+                helper="最小 5 分钟；每个窗口最多触发一次。"
+              >
                 <Input
                   type="number"
                   min={5}

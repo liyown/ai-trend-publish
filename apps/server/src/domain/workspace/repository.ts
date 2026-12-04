@@ -7,7 +7,7 @@ import type {
   ChannelTemplateBuildRecord,
   ContentIdentity,
   KnowledgeBase,
-  SourceCollection,
+  Source,
   StoredContentPackage,
   StoredReviewRequest,
   StoredPublication,
@@ -21,7 +21,7 @@ export interface WorkspaceDocumentMap {
   [WorkspaceKind.Automation]: Automation;
   [WorkspaceKind.Identity]: ContentIdentity;
   [WorkspaceKind.KnowledgeBase]: KnowledgeBase;
-  [WorkspaceKind.SourceCollection]: SourceCollection;
+  [WorkspaceKind.Source]: Source;
   [WorkspaceKind.ContentPlan]: ContentPlan;
   [WorkspaceKind.ChannelAccount]: ChannelAccount;
   [WorkspaceKind.ChannelTemplate]: ChannelPublicationTemplate;
@@ -53,7 +53,7 @@ export async function loadWorkspaceSnapshot(
     automations,
     identities,
     knowledgeBases,
-    sourceCollections,
+    sources,
     contentPlans,
     channelAccounts,
     contentPackages,
@@ -66,7 +66,7 @@ export async function loadWorkspaceSnapshot(
     repository.list(WorkspaceKind.Automation),
     repository.list(WorkspaceKind.Identity),
     repository.list(WorkspaceKind.KnowledgeBase),
-    repository.list(WorkspaceKind.SourceCollection),
+    repository.list(WorkspaceKind.Source),
     repository.list(WorkspaceKind.ContentPlan),
     repository.list(WorkspaceKind.ChannelAccount),
     repository.list(WorkspaceKind.ContentPackage),
@@ -80,7 +80,7 @@ export async function loadWorkspaceSnapshot(
     automations,
     identities,
     knowledgeBases,
-    sourceCollections,
+    sources,
     contentPlans,
     channelAccounts,
     contentPackages,
@@ -100,7 +100,7 @@ export class MemoryWorkspaceRepository implements WorkspaceRepository {
       [WorkspaceKind.Automation, initial.automations],
       [WorkspaceKind.Identity, initial.identities],
       [WorkspaceKind.KnowledgeBase, initial.knowledgeBases],
-      [WorkspaceKind.SourceCollection, initial.sourceCollections],
+      [WorkspaceKind.Source, initial.sources],
       [WorkspaceKind.ContentPlan, initial.contentPlans],
       [WorkspaceKind.ChannelAccount, initial.channelAccounts],
       [WorkspaceKind.ContentPackage, initial.contentPackages],

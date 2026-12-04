@@ -10,6 +10,7 @@ import { AutomationApplication } from "./automation-application.ts";
 import {
   AutomationScheduler,
   assertValidScheduleTrigger,
+  hotspotJobId,
   previousFireTime,
   scheduledJobId,
 } from "./automation-scheduler.ts";
@@ -34,7 +35,8 @@ function seedWorkspace(trigger: Automation["trigger"], enabled = true) {
       enabled: true,
       identityId: "identity-1",
       knowledgeBaseIds: [],
-      sourceCollectionIds: [],
+      sourceIds: [],
+      sourceTags: [],
       plugins: [],
       connections: { chat: "chat-main" },
       publishing: { destinations: [] },
@@ -116,4 +118,79 @@ test("cron helpers compute the previous fire time and validate triggers", () => 
   expect(previousFireTime("not-a-cron", "UTC", new Date())).toBeNull();
   expect(() => assertValidScheduleTrigger("0 12 * * *", "UTC")).not.toThrow();
   expect(() => assertValidScheduleTrigger("bad cron", "UTC")).toThrow(/定时触发器无效/);
+});
+
+test("scheduler probes hotspot automations once per interval bucket and fires only on qualifying hotspots", async () => {
+  const now = new Date("2026-08-04T12:10:00.000Z");
+  const workspace = seedWorkspace({
+    type: "hotspot",
+    query: "Claude, OpenAI",
+    intervalMinutes: 30,
+  });
+  const jobs = new MemoryJobStore();
+  const runs = new RunManager(new MemoryRunStore(), jobs, new RuntimeEventHub());
+  const automations = new AutomationApplication({
+    workspace,
+    jobs,
+    articles: {} as never,
+    publishing: {} as never,
+  });
+  const started: string[] = [];
+  let probeCalls = 0;
+  let shouldTrigger = false;
+
+  const scheduler = new AutomationScheduler({
+    workspace,
+    jobs,
+    runs,
+    automations,
+    background: {
+      start: (name: string) => {
+        started.push(name);
+      },
+    } as never,
+    hotspotProbe: async () => {
+      probeCalls += 1;
+      return shouldTrigger
+        ? { triggered: true, topic: "Claude 5 Breaking Launch", reason: "多源共振" }
+        : { triggered: false };
+    },
+    now: () => now,
+  });
+
+  // First tick in 12:00-12:30 bucket: no hotspot -> probed once, no job started.
+  await scheduler.tick();
+  expect(probeCalls).toBe(1);
+  expect(started).toHaveLength(0);
+
+  // Second tick in same 30-min bucket: skipped without re-probing.
+  await scheduler.tick();
+  expect(probeCalls).toBe(1);
+
+  // Move to next 30-min bucket (12:30) with hotspot active -> fires once with deterministic jobId.
+  shouldTrigger = true;
+  const nextBucketTime = new Date("2026-08-04T12:31:00.000Z");
+  const nextScheduler = new AutomationScheduler({
+    workspace,
+    jobs,
+    runs,
+    automations,
+    background: {
+      start: (name: string) => {
+        started.push(name);
+      },
+    } as never,
+    hotspotProbe: async () => {
+      probeCalls += 1;
+      return { triggered: true, topic: "Claude 5 Breaking Launch", reason: "多源共振" };
+    },
+    now: () => nextBucketTime,
+  });
+  await nextScheduler.tick();
+  const expectedJobId = hotspotJobId("auto-1", new Date("2026-08-04T12:30:00.000Z"));
+  expect(started).toEqual([`automation:${expectedJobId}`]);
+  const createdJob = await jobs.get(expectedJobId);
+  expect(createdJob).not.toBeNull();
+  const jobInput = createdJob?.input as { requestedTopic?: string } | undefined;
+  expect(jobInput?.requestedTopic).toBe("Claude 5 Breaking Launch");
 });

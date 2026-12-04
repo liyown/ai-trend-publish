@@ -1,24 +1,40 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runCommand } from "./main.ts";
-import { readConfig } from "./state.ts";
+import { CLI_PORT, readConfig, stateDir } from "./state.ts";
+import { writeRelayCredential } from "../relay/credential.ts";
 
 let home: string;
 let previousHome: string | undefined;
+let stdout: string[];
+let stderr: string[];
 
 beforeEach(() => {
   home = mkdtempSync(path.join(tmpdir(), "tp-cli-cmd-"));
   previousHome = process.env.TRENDPUBLISH_HOME;
   process.env.TRENDPUBLISH_HOME = home;
+  stdout = [];
+  stderr = [];
+  vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+    stdout.push(String(chunk));
+    return true;
+  });
+  vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+    stderr.push(String(chunk));
+    return true;
+  });
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   if (previousHome === undefined) delete process.env.TRENDPUBLISH_HOME;
   else process.env.TRENDPUBLISH_HOME = previousHome;
   rmSync(home, { recursive: true, force: true });
 });
+
+const output = (): string => stdout.join("");
 
 test("help and no-command print usage and succeed", async () => {
   expect(await runCommand(["help"])).toBe(0);
@@ -64,4 +80,172 @@ test("open skips daemon start when server is already reachable", async () => {
 test("unknown command and unknown daemon subcommand fail", async () => {
   expect(await runCommand(["bogus"])).toBe(1);
   expect(await runCommand(["daemon", "bogus"])).toBe(1);
+  expect(await runCommand(["service", "bogus"])).toBe(1);
+});
+
+test("daemon start reports when the service is already running", async () => {
+  await runCommand(["daemon", "start"], { daemonStart: async () => "already-running" });
+  expect(output()).toContain("已在运行");
+  stdout = [];
+  await runCommand(["daemon", "start"], { daemonStart: async () => "started" });
+  expect(output()).toContain("已启动");
+});
+
+test("daemon stop and delete succeed when nothing is registered", async () => {
+  expect(await runCommand(["daemon", "stop"], { daemonStop: async () => false })).toBe(0);
+  expect(output()).toContain("未在运行");
+  stdout = [];
+  expect(await runCommand(["daemon", "delete"], { daemonDelete: async () => false })).toBe(0);
+  expect(output()).toContain("未注册");
+  stdout = [];
+  expect(await runCommand(["daemon", "stop"], { daemonStop: async () => true })).toBe(0);
+  expect(output()).toContain("已停止");
+});
+
+test("daemon logs sanitizes the line count", async () => {
+  const daemonLogs = vi.fn().mockResolvedValue("log");
+  await runCommand(["daemon", "logs"], { daemonLogs });
+  expect(daemonLogs).toHaveBeenLastCalledWith(50);
+
+  await runCommand(["daemon", "logs", "abc"], { daemonLogs });
+  expect(daemonLogs).toHaveBeenLastCalledWith(50);
+  expect(stderr.join("")).toContain("无效的行数");
+
+  await runCommand(["daemon", "logs", "-3"], { daemonLogs });
+  expect(daemonLogs).toHaveBeenLastCalledWith(1);
+
+  await runCommand(["daemon", "logs", "120"], { daemonLogs });
+  expect(daemonLogs).toHaveBeenLastCalledWith(120);
+});
+
+test("daemon status shows uptime and warns when health fails", async () => {
+  await runCommand(["init"]);
+  stdout = [];
+  await runCommand(["daemon", "status"], { daemonStatus: async () => null });
+  expect(output()).toContain("未运行");
+  stdout = [];
+
+  await runCommand(["daemon", "status"], {
+    daemonStatus: async () => ({
+      name: "trendpublish",
+      status: "online",
+      pid: 7,
+      uptime: 3_600_000,
+    }),
+    isServerReachable: async () => true,
+  });
+  expect(output()).toContain("pid 7");
+  expect(output()).toContain("已运行 1 小时");
+  stdout = [];
+
+  await runCommand(["daemon", "status"], {
+    daemonStatus: async () => ({ name: "trendpublish", status: "online", pid: 7 }),
+    isServerReachable: async () => false,
+  });
+  expect(output()).toContain("健康检查未通过");
+});
+
+test("service install starts the daemon, then registers autostart", async () => {
+  const daemonStart = vi.fn().mockResolvedValue("started");
+  const serviceInstall = vi.fn().mockResolvedValue({
+    platform: "launchd",
+    installed: true,
+    file: "/home/me/Library/LaunchAgents/com.becomeopc.trendpublish.plist",
+    instructions: [],
+  });
+  expect(await runCommand(["service", "install"], { daemonStart, serviceInstall })).toBe(0);
+  expect(daemonStart).toHaveBeenCalledTimes(1);
+  expect(serviceInstall).toHaveBeenCalledTimes(1);
+  expect(output()).toContain("已注册开机自启");
+});
+
+test("service install fails with instructions when registration is not possible", async () => {
+  const daemonStart = vi.fn().mockResolvedValue("started");
+  const serviceInstall = vi.fn().mockResolvedValue({
+    platform: "systemd",
+    installed: false,
+    detail: "systemd 用户会话不可用",
+    instructions: ["在登录会话中执行：systemctl --user enable --now trendpublish.service"],
+  });
+  expect(await runCommand(["service", "install"], { daemonStart, serviceInstall })).toBe(1);
+  expect(stderr.join("")).toContain("systemd 用户会话不可用");
+  expect(output()).toContain("systemctl --user enable --now");
+});
+
+test("service uninstall is idempotent", async () => {
+  const serviceUninstall = vi
+    .fn()
+    .mockResolvedValueOnce({ platform: "launchd", removed: true, file: "/tmp/a.plist" })
+    .mockResolvedValueOnce({ platform: "launchd", removed: false });
+  expect(await runCommand(["service", "uninstall"], { serviceUninstall })).toBe(0);
+  expect(output()).toContain("已移除开机自启");
+  stdout = [];
+  expect(await runCommand(["service", "uninstall"], { serviceUninstall })).toBe(0);
+  expect(output()).toContain("无需移除");
+});
+
+test("doctor distinguishes a free port, a healthy service and a foreign process", async () => {
+  await runCommand(["init"]);
+  stdout = [];
+
+  await runCommand(["doctor"], {
+    isPortInUse: async () => false,
+    isServerReachable: async () => false,
+  });
+  expect(output()).toContain("未运行");
+  expect(output()).toContain("Relay 订阅: 未登录");
+  stdout = [];
+
+  await runCommand(["doctor"], {
+    isPortInUse: async () => true,
+    isServerReachable: async () => true,
+  });
+  expect(output()).toContain("服务: 运行中，API key 有效");
+  stdout = [];
+
+  await runCommand(["doctor"], {
+    isPortInUse: async () => true,
+    isServerReachable: async () => false,
+  });
+  expect(output()).toContain("被占用，但 API key 认证失败");
+});
+
+test("doctor summarises the stored relay subscription", async () => {
+  await runCommand(["init"]);
+  writeRelayCredential({
+    token: "header.eyJhbGciOiJub25lIn0.signature",
+    expiresAt: "2099-01-01T00:00:00.000Z",
+    product: "trendpublish",
+    plan: "trendpublish-monthly",
+    status: "active",
+  });
+  stdout = [];
+
+  await runCommand(["doctor"], {
+    isPortInUse: async () => false,
+    isServerReachable: async () => false,
+  });
+  expect(output()).toContain(
+    "Relay 订阅: trendpublish-monthly，状态 active，到期 2099-01-01T00:00:00.000Z",
+  );
+});
+
+test("doctor reports a corrupt config and a missing dashboard bundle", async () => {
+  writeFileSync(path.join(stateDir(), "config.json"), "{ broken");
+  expect(await runCommand(["doctor"])).toBe(1);
+
+  await runCommand(["init"]);
+  process.env.TRENDPUBLISH_DASHBOARD_DIR = path.join(home, "dashboard");
+  stdout = [];
+  await runCommand(["doctor"], {
+    isPortInUse: async () => false,
+    isServerReachable: async () => false,
+  });
+  expect(output()).toContain(`缺失 ${path.join(home, "dashboard", "index.html")}`);
+  delete process.env.TRENDPUBLISH_DASHBOARD_DIR;
+});
+
+test("init prints the fixed port", async () => {
+  await runCommand(["init"]);
+  expect(output()).toContain(`端口: ${CLI_PORT}`);
 });

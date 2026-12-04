@@ -76,6 +76,57 @@ export interface TokenResponse {
   token_type?: string;
 }
 
+/** OAuth / entitlement calls must never hang a login or a background sync forever. */
+const REQUEST_TIMEOUT_MS = 30_000;
+
+interface JsonResult {
+  ok: boolean;
+  status: number;
+  data: Record<string, unknown>;
+}
+
+async function requestJson(
+  url: string | URL,
+  init: RequestInit,
+  fetchImpl: typeof fetch,
+  label: string,
+): Promise<JsonResult> {
+  let response: Response;
+  try {
+    response = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`${label}：网络请求失败（${reason}），请检查网络连接后重试。`);
+  }
+  // Error bodies are not always JSON (gateway HTML, empty 502s, ...).
+  const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  return { ok: response.ok, status: response.status, data };
+}
+
+function errorField(data: Record<string, unknown>): string | undefined {
+  const value = data.error;
+  if (typeof value === "string") return value.trim() || undefined;
+  if (value !== undefined && value !== null) return JSON.stringify(value);
+  return undefined;
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+function optionalNullableString(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+function toTokenResponse(data: Record<string, unknown>): TokenResponse {
+  return {
+    access_token: data.access_token as string,
+    refresh_token: optionalString(data.refresh_token),
+    expires_in: typeof data.expires_in === "number" ? data.expires_in : undefined,
+    token_type: optionalString(data.token_type),
+  };
+}
+
 export async function exchangeCode(
   options: {
     issuer: string;
@@ -93,16 +144,20 @@ export async function exchangeCode(
     client_id: options.clientId ?? CLI_CLIENT_ID,
     code_verifier: options.verifier,
   });
-  const response = await fetchImpl(`${options.issuer}/token`, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body,
-  });
-  const data = (await response.json()) as TokenResponse & { error?: string };
-  if (!response.ok || !data.access_token) {
-    throw new Error(`令牌交换失败：${data.error ?? `HTTP ${response.status}`}`);
+  const { ok, status, data } = await requestJson(
+    `${options.issuer}/token`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body,
+    },
+    fetchImpl,
+    "令牌交换失败",
+  );
+  if (!ok || typeof data.access_token !== "string" || !data.access_token) {
+    throw new Error(`令牌交换失败：${errorField(data) ?? `HTTP ${status}`}`);
   }
-  return data;
+  return toTokenResponse(data);
 }
 
 export async function refreshTokens(
@@ -114,16 +169,20 @@ export async function refreshTokens(
     refresh_token: options.refreshToken,
     client_id: options.clientId ?? CLI_CLIENT_ID,
   });
-  const response = await fetchImpl(`${options.issuer}/token`, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body,
-  });
-  const data = (await response.json()) as TokenResponse & { error?: string };
-  if (!response.ok || !data.access_token) {
-    throw new Error(`刷新令牌失败：${data.error ?? `HTTP ${response.status}`}`);
+  const { ok, status, data } = await requestJson(
+    `${options.issuer}/token`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body,
+    },
+    fetchImpl,
+    "刷新令牌失败",
+  );
+  if (!ok || typeof data.access_token !== "string" || !data.access_token) {
+    throw new Error(`刷新令牌失败：${errorField(data) ?? `HTTP ${status}`}`);
   }
-  return data;
+  return toTokenResponse(data);
 }
 
 export interface EntitlementResponse {
@@ -142,15 +201,25 @@ export async function fetchEntitlement(
 ): Promise<EntitlementResponse> {
   const url = new URL(`${options.issuer}/entitlement`);
   url.searchParams.set("product", options.product ?? RELAY_PRODUCT);
-  const response = await fetchImpl(url, {
-    headers: { authorization: `Bearer ${options.accessToken}` },
-  });
-  const data = (await response.json()) as EntitlementResponse & { error?: string };
-  if (!response.ok || !data.token) {
-    if (data.error === "not_entitled") {
+  const { ok, status, data } = await requestJson(
+    url,
+    { headers: { authorization: `Bearer ${options.accessToken}` } },
+    fetchImpl,
+    "获取 entitlement 失败",
+  );
+  if (!ok || typeof data.token !== "string" || !data.token) {
+    if (errorField(data) === "not_entitled") {
       throw new NotEntitledError();
     }
-    throw new Error(`获取 entitlement 失败：${data.error ?? `HTTP ${response.status}`}`);
+    throw new Error(`获取 entitlement 失败：${errorField(data) ?? `HTTP ${status}`}`);
   }
-  return data;
+  return {
+    token: data.token,
+    expires_at: optionalString(data.expires_at) ?? "",
+    product: optionalString(data.product) ?? RELAY_PRODUCT,
+    plan: optionalString(data.plan) ?? "",
+    status: optionalString(data.status) ?? "",
+    period_end: optionalNullableString(data.period_end),
+    trial_end: optionalNullableString(data.trial_end),
+  };
 }

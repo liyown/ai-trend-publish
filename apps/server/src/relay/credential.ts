@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { decodeJwt } from "jose";
@@ -65,10 +65,18 @@ export function readRelayCredential(): RelayCredential | null {
 }
 
 export function writeRelayCredential(credential: RelayCredential): void {
-  mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
-  writeFileSync(relayCredentialPath(), `${JSON.stringify(credential, null, 2)}\n`, {
-    mode: 0o600,
-  });
+  const dir = stateDir();
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // Write-then-rename so a crash mid-write can never leave a truncated credential behind.
+  const file = relayCredentialPath();
+  const temp = `${file}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temp, `${JSON.stringify(credential, null, 2)}\n`, { mode: 0o600 });
+    renameSync(temp, file);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
 }
 
 export function clearRelayCredential(): boolean {

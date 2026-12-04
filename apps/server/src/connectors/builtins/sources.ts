@@ -147,6 +147,7 @@ const baseSourceConnectors = providers.map((provider) => {
     displayName: provider.name,
     description: provider.description,
     category: ConnectorCategory.Source,
+    builtIn: provider.credential === "none",
     group: urlProviders.has(provider.id)
       ? "网页与订阅抓取"
       : openCommunityProviders.has(provider.id)

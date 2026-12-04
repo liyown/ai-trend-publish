@@ -139,6 +139,7 @@ export const githubTrendingConnector = defineConnector({
   displayName: "GitHub Trending",
   description: "免 Key 拉取 GitHub 每日 / 每周 / 每月热门开源项目榜单（支持按编程语言筛选）。",
   category: ConnectorCategory.Source,
+  builtIn: true,
   group: "榜单与订阅源",
   capabilities: ["source-feed"],
   settingsSchema: empty,
@@ -251,6 +252,7 @@ export const hfPapersConnector = defineConnector({
   displayName: "Hugging Face Daily Papers",
   description: "免 Key 拉取 Hugging Face 每日高赞 AI 论文榜单（含点赞数、摘要与 arXiv 原文链接）。",
   category: ConnectorCategory.Source,
+  builtIn: true,
   group: "榜单与订阅源",
   capabilities: ["source-feed"],
   settingsSchema: empty,
@@ -324,6 +326,7 @@ export const hnTopConnector = defineConnector({
   description:
     "免 Key 拉取 Hacker News 首页热榜（front_page / show_hn / ask_hn），带点赞分与评论数。",
   category: ConnectorCategory.Source,
+  builtIn: true,
   group: "榜单与订阅源",
   capabilities: ["source-feed"],
   settingsSchema: empty,
@@ -417,6 +420,7 @@ export const redditConnector = defineConnector({
   description:
     "免 Key 拉取指定 Reddit 子版块（如 LocalLLaMA / MachineLearning / webdev）热门帖子。",
   category: ConnectorCategory.Source,
+  builtIn: true,
   group: "榜单与订阅源",
   capabilities: ["source-feed"],
   settingsSchema: empty,
@@ -470,6 +474,7 @@ export const productHuntConnector = defineConnector({
   displayName: "Product Hunt",
   description: "免 Key 拉取 Product Hunt 每日新发布产品榜单。",
   category: ConnectorCategory.Source,
+  builtIn: true,
   group: "榜单与订阅源",
   capabilities: ["source-feed"],
   settingsSchema: empty,
@@ -574,6 +579,7 @@ export const cnHotlistConnector = defineConnector({
   description:
     "免 Key 一键拉取 V2EX 热榜、36 氪、少数派、IT 之家、爱范儿、虎嗅等中文高质量科技与资讯榜。",
   category: ConnectorCategory.Source,
+  builtIn: true,
   group: "榜单与订阅源",
   capabilities: ["source-feed"],
   settingsSchema: empty,

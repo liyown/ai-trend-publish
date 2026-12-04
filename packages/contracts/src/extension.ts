@@ -212,13 +212,26 @@ export interface ExtensionClipPayload {
   author?: string;
   publishedAt?: string;
   siteName?: string;
+  /** Target destination: clip as signal into a webhook Source or as document into a KnowledgeBase. */
+  target?: "knowledge-base" | "source";
   knowledgeBaseId?: string;
+  sourceId?: string;
   tags?: string[];
 }
 
 export interface ExtensionClipResponse {
   ok: true;
-  knowledgeBaseId: string;
-  knowledgeBaseName: string;
-  documentId: string;
+  target: "knowledge-base" | "source";
+  knowledgeBaseId?: string;
+  knowledgeBaseName?: string;
+  documentId?: string;
+  sourceId?: string;
+  sourceName?: string;
+  signalId?: string;
+}
+
+export interface ExtensionClipSourceOption {
+  id: string;
+  name: string;
+  tags: string[];
 }

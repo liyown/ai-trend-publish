@@ -16,11 +16,13 @@ import {
   ConnectorExecutor,
   FetchHttpTransport,
   type ConnectorObserver,
+  type HttpRequest,
+  type HttpResponse,
   type HttpTransport,
   type ProxyTransportFactory,
 } from "./http.ts";
 import { ConnectorRegistry } from "./registry.ts";
-import type { CapabilityToken, JsonObject, RequestOverrides } from "./types.ts";
+import type { CallContext, CapabilityToken, JsonObject, RequestOverrides } from "./types.ts";
 
 export interface ConnectorClientResolverOptions {
   registry: ConnectorRegistry;
@@ -81,9 +83,76 @@ interface CachedClients {
 export class ConnectorClientResolver {
   private readonly transport: HttpTransport;
   private readonly cache = new Map<string, CachedClients>();
+  private readonly builtInCache = new Map<string, ConnectorClients>();
 
   constructor(private readonly options: ConnectorClientResolverOptions) {
     this.transport = options.transport ?? new FetchHttpTransport();
+  }
+
+  hasBuiltIn(connectorId: string): boolean {
+    if (!this.options.registry.has(connectorId)) return false;
+    return Boolean(this.options.registry.get(connectorId).builtIn);
+  }
+
+  getBuiltIn<TClient>(connectorId: string, capability: CapabilityToken<TClient>): TClient {
+    const definition = this.options.registry.get(connectorId);
+    let clients = this.builtInCache.get(connectorId);
+    if (!clients) {
+      const now = new Date().toISOString();
+      const virtualConnection: ResolvedConnection = {
+        id: `builtin:${connectorId}`,
+        connectorId: definition.id,
+        connectorVersion: definition.version,
+        name: definition.displayName,
+        enabled: true,
+        settings: {},
+        credentialRef: `builtin:${connectorId}`,
+        credentials: {},
+        metadata: { builtIn: true },
+        revision: 1,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const executor = new ConnectorExecutor(
+        definition.id,
+        virtualConnection.id,
+        this.transport,
+        this.options.observer,
+      );
+      clients = definition.create(
+        createConnectorContext(
+          definition,
+          virtualConnection,
+          executor,
+          this.options.proxyTransportFactory,
+        ),
+      );
+      this.builtInCache.set(connectorId, clients);
+    }
+    const client = clients[capability.key];
+    if (!client) {
+      throw new ConnectorError({
+        kind: "configuration",
+        connectorId,
+        capability: capability.key,
+        message: `内置能力 ${connectorId} 不支持 ${capability.key}`,
+      });
+    }
+    return client as TClient;
+  }
+
+  async executeHttp(
+    operationName: string,
+    request: HttpRequest,
+    call: CallContext = {},
+  ): Promise<HttpResponse> {
+    const executor = new ConnectorExecutor(
+      "builtin-http",
+      "builtin:http",
+      this.transport,
+      this.options.observer,
+    );
+    return await executor.send({ name: operationName, capability: "source-fetch" }, request, call);
   }
 
   async get<TClient>(connectionId: string, capability: CapabilityToken<TClient>): Promise<TClient> {

@@ -66,6 +66,7 @@ export interface ConnectorDefinition<
   description: string;
   category?: ConnectorCategory;
   group?: string;
+  builtIn?: boolean;
   capabilities: ConnectorCapability[];
   settingsSchema: ZodType<TSettings, z.ZodTypeDef, unknown>;
   credentialsSchema: ZodType<TCredentials, z.ZodTypeDef, unknown>;
@@ -93,6 +94,7 @@ export function publicDefinition(definition: ConnectorDefinition): PublicConnect
     description: definition.description,
     category: resolveConnectorCategory(definition),
     ...(definition.group ? { group: definition.group } : {}),
+    ...(definition.builtIn ? { builtIn: true } : {}),
     capabilities: [...definition.capabilities],
     fields: definition.fields.map((field) => ({ ...field })),
     requestOverrides: definition.requestOverrides,

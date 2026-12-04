@@ -1,9 +1,28 @@
 import { z } from "zod";
 import type { JsonValue } from "./json.ts";
 import { PublicationLayoutMode, WritingStyleMode } from "./publishing.ts";
-import { ContentStrategyId, SourceFeedType, SourceTimeRange } from "./workspace.ts";
+import {
+  ContentStrategyId,
+  EmptySignalPolicy,
+  SourceFeedType,
+  SourceKind,
+  SourceTimeRange,
+} from "./workspace.ts";
 
 export const idParam = z.string().trim().min(1).max(200);
+const httpUrlSchema = z
+  .string()
+  .trim()
+  .url()
+  .max(4000)
+  .refine((value) => {
+    try {
+      const protocol = new URL(value).protocol;
+      return protocol === "http:" || protocol === "https:";
+    } catch {
+      return false;
+    }
+  }, "仅支持 http:// 或 https:// 链接");
 const revision = z.number().int().positive();
 const jsonValue: z.ZodType<JsonValue> = z.lazy(() =>
   z.union([
@@ -141,12 +160,6 @@ export const saveKnowledgeBaseSchema = z.object({
     .max(200),
 });
 
-const sourceItemBaseSchema = z.object({
-  id: idParam.optional(),
-  title: z.string().trim().max(500).optional(),
-  enabled: z.boolean().default(true),
-});
-
 const sourceTimeRangeSchema = z.enum([
   SourceTimeRange.Day,
   SourceTimeRange.ThreeDays,
@@ -155,44 +168,179 @@ const sourceTimeRangeSchema = z.enum([
   SourceTimeRange.All,
 ]);
 
-const sourceFeedTypeSchema = z.enum([
-  SourceFeedType.Rss,
-  SourceFeedType.Rsshub,
-  SourceFeedType.GithubTrending,
-  SourceFeedType.HfPapers,
-  SourceFeedType.HnTop,
-  SourceFeedType.Reddit,
-  SourceFeedType.ProductHunt,
-  SourceFeedType.CnHotlist,
-]);
+const sourceFiltersSchema = z.object({
+  includeKeywords: z.array(z.string().trim().min(1).max(100)).max(30).optional(),
+  excludeKeywords: z.array(z.string().trim().min(1).max(100)).max(30).optional(),
+  minScore: z.number().min(0).max(1_000_000).optional(),
+  timeRange: sourceTimeRangeSchema.optional(),
+  limit: z.number().int().min(1).max(50).optional(),
+});
 
-export const sourceItemSchema = z.discriminatedUnion("kind", [
-  sourceItemBaseSchema.extend({
-    kind: z.literal("url"),
-    url: z.string().url().max(4000),
-    preferredFetcher: z.string().trim().max(80).optional(),
-  }),
-  sourceItemBaseSchema.extend({
-    kind: z.literal("query"),
-    query: z.string().trim().min(1).max(1000),
-    timeRange: sourceTimeRangeSchema.optional(),
-    language: z.string().trim().max(20).optional(),
-    includeDomains: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
-  }),
-  sourceItemBaseSchema.extend({
-    kind: z.literal("feed"),
-    feedType: sourceFeedTypeSchema,
-    target: z.string().trim().max(2000).default(""),
-    limit: z.number().int().min(1).max(50).optional(),
-    timeRange: sourceTimeRangeSchema.optional(),
-  }),
-]);
+const sourceTagSchema = z.string().trim().min(1).max(60);
 
-export const saveSourceCollectionSchema = z.object({
+const saveSourceBaseSchema = z.object({
   revision: revision.optional(),
   name: z.string().trim().min(1).max(120),
-  enabled: z.boolean(),
-  sources: z.array(sourceItemSchema).min(1).max(500),
+  enabled: z.boolean().default(true),
+  tags: z.array(sourceTagSchema).max(20).default([]),
+  priorityWeight: z.number().min(0.1).max(5).default(1),
+  filters: sourceFiltersSchema.optional(),
+});
+
+const rssSourceConfigSchema = z.object({
+  url: httpUrlSchema,
+});
+
+const siteMonitorSourceConfigSchema = z.object({
+  url: httpUrlSchema,
+  linkPattern: z.string().trim().max(500).optional(),
+  useExtension: z.boolean().optional(),
+});
+
+const feedSourceConfigSchema = z
+  .object({
+    provider: z.enum([
+      SourceFeedType.Rsshub,
+      SourceFeedType.GithubTrending,
+      SourceFeedType.HfPapers,
+      SourceFeedType.HnTop,
+      SourceFeedType.Reddit,
+      SourceFeedType.ProductHunt,
+      SourceFeedType.CnHotlist,
+    ]),
+    githubLanguage: z.string().trim().max(60).optional(),
+    githubSince: z.enum(["daily", "weekly", "monthly"]).optional(),
+    hfDate: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "日期格式需为 YYYY-MM-DD")
+      .optional()
+      .or(z.literal("").transform(() => undefined)),
+    hnCategory: z.enum(["front_page", "show_hn", "ask_hn"]).optional(),
+    redditSubreddit: z.string().trim().max(100).optional(),
+    redditSort: z.enum(["hot", "top", "new", "rising"]).optional(),
+    cnPlatform: z.enum(["v2ex", "36kr", "sspai", "ithome", "ifanr", "huxiu"]).optional(),
+    rsshubRoute: z.string().trim().max(1000).optional(),
+    rsshubConnectionId: idParam.optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.provider === SourceFeedType.Reddit && !value.redditSubreddit?.trim()) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["redditSubreddit"],
+        message: "请填写 Reddit 子版块名称（如 LocalLLaMA）",
+      });
+    }
+    if (value.provider === SourceFeedType.Rsshub && !value.rsshubRoute?.trim()) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["rsshubRoute"],
+        message: "请填写 RSSHub 路由（如 /github/trending/daily/any）",
+      });
+    }
+  });
+
+const searchSourceConfigSchema = z.object({
+  query: z.string().trim().min(1).max(1000),
+  language: z.string().trim().max(20).optional(),
+  includeDomains: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
+  excludeDomains: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
+  preferredConnectionId: idParam.optional(),
+});
+
+const mediaChannelSourceConfigSchema = z.object({
+  platform: z.enum(["youtube-channel", "bilibili-up", "podcast-rss"]),
+  target: z.string().trim().min(1).max(2000),
+});
+
+const urlSourceConfigSchema = z.object({
+  url: httpUrlSchema,
+  useExtension: z.boolean().optional(),
+});
+
+const customApiSourceConfigSchema = z.object({
+  url: httpUrlSchema,
+  method: z.enum(["GET", "POST"]).default("GET"),
+  headers: z.record(z.string().min(1).max(120), z.string().max(2000)).optional(),
+  body: jsonValue.optional(),
+  itemsPath: z.string().trim().max(300).optional(),
+  titleField: z.string().trim().min(1).max(200),
+  urlField: z.string().trim().min(1).max(200),
+  summaryField: z.string().trim().max(200).optional(),
+  publishedAtField: z.string().trim().max(200).optional(),
+  scoreField: z.string().trim().max(200).optional(),
+  authorField: z.string().trim().max(200).optional(),
+});
+
+const webhookSourceConfigSchema = z.object({
+  ingestToken: z.string().trim().min(8).max(200).optional(),
+  description: z.string().trim().max(500).optional(),
+});
+
+export const saveSourceSchema = z.discriminatedUnion("kind", [
+  saveSourceBaseSchema.extend({
+    kind: z.literal(SourceKind.Rss),
+    config: rssSourceConfigSchema,
+  }),
+  saveSourceBaseSchema.extend({
+    kind: z.literal(SourceKind.SiteMonitor),
+    config: siteMonitorSourceConfigSchema,
+  }),
+  saveSourceBaseSchema.extend({
+    kind: z.literal(SourceKind.Feed),
+    config: feedSourceConfigSchema,
+  }),
+  saveSourceBaseSchema.extend({
+    kind: z.literal(SourceKind.Search),
+    config: searchSourceConfigSchema,
+  }),
+  saveSourceBaseSchema.extend({
+    kind: z.literal(SourceKind.MediaChannel),
+    config: mediaChannelSourceConfigSchema,
+  }),
+  saveSourceBaseSchema.extend({
+    kind: z.literal(SourceKind.Url),
+    config: urlSourceConfigSchema,
+  }),
+  saveSourceBaseSchema.extend({
+    kind: z.literal(SourceKind.CustomApi),
+    config: customApiSourceConfigSchema,
+  }),
+  saveSourceBaseSchema.extend({
+    kind: z.literal(SourceKind.Webhook),
+    config: webhookSourceConfigSchema,
+  }),
+]);
+
+export const probeSourceSchema = z.object({
+  input: z.string().trim().min(1).max(4000),
+});
+
+export const ingestWebhookSignalItemSchema = z.object({
+  title: z.string().trim().min(1).max(500),
+  url: httpUrlSchema,
+  snippet: z.string().trim().max(4000).optional(),
+  content: z.string().trim().max(200_000).optional(),
+  author: z.string().trim().max(200).optional(),
+  publishedAt: z.string().trim().max(100).optional(),
+  score: z.number().finite().optional(),
+  mediaType: z.enum(["webpage", "document", "video", "audio"]).optional(),
+});
+
+export const ingestWebhookPayloadSchema = z.union([
+  ingestWebhookSignalItemSchema,
+  z.object({
+    items: z.array(ingestWebhookSignalItemSchema).min(1).max(100),
+  }),
+]);
+
+export const importOpmlSchema = z.object({
+  opml: z.string().trim().min(1).max(2_000_000),
+  tags: z.array(sourceTagSchema).max(20).default([]),
+});
+
+export const applySourcePackSchema = z.object({
+  packId: idParam,
 });
 
 export const saveContentPlanSchema = z
@@ -202,7 +350,11 @@ export const saveContentPlanSchema = z
     enabled: z.boolean(),
     identityId: idParam,
     knowledgeBaseIds: z.array(idParam).max(50).default([]),
-    sourceCollectionIds: z.array(idParam).max(50),
+    sourceIds: z.array(idParam).max(100).default([]),
+    sourceTags: z.array(sourceTagSchema).max(30).default([]),
+    emptySignalPolicy: z
+      .enum([EmptySignalPolicy.Skip, EmptySignalPolicy.Force])
+      .default(EmptySignalPolicy.Skip),
     connections: z.record(z.string().min(1).max(80), idParam),
     agent: z
       .object({
@@ -213,6 +365,7 @@ export const saveContentPlanSchema = z
           ContentStrategyId.PracticalGuide,
         ]),
         toolConnectionIds: z.array(idParam).max(50).default([]),
+        allowAdHocSearch: z.boolean().default(true),
         budget: z
           .object({
             maxTurns: z.number().int().min(1).max(100).optional(),
@@ -220,20 +373,6 @@ export const saveContentPlanSchema = z
           .optional(),
       })
       .optional(),
-    researchConnections: z
-      .object({
-        search: z.array(idParam).max(20),
-        fetch: z.array(idParam).max(20),
-        feed: z.array(idParam).max(20).optional(),
-      })
-      .refine(
-        (value) =>
-          new Set(value.search).size === value.search.length &&
-          new Set(value.fetch).size === value.fetch.length &&
-          (!value.feed || new Set(value.feed).size === value.feed.length),
-        { message: "同一种研究连接不能重复添加" },
-      )
-      .default({ search: [], fetch: [] }),
     publishing: z
       .object({
         destinations: z.array(destinationSelectionSchema).max(50),

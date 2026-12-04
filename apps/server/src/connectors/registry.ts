@@ -15,6 +15,10 @@ export class ConnectorRegistry {
     this.definitions.set(definition.id, definition);
   }
 
+  has(id: string): boolean {
+    return this.definitions.has(id);
+  }
+
   get(id: string): ConnectorDefinition {
     const definition = this.definitions.get(id);
     if (!definition) throw new Error(`Unknown connector: ${id}`);

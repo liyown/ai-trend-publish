@@ -20,12 +20,23 @@ export interface ConnectorField {
   order?: number;
 }
 
+export const ConnectorCategory = {
+  Model: "model",
+  Source: "source",
+  Notification: "notification",
+  Delivery: "delivery",
+  Channel: "channel",
+} as const;
+export type ConnectorCategory = (typeof ConnectorCategory)[keyof typeof ConnectorCategory];
+
 /** JSON-safe Connector definition exposed by the HTTP API. */
 export interface PublicConnectorDefinition {
   id: string;
   version: number;
   displayName: string;
   description: string;
+  category: ConnectorCategory;
+  group?: string;
   capabilities: string[];
   fields: ConnectorField[];
   requestOverrides: boolean;

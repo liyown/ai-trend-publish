@@ -22,11 +22,14 @@ ArticleCompiler（确定性 AST 编译 + evidence:// 证据核验 + 冻结 check
 ContentPackage v5（不可变母稿，入库复用）
    │
    ▼  PublicationRunner（有界并发扇出，默认 maxConcurrency = 3）
-   ├──▶ 目的地 A（深巷的狸花猫 · 公众号深度叙事 · 动态 HTML）
+   ├──▶ 官方 API 渠道（微信 / GitHub / Ghost / WordPress / Telegram / Bluesky / Dev.to 等 14 个）
    │      1. WritingStyle 受控改写 ──▶ ArticleCompiler 证据重校验
-   │      2. WeixinArticlePreparationAgent ──▶ submit/poll 断点生图 + HTML 覆盖校验
-   │      3. 确定性上传封面/插图 ──▶ 创建草稿（TaskEffect.Unsafe）──▶ 写回执台账
-   └──▶ 目的地 B（另一个账号 · 独立隔离，互不影响）
+   │      2. 渠道适配与异步生图（submit/poll 检查点）
+   │      3. 确定性上传素材并调用官方 API（TaskEffect.Unsafe）──▶ 写回执台账
+   └──▶ 官方浏览器扩展渠道（知乎 / 掘金 / 小红书 / B站 / 公众号网页版 / Medium 等 20 个）
+          1. 入队 publish_deliveries（含 targetAccount 槽位与防串号 userId）
+          2. 本机扩展拉取租约 + AES-GCM Session Vault 事务切换 + 身份校验 + 写入草稿箱
+          3. 回传发布回执 ──▶ 实时更新 StoredPublication 幂等台账
 ```
 
 ## 目录与硬边界
@@ -54,11 +57,14 @@ ContentPackage v5（不可变母稿，入库复用）
       <File name="WritingStyle 改写、ChannelTemplate 策略、异步生图编排、PublicationRunner" />
     </Folder>
     <Folder name="db & http">
-      <File name="Drizzle + better-sqlite3（29 张表）与 Hono RPC（导出 AppType）" />
+      <File name="Drizzle + better-sqlite3（31 张表，含扩展节点与投递队列）与 Hono RPC（导出 AppType）" />
     </Folder>
   </Folder>
   <Folder name="apps/dashboard">
     <File name="TanStack Router + React 19，仅通过 hc<AppType>() 消费 HTTP 契约" />
+  </Folder>
+  <Folder name="apps/extension">
+    <File name="WXT + React 19 + Tailwind v4 MV3 官方发布伴侣，内置本地 AES-GCM 多账号保险库与 20 平台驱动" />
   </Folder>
   <Folder name="apps/docs">
     <File name="Fumadocs + Vite 8 静态预渲染文档站" />

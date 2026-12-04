@@ -9,7 +9,7 @@ import { unauthorizedResponse } from "./errors.ts";
  * 仅作用于 /api/* 路径;dashboard 静态资源直接放行。
  */
 export const requireBearer = factory.createMiddleware(async (c, next) => {
-  if (!c.req.path.startsWith("/api/")) {
+  if (!c.req.path.startsWith("/api/") || c.req.path.startsWith("/api/executors/")) {
     return next();
   }
   const header = c.req.header("Authorization");

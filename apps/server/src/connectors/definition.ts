@@ -1,6 +1,10 @@
 import { z, type ZodType } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
-import type { ConnectorField, PublicConnectorDefinition } from "@trendpublish/contracts";
+import {
+  ConnectorCategory,
+  type ConnectorField,
+  type PublicConnectorDefinition,
+} from "@trendpublish/contracts";
 import type { ResolvedConnection } from "./connection.ts";
 import {
   buildConnectorRequest,
@@ -14,6 +18,7 @@ import {
 } from "./http.ts";
 import type { CallContext, ConnectorCapability, ConnectorOperation, JsonObject } from "./types.ts";
 
+export { ConnectorCategory } from "@trendpublish/contracts/connectors";
 export type {
   ConnectorCheckResult,
   ConnectorField,
@@ -59,6 +64,8 @@ export interface ConnectorDefinition<
   version: number;
   displayName: string;
   description: string;
+  category?: ConnectorCategory;
+  group?: string;
   capabilities: ConnectorCapability[];
   settingsSchema: ZodType<TSettings, z.ZodTypeDef, unknown>;
   credentialsSchema: ZodType<TCredentials, z.ZodTypeDef, unknown>;
@@ -84,6 +91,8 @@ export function publicDefinition(definition: ConnectorDefinition): PublicConnect
     version: definition.version,
     displayName: definition.displayName,
     description: definition.description,
+    category: resolveConnectorCategory(definition),
+    ...(definition.group ? { group: definition.group } : {}),
     capabilities: [...definition.capabilities],
     fields: definition.fields.map((field) => ({ ...field })),
     requestOverrides: definition.requestOverrides,
@@ -94,6 +103,31 @@ export function publicDefinition(definition: ConnectorDefinition): PublicConnect
       $refStrategy: "none",
     }) as JsonObject,
   };
+}
+
+export function resolveConnectorCategory(
+  definition: Pick<ConnectorDefinition, "category" | "capabilities">,
+): ConnectorCategory {
+  if (definition.category) return definition.category;
+  const capabilities = new Set(definition.capabilities);
+  if (
+    capabilities.has("chat") ||
+    capabilities.has("embedding") ||
+    capabilities.has("image") ||
+    capabilities.has("tool-calling")
+  ) {
+    return ConnectorCategory.Model;
+  }
+  if (capabilities.has("source-search") || capabilities.has("source-fetch")) {
+    return ConnectorCategory.Source;
+  }
+  if (capabilities.has("notification")) {
+    return ConnectorCategory.Notification;
+  }
+  if (capabilities.has("postiz-gateway") || capabilities.has("browser-extension")) {
+    return ConnectorCategory.Delivery;
+  }
+  return ConnectorCategory.Channel;
 }
 
 export function createConnectorContext(

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ChannelId } from "@trendpublish/contracts";
 import { ConnectorError, ConnectorOutcome } from "../errors.ts";
-import { defineConnector, type ConnectorCreateContext } from "../definition.ts";
+import { ConnectorCategory, defineConnector, type ConnectorCreateContext } from "../definition.ts";
 import type { HttpRequest, HttpResponse, HttpTransport } from "../http.ts";
 import { defineCapability, type CallContext, type JsonObject } from "../types.ts";
 
@@ -87,6 +87,7 @@ export const weixinOfficialAccountConnector = defineConnector({
   version: 1,
   displayName: "微信公众号",
   description: "由当前服务直接调用微信公众平台 API。",
+  category: ConnectorCategory.Channel,
   capabilities: ["weixin"],
   settingsSchema: directSettingsSchema,
   credentialsSchema: directCredentialsSchema,
@@ -165,6 +166,7 @@ export const weixinRelayConnector = defineConnector({
   version: 1,
   displayName: "微信 Relay",
   description: "通过固定出口 IP 的 Relay 调用微信公众平台。",
+  category: ConnectorCategory.Channel,
   capabilities: ["weixin"],
   settingsSchema: relaySettingsSchema,
   credentialsSchema: relayCredentialsSchema,

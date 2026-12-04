@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ConnectorError } from "../errors.ts";
-import { defineConnector, type ConnectorCreateContext } from "../definition.ts";
+import { ConnectorCategory, defineConnector, type ConnectorCreateContext } from "../definition.ts";
 import type {
   JsonObject,
   NotificationClient,
@@ -30,6 +30,7 @@ export const barkConnector = defineConnector({
   version: 1,
   displayName: "Bark",
   description: "向 Bark 设备发送运行通知。",
+  category: ConnectorCategory.Notification,
   capabilities: ["notification"],
   settingsSchema: emptySettingsSchema,
   credentialsSchema: barkCredentialsSchema,
@@ -52,6 +53,7 @@ export const dingTalkConnector = defineConnector({
   version: 1,
   displayName: "钉钉",
   description: "通过钉钉机器人发送运行通知，支持普通 Webhook 与加签安全模式。",
+  category: ConnectorCategory.Notification,
   capabilities: ["notification"],
   settingsSchema: emptySettingsSchema,
   credentialsSchema: dingTalkCredentialsSchema,
@@ -93,6 +95,7 @@ export const feishuConnector = defineConnector({
   version: 1,
   displayName: "飞书",
   description: "通过飞书机器人发送运行通知。",
+  category: ConnectorCategory.Notification,
   capabilities: ["notification"],
   settingsSchema: emptySettingsSchema,
   credentialsSchema: feishuCredentialsSchema,

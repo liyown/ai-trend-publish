@@ -502,7 +502,15 @@ export function httpStatusError(request: HttpRequest, result: HttpResponse): Con
   ).withContext({ requestId });
 }
 
-const protectedHeaders = new Set(["authorization", "host", "content-length", "x-goog-api-key"]);
+const protectedHeaders = new Set([
+  "authorization",
+  "host",
+  "content-length",
+  "x-goog-api-key",
+  "x-auth-token",
+  "x-trendpublish-signature",
+  "api-key",
+]);
 /** 凭证常以查询参数携带（如微信 access_token、钉钉加签 sign）；禁止覆盖以免替换/泄露凭证。 */
 const protectedQueryParams = new Set([
   "access_token",
@@ -636,6 +644,7 @@ function safeRequestUrl(value: string): string {
   try {
     const url = new URL(value);
     for (const key of url.searchParams.keys()) url.searchParams.set(key, "[REDACTED]");
+    url.pathname = url.pathname.replace(/\/bot[^/]+\//gi, "/bot[REDACTED]/");
     return url.toString();
   } catch {
     return "[invalid-url]";
@@ -645,10 +654,11 @@ function safeRequestUrl(value: string): string {
 function redactHttpDetail(value: string): string {
   return value
     .replace(
-      /((?:access_token|api_key|apikey|apiKey|x-goog-api-key|secret|token|password)["'=:\s]+)[^\s"'&,}]+/gi,
+      /((?:access_token|api_key|apikey|apiKey|x-goog-api-key|x-auth-token|secret|token|password)["'=:\s]+)[^\s"'&,}]+/gi,
       "$1[REDACTED]",
     )
-    .replace(/(Authorization\s*[:=]\s*Bearer\s+)[^\s"']+/gi, "$1[REDACTED]")
+    .replace(/\/bot[^/\s"']+\//gi, "/bot[REDACTED]/")
+    .replace(/(Authorization\s*[:=]\s*(?:Bearer|Ghost|Basic)\s+)[^\s"']+/gi, "$1[REDACTED]")
     .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/g, "$1[REDACTED]");
 }
 

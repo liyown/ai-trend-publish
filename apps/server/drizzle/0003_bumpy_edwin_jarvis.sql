@@ -1,0 +1,1 @@
+ALTER TABLE `publish_executors` ADD `accounts` text;

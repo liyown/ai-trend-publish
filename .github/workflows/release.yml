@@ -31,6 +31,9 @@ jobs:
       - name: Verify
         run: pnpm run verify
 
+      - name: Package browser extension zip
+        run: pnpm run zip:extension
+
       - name: Build release bundle
         run: |
           VERSION=${{ github.event.release.tag_name || github.ref_name }}
@@ -54,6 +57,9 @@ jobs:
             dist/release/trendpublish-${VERSION}/
           tar -C dist/release -czf dist/trendpublish-${VERSION}.tar.gz trendpublish-${VERSION}
           sha256sum dist/trendpublish-${VERSION}.tar.gz > dist/trendpublish-${VERSION}.tar.gz.sha256
+          EXT_ZIP=$(ls apps/extension/.output/*-chrome.zip | head -n 1)
+          cp "$EXT_ZIP" "dist/trendpublish-extension-${VERSION}-chrome.zip"
+          sha256sum "dist/trendpublish-extension-${VERSION}-chrome.zip" > "dist/trendpublish-extension-${VERSION}-chrome.zip.sha256"
 
       - name: Upload Release Assets
         env:
@@ -62,3 +68,5 @@ jobs:
           VERSION=${{ github.event.release.tag_name || github.ref_name }}
           gh release upload "$VERSION" "dist/trendpublish-${VERSION}.tar.gz" --clobber
           gh release upload "$VERSION" "dist/trendpublish-${VERSION}.tar.gz.sha256" --clobber
+          gh release upload "$VERSION" "dist/trendpublish-extension-${VERSION}-chrome.zip" --clobber
+          gh release upload "$VERSION" "dist/trendpublish-extension-${VERSION}-chrome.zip.sha256" --clobber

@@ -159,6 +159,7 @@ export function WorkspaceShell() {
             showPublishingChannels ? (
               <PublishingChannelHeader
                 channels={publishingChannels}
+                accounts={snapshot.data?.channelAccounts ?? []}
                 value={selectedPublishingChannel?.id}
                 onChange={selectPublishingChannel}
               />

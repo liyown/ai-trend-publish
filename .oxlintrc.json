@@ -14,6 +14,8 @@
     "apps/dashboard/.vite/**",
     "apps/docs/.source/**",
     "apps/docs/.react-router/**",
-    "apps/docs/build/**"
+    "apps/docs/build/**",
+    "apps/extension/.wxt/**",
+    "apps/extension/.output/**"
   ]
 }

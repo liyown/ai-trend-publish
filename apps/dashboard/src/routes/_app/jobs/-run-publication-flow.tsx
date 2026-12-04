@@ -200,11 +200,56 @@ function publicationFlowTargetY(index: number): number {
   );
 }
 
+const CHANNEL_DISPLAY_NAMES: Record<string, string> = {
+  "weixin-official-account": "微信公众号",
+  webhook: "通用 Webhook",
+  "github-markdown": "GitHub Markdown",
+  ghost: "Ghost",
+  wordpress: "WordPress",
+  "telegram-channel": "Telegram 频道",
+  discord: "Discord",
+  yuque: "语雀",
+  notion: "Notion",
+  postiz: "Postiz",
+  bluesky: "Bluesky",
+  mastodon: "Mastodon",
+  devto: "Dev.to",
+  hashnode: "Hashnode",
+  zhihu: "知乎",
+  juejin: "稀土掘金",
+  xiaohongshu: "小红书",
+  toutiao: "今日头条",
+  csdn: "CSDN",
+  bilibili: "哔哩哔哩专栏",
+  "weixin-web": "微信公众号（网页版）",
+  weibo: "微博头条文章",
+  douyin: "抖音图文",
+  baijiahao: "百家号",
+  sohu: "搜狐号",
+  jianshu: "简书",
+  cnblogs: "博客园",
+  segmentfault: "思否 SegmentFault",
+  oschina: "开源中国 OSChina",
+  douban: "豆瓣日记",
+  xueqiu: "雪球专栏",
+  "weixin-channels": "微信视频号图文",
+  medium: "Medium",
+  substack: "Substack",
+};
+
+const PUBLICATION_TYPE_LABELS: Record<string, string> = {
+  article: "图文",
+  post: "动态",
+  video: "视频",
+  audio: "音频",
+};
+
 function publicationChannelLabel(session: RunSession): string {
   const channel = session.destination?.channel;
   const publicationType = session.destination?.publicationType;
-  const channelName = channel === "weixin-official-account" ? "微信公众号" : channel || "发布渠道";
-  const typeName = publicationType === "article" ? "图文" : publicationType || "内容";
+  const channelName = (channel && CHANNEL_DISPLAY_NAMES[channel]) || channel || "发布渠道";
+  const typeName =
+    (publicationType && PUBLICATION_TYPE_LABELS[publicationType]) || publicationType || "内容";
   return `${channelName} · ${typeName}`;
 }
 
@@ -291,15 +336,31 @@ export function ChannelPreviewDialog({
             </details>
           ) : null}
           <iframe
-            title={`${preview.title}微信 HTML 预览`}
+            title={`${preview.title}渠道 HTML 预览`}
             sandbox=""
             referrerPolicy="no-referrer"
             srcDoc={channelPreviewDocument(preview.body.content)}
             className="h-[min(680px,70dvh)] w-full rounded-[var(--radius-sm)] border border-[var(--border)] bg-white"
           />
         </div>
+      ) : preview?.body.content ? (
+        <div className="grid gap-3">
+          {preview.adaptation ? (
+            <details className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-xs">
+              <summary className="cursor-pointer font-medium text-[var(--ink)]">
+                已按写作风格「{preview.adaptation.styleName}」改写（点击查看改写文案）
+              </summary>
+              <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words font-sans text-xs leading-5 text-[var(--muted-strong)]">
+                {preview.adaptation.bodyMarkdown}
+              </pre>
+            </details>
+          ) : null}
+          <pre className="max-h-[min(680px,70dvh)] overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] p-4 font-mono text-xs leading-6 text-[var(--ink)]">
+            {preview.body.content}
+          </pre>
+        </div>
       ) : (
-        <EmptyState title="没有 HTML 预览" description="该渠道准备结果不是 HTML 格式。" />
+        <EmptyState title="没有可预览内容" description="该渠道准备结果暂无正文内容。" />
       )}
     </AppDialog>
   );

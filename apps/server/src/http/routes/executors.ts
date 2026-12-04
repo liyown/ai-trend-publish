@@ -1,0 +1,367 @@
+import { Hono, type Context } from "hono";
+import { z } from "zod";
+import { zValidator } from "@hono/zod-validator";
+import {
+  EXTENSION_PLATFORM_IDS,
+  ExtensionDeliveryStatus,
+  PublicationBatchStatus,
+  PublicationTargetStatus,
+  WorkspaceKind,
+  type ExtensionDeliveryRecord,
+  type ExtensionPingResponse,
+  type ExtensionPlatformId,
+  type PublishReceipt,
+} from "@trendpublish/contracts";
+import { verifyContentAssetChecksum } from "#article";
+import { FetchPublicationAssetLoader } from "#publishing";
+import { reviseWorkspaceEntity } from "#workspace";
+import { factory, type AppVariables } from "../deps.ts";
+import { HttpError, jsonValidator } from "../middleware/errors.ts";
+import { safeEqual } from "../middleware/auth.ts";
+
+const platformIdSchema = z.enum(
+  EXTENSION_PLATFORM_IDS as [ExtensionPlatformId, ...ExtensionPlatformId[]],
+);
+
+const heartbeatSchema = z.object({
+  extensionVersion: z.string().min(1).max(64),
+  platforms: z
+    .array(
+      z.object({
+        platform: platformIdSchema,
+        loggedIn: z.boolean(),
+        platformUserId: z.string().max(200).optional(),
+        username: z.string().max(120).optional(),
+        avatarUrl: z.string().max(1000).optional(),
+        profileUrl: z.string().max(1000).optional(),
+        checkedAt: z.string().min(1),
+        error: z.string().max(500).optional(),
+      }),
+    )
+    .max(40),
+  accounts: z
+    .array(
+      z.object({
+        slotId: z.string().min(1).max(120),
+        platform: platformIdSchema,
+        label: z.string().max(120).optional(),
+        platformUserId: z.string().min(1).max(200),
+        username: z.string().min(1).max(120),
+        avatarUrl: z.string().max(1000).optional(),
+        profileUrl: z.string().max(1000).optional(),
+        status: z.enum(["active", "expired", "unknown"]),
+        lastVerifiedAt: z.string().min(1),
+        createdAt: z.string().min(1),
+      }),
+    )
+    .max(200)
+    .optional(),
+});
+
+const receiptSchema = z.object({
+  status: z.enum(["succeeded", "failed"]),
+  externalId: z.string().max(200).optional(),
+  url: z.string().url().max(2000).optional(),
+  message: z.string().max(1000).optional(),
+  stage: z.enum(["draft", "published"]).optional(),
+  errorCode: z.string().max(100).optional(),
+});
+
+interface AuthenticatedExecutor {
+  connectionId: string;
+  nodeName: string;
+  autoDispatch: boolean;
+  draftOnly: boolean;
+}
+
+function isAllowedExtensionOrigin(origin: string | undefined): boolean {
+  if (!origin) return false;
+  return (
+    origin.startsWith("chrome-extension://") ||
+    origin.startsWith("moz-extension://") ||
+    origin.startsWith("safari-web-extension://") ||
+    origin.startsWith("http://localhost:") ||
+    origin.startsWith("http://127.0.0.1:")
+  );
+}
+
+const extensionCors = factory.createMiddleware(async (c, next) => {
+  const origin = c.req.header("Origin");
+  if (isAllowedExtensionOrigin(origin)) {
+    c.header("Access-Control-Allow-Origin", origin!);
+    c.header("Vary", "Origin");
+    c.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    c.header("Access-Control-Allow-Headers", "Authorization, Content-Type");
+    c.header("Access-Control-Max-Age", "86400");
+  }
+  if (c.req.method === "OPTIONS") {
+    return c.body(null, 204);
+  }
+  return next();
+});
+
+async function authenticateExecutor(
+  c: Context<{ Variables: AppVariables }>,
+): Promise<AuthenticatedExecutor> {
+  const header = c.req.header("Authorization");
+  if (!header || !header.startsWith("Bearer ")) {
+    throw new HttpError("缺少浏览器扩展配对令牌", 401);
+  }
+  const provided = header.slice("Bearer ".length).trim();
+  if (!provided) throw new HttpError("浏览器扩展配对令牌无效", 401);
+
+  const runtime = await c.var.deps.getRuntime();
+  const candidates = await runtime.connectionManager.listByCapability("browser-extension");
+  for (const candidate of candidates) {
+    const matched = await runtime.connectionManager.verifyCredential(
+      candidate.id,
+      "pairingToken",
+      (token: string) => safeEqual(provided, token),
+    );
+    if (matched) {
+      const settings = candidate.settings ?? {};
+      return {
+        connectionId: candidate.id,
+        nodeName:
+          typeof settings["nodeName"] === "string" && settings["nodeName"].trim()
+            ? settings["nodeName"].trim()
+            : candidate.name,
+        autoDispatch: settings["autoDispatch"] !== false,
+        draftOnly: settings["draftOnly"] !== false,
+      };
+    }
+  }
+  throw new HttpError("浏览器扩展配对令牌无效或对应连接已停用", 401);
+}
+
+function publicDelivery(record: ExtensionDeliveryRecord): ExtensionDeliveryRecord {
+  return {
+    id: record.id,
+    jobId: record.jobId,
+    packageId: record.packageId,
+    destinationId: record.destinationId,
+    accountId: record.accountId,
+    ...(record.accountName ? { accountName: record.accountName } : {}),
+    executorConnectionId: record.executorConnectionId,
+    channel: record.channel,
+    publicationType: record.publicationType,
+    idempotencyKey: record.idempotencyKey,
+    status: record.status,
+    ...(record.leaseUntil ? { leaseUntil: record.leaseUntil } : {}),
+    payload: record.payload,
+    ...(record.receipt ? { receipt: record.receipt } : {}),
+    ...(record.error ? { error: record.error } : {}),
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  };
+}
+
+const ping = factory.createHandlers(async (c) => {
+  const executor = await authenticateExecutor(c);
+  const runtime = await c.var.deps.getRuntime();
+  const pendingCount = await runtime.executors.countPendingDeliveries(executor.connectionId);
+  const response: ExtensionPingResponse = {
+    ok: true,
+    connectionId: executor.connectionId,
+    nodeName: executor.nodeName,
+    serverVersion: "4.0.0",
+    pendingCount,
+    draftOnlyDefault: executor.draftOnly,
+    autoDispatchDefault: executor.autoDispatch,
+  };
+  return c.json(response);
+});
+
+const heartbeat = factory.createHandlers(
+  zValidator("json", heartbeatSchema, jsonValidator),
+  async (c) => {
+    const executor = await authenticateExecutor(c);
+    const body = c.req.valid("json");
+    const runtime = await c.var.deps.getRuntime();
+    const status = await runtime.executors.upsertHeartbeat({
+      connectionId: executor.connectionId,
+      nodeName: executor.nodeName,
+      extensionVersion: body.extensionVersion,
+      platforms: body.platforms,
+      accounts: body.accounts,
+    });
+    const pendingCount = await runtime.executors.countPendingDeliveries(executor.connectionId);
+    return c.json({ status, pendingCount });
+  },
+);
+
+const listDeliveries = factory.createHandlers(async (c) => {
+  const executor = await authenticateExecutor(c);
+  const runtime = await c.var.deps.getRuntime();
+  const statusQuery = c.req.query("status")?.trim();
+  const limit = Number.parseInt(c.req.query("limit") ?? "50", 10);
+  const statuses =
+    statusQuery === "pending"
+      ? [ExtensionDeliveryStatus.Pending, ExtensionDeliveryStatus.Claimed]
+      : statusQuery === "history"
+        ? [ExtensionDeliveryStatus.Succeeded, ExtensionDeliveryStatus.Failed]
+        : undefined;
+  const items = await runtime.executors.listDeliveries({
+    executorConnectionId: executor.connectionId,
+    statuses,
+    limit: Number.isFinite(limit) ? limit : 50,
+  });
+  return c.json({ items: items.map(publicDelivery) });
+});
+
+const claimDelivery = factory.createHandlers(async (c) => {
+  const executor = await authenticateExecutor(c);
+  const deliveryId = c.req.param("id");
+  if (!deliveryId) throw new HttpError("缺少任务 ID", 400);
+  const runtime = await c.var.deps.getRuntime();
+  const claimed = await runtime.executors.claimDelivery(deliveryId, executor.connectionId);
+  if (!claimed) {
+    throw new HttpError("待发任务不存在或已完成", 404);
+  }
+  return c.json({ delivery: publicDelivery(claimed) });
+});
+
+const getDeliveryAsset = factory.createHandlers(async (c) => {
+  const executor = await authenticateExecutor(c);
+  const deliveryId = c.req.param("id");
+  const assetId = c.req.param("assetId");
+  if (!deliveryId || !assetId) throw new HttpError("缺少任务或资产 ID", 400);
+  const runtime = await c.var.deps.getRuntime();
+  const delivery = await runtime.executors.getDelivery(deliveryId);
+  if (!delivery || delivery.executorConnectionId !== executor.connectionId) {
+    throw new HttpError("待发任务不存在", 404);
+  }
+  const asset = delivery.prepared.assets.find((item) => item.id === assetId);
+  if (!asset) {
+    throw new HttpError("资产不存在", 404);
+  }
+  const loader = new FetchPublicationAssetLoader({ objects: runtime.objects });
+  const loaded = await loader.load(asset, c.req.raw.signal);
+  if (!(await verifyContentAssetChecksum(loaded.bytes, asset.checksum))) {
+    throw new HttpError("资产完整性校验失败", 422);
+  }
+  return new Response(new Uint8Array(loaded.bytes), {
+    status: 200,
+    headers: {
+      "Content-Type": loaded.mimeType,
+      "Content-Disposition": `inline; filename="${loaded.filename.replace(/["\\\r\n]/g, "_")}"`,
+      "Cache-Control": "private, max-age=300",
+    },
+  });
+});
+
+const submitReceipt = factory.createHandlers(
+  zValidator("json", receiptSchema, jsonValidator),
+  async (c) => {
+    const executor = await authenticateExecutor(c);
+    const deliveryId = c.req.param("id");
+    if (!deliveryId) throw new HttpError("缺少任务 ID", 400);
+    const body = c.req.valid("json");
+    const runtime = await c.var.deps.getRuntime();
+    const now = new Date();
+    const receipt: PublishReceipt = {
+      status:
+        body.status === "succeeded"
+          ? PublicationTargetStatus.Succeeded
+          : PublicationTargetStatus.Failed,
+      ...(body.externalId ? { externalId: body.externalId } : {}),
+      ...(body.url ? { url: body.url } : {}),
+      ...(body.message ? { message: body.message } : {}),
+      publishedAt: now.toISOString(),
+      metadata: {
+        stage: body.stage ?? "draft",
+        executorConnectionId: executor.connectionId,
+        deliveryId,
+        ...(body.errorCode ? { errorCode: body.errorCode } : {}),
+      },
+    };
+    const updated = await runtime.executors.completeDelivery({
+      id: deliveryId,
+      executorConnectionId: executor.connectionId,
+      status: body.status,
+      receipt,
+      error: body.status === "failed" ? (body.message ?? "扩展同步失败") : undefined,
+      now,
+    });
+    if (!updated) {
+      throw new HttpError("待发任务不存在", 404);
+    }
+
+    // Sync receipt back into workspace StoredPublication ledger so Dashboard reflects completion immediately.
+    const publications = await runtime.workspace.list(WorkspaceKind.Publication);
+    for (const publication of publications) {
+      if (publication.jobId !== updated.jobId && publication.packageId !== updated.packageId) {
+        continue;
+      }
+      const targetIndex = publication.batch.destinations.findIndex(
+        (dest) => dest.destinationId === updated.destinationId,
+      );
+      if (targetIndex < 0) continue;
+      const nextDestinations = publication.batch.destinations.map((dest, idx) =>
+        idx === targetIndex
+          ? {
+              ...dest,
+              status: receipt.status,
+              receipt,
+              error:
+                receipt.status === PublicationTargetStatus.Succeeded ? undefined : receipt.message,
+            }
+          : dest,
+      );
+      const nextBatch = {
+        ...publication.batch,
+        status: recomputeBatchStatus(nextDestinations.map((item) => item.status)),
+        destinations: nextDestinations,
+      };
+      await runtime.workspace.save(
+        WorkspaceKind.Publication,
+        reviseWorkspaceEntity(
+          publication,
+          {
+            jobId: publication.jobId,
+            packageId: publication.packageId,
+            batch: nextBatch,
+          },
+          now,
+        ),
+      );
+      break;
+    }
+
+    return c.json({ delivery: publicDelivery(updated) });
+  },
+);
+
+function recomputeBatchStatus(statuses: PublicationTargetStatus[]): PublicationBatchStatus {
+  if (statuses.some((status) => status === PublicationTargetStatus.Unknown)) {
+    return PublicationBatchStatus.NeedsAttention;
+  }
+  const hasPending = statuses.some(
+    (status) =>
+      status === PublicationTargetStatus.PendingExecutor ||
+      status === PublicationTargetStatus.Executing,
+  );
+  const successes = statuses.filter(
+    (status) => status === PublicationTargetStatus.Succeeded,
+  ).length;
+  if (successes === statuses.length && statuses.length > 0) {
+    return PublicationBatchStatus.Succeeded;
+  }
+  if (hasPending) {
+    return statuses.some((status) => status === PublicationTargetStatus.Failed)
+      ? PublicationBatchStatus.Partial
+      : PublicationBatchStatus.Pending;
+  }
+  if (successes > 0) return PublicationBatchStatus.Partial;
+  return PublicationBatchStatus.Failed;
+}
+
+export const executorRoutes = new Hono<{ Variables: AppVariables }>()
+  .use("/api/executors/*", extensionCors)
+  .options("/api/executors/*", (c) => c.body(null, 204))
+  .post("/api/executors/ping", ...ping)
+  .post("/api/executors/heartbeat", ...heartbeat)
+  .get("/api/executors/deliveries", ...listDeliveries)
+  .post("/api/executors/deliveries/:id/claim", ...claimDelivery)
+  .get("/api/executors/deliveries/:id/assets/:assetId", ...getDeliveryAsset)
+  .post("/api/executors/deliveries/:id/receipt", ...submitReceipt);

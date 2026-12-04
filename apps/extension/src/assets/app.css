@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+
+:root {
+  color-scheme: light;
+  --paper: #f2f3f5;
+  --ink: #111827;
+  --ink-2: #242933;
+  --muted: #667085;
+  --muted-strong: #434c5a;
+  --surface: #ffffff;
+  --surface-chrome: #f8f9fb;
+  --surface-2: #f6f7f9;
+  --surface-3: #eaecef;
+  --border: #e4e7eb;
+  --border-strong: #d3d7de;
+  --overlay: rgba(17, 24, 39, 0.055);
+  --accent: #e85f35;
+  --accent-strong: #cc4f29;
+  --accent-ink: #ffffff;
+  --accent-bg: #fff1eb;
+  --accent-border: #ffd1bf;
+  --success: #15803d;
+  --success-bg: #eaf7ef;
+  --success-border: #bfe6ce;
+  --warning: #a15c00;
+  --warning-bg: #fdf4e5;
+  --warning-border: #eed286;
+  --danger: #c53030;
+  --danger-bg: #fdecec;
+  --danger-border: #efc2c2;
+  --info: #0a66c2;
+  --info-bg: #edf6ff;
+  --info-border: #c6ddf8;
+  --focus: rgba(17, 24, 39, 0.2);
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius: 10px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--surface-chrome);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}

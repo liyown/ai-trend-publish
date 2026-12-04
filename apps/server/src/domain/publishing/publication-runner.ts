@@ -23,7 +23,9 @@ import type {
 
 export interface PublicationRunnerOptions {
   now?: () => Date;
-  resolveModel?: (contentPackage: PublicationRequest["contentPackage"]) => Promise<ChatClient>;
+  resolveModel?: (
+    contentPackage: PublicationRequest["contentPackage"],
+  ) => Promise<ChatClient | undefined>;
   resolveImage?: (
     contentPackage: PublicationRequest["contentPackage"],
     destination: PublicationDestination,
@@ -327,13 +329,17 @@ function destinationResult(
   prepared: PreparedPublication,
   receipt: PublishReceipt,
 ): DestinationPublicationResult {
+  const nonError =
+    receipt.status === PublicationTargetStatus.Succeeded ||
+    receipt.status === PublicationTargetStatus.PendingExecutor ||
+    receipt.status === PublicationTargetStatus.Executing;
   return {
     destinationId: destination.id,
     accountId: account.id,
     status: receipt.status,
     prepared,
     receipt,
-    error: receipt.status === PublicationTargetStatus.Succeeded ? undefined : receipt.message,
+    error: nonError ? undefined : receipt.message,
   };
 }
 
@@ -359,6 +365,16 @@ function aggregateStatus(results: DestinationPublicationResult[]): PublicationBa
   ).length;
   if (successes === results.length && results.length > 0) {
     return PublicationBatchStatus.Succeeded;
+  }
+  const hasPending = results.some(
+    (result) =>
+      result.status === PublicationTargetStatus.PendingExecutor ||
+      result.status === PublicationTargetStatus.Executing,
+  );
+  if (hasPending) {
+    return results.some((result) => result.status === PublicationTargetStatus.Failed)
+      ? PublicationBatchStatus.Partial
+      : PublicationBatchStatus.Pending;
   }
   if (successes > 0) return PublicationBatchStatus.Partial;
   return PublicationBatchStatus.Failed;

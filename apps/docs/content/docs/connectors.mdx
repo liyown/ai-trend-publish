@@ -68,6 +68,23 @@ TrendPublish 把所有外部依赖都收进 `apps/server/src/connectors`：对�
   </Tab>
 </Tabs>
 
+## 连接器分类（Dashboard Tab）
+
+为了避免不同外部服务混排，每个内置 Connector 都声明了显式 `category`（并在 **设置 → 连接** 顶部以 Tab 分类展示）：
+
+- **模型与生成（`model`）**：`openai-compatible`、`gemini`、`dashscope`、`minimax`
+- **信息来源（`source`）**：网页抓取（`auto` / `firecrawl` / `jina` / `rss`）、联网搜索（`tavily-search` / `exa-search` / `brave-search` / `serper-search` / `jina-search` / `newsapi` / `twitter`）、开放源（`gdelt` / `hackernews` / `arxiv`）
+- **通知推送（`notification`）**：`dingtalk`、`feishu`、`bark`
+- **发布扩展与网关（`delivery`）**：`browser-extension`（官方 Chrome / Edge 浏览器发布伴侣配对节点，支持多 Chrome Profile 物理隔离与本地加密多账号槽位同步）、`postiz-gateway`（共享 Postiz 社媒网关；单平台账号仍在 **发布 → 发布账号** 管理）
+- **发布渠道（`channel`）**：由 **发布 → 发布账号** 内聚管理的 **34 个发布渠道**（14 个稳定官方 API + 20 个官方浏览器扩展渠道）：
+  - **博客与独立站（API）**：`weixin-official-account` / `weixin-relay`、`github-markdown`（直推分支或自动提 PR）、`ghost`（Admin API JWT + Newsletter）、`wordpress`（REST API + 应用程序密码）、`devto`（Forem REST API）、`hashnode`（GraphQL v2）
+  - **频道与海外社交（API）**：`telegram-channel`（Bot API 图文与自动分段）、`discord`（Webhook 普通频道与 Forum 帖）、`bluesky`（AT Protocol + 媒体上传）、`mastodon`（REST API + 媒体上传）
+  - **知识库与通用出口（API）**：`yuque`（语雀 Open API）、`notion`（Database Page + AST 自动转 Notion Blocks）、`webhook`（标准 JSON + `X-Idempotency-Key` + 可选 HMAC-SHA256 签名）、`postiz`（对接 X / LinkedIn / Threads 等，支持复用共享 `postiz-gateway`）
+  - **官方浏览器扩展渠道（20 个）**：
+    - 内容大站：`zhihu`、`xiaohongshu`、`toutiao`、`bilibili`、`weixin-web`、`weibo`、`douyin`、`baijiahao`、`sohu`
+    - 技术社区：`juejin`、`csdn`、`jianshu`、`cnblogs`、`segmentfault`、`oschina`
+    - 垂类与海外：`douban`、`xueqiu`、`weixin-channels`、`medium`、`substack`
+
 ## 内置模型与通知 Connector 要点
 
 - **对话模型（`chat` / `tool-calling` / `embedding`）**：

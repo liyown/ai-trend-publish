@@ -1,0 +1,157 @@
+import type {
+  ExtensionDeliveryRecord,
+  ExtensionHeartbeatPayload,
+  ExtensionNodeStatus,
+  ExtensionPingResponse,
+  ExtensionReceiptPayload,
+} from "@trendpublish/contracts";
+import { normalizeServerUrl } from "./storage.ts";
+
+export class ServerClientError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+    this.name = "ServerClientError";
+  }
+}
+
+export interface ServerClientOptions {
+  serverUrl: string;
+  pairingToken: string;
+  fetcher?: typeof fetch;
+}
+
+export class TrendPublishServerClient {
+  private readonly baseUrl: string;
+  private readonly token: string;
+  private readonly fetcher: typeof fetch;
+
+  constructor(options: ServerClientOptions) {
+    this.baseUrl = normalizeServerUrl(options.serverUrl);
+    this.token = options.pairingToken.trim();
+    this.fetcher = options.fetcher ?? fetch;
+  }
+
+  async ping(signal?: AbortSignal): Promise<ExtensionPingResponse> {
+    return await this.requestJson<ExtensionPingResponse>("/api/executors/ping", {
+      method: "POST",
+      signal,
+    });
+  }
+
+  async heartbeat(
+    payload: ExtensionHeartbeatPayload,
+    signal?: AbortSignal,
+  ): Promise<{ status: ExtensionNodeStatus; pendingCount: number }> {
+    return await this.requestJson<{ status: ExtensionNodeStatus; pendingCount: number }>(
+      "/api/executors/heartbeat",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+        signal,
+      },
+    );
+  }
+
+  async listDeliveries(
+    status: "pending" | "history" | "all" = "pending",
+    limit = 50,
+    signal?: AbortSignal,
+  ): Promise<ExtensionDeliveryRecord[]> {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (status !== "all") query.set("status", status);
+    const data = await this.requestJson<{ items: ExtensionDeliveryRecord[] }>(
+      `/api/executors/deliveries?${query.toString()}`,
+      { method: "GET", signal },
+    );
+    return data.items ?? [];
+  }
+
+  async claimDelivery(deliveryId: string, signal?: AbortSignal): Promise<ExtensionDeliveryRecord> {
+    const data = await this.requestJson<{ delivery: ExtensionDeliveryRecord }>(
+      `/api/executors/deliveries/${encodeURIComponent(deliveryId)}/claim`,
+      { method: "POST", signal },
+    );
+    return data.delivery;
+  }
+
+  async fetchAsset(
+    deliveryId: string,
+    assetId: string,
+    signal?: AbortSignal,
+  ): Promise<{ bytes: Uint8Array; mimeType: string }> {
+    const response = await this.requestRaw(
+      `/api/executors/deliveries/${encodeURIComponent(deliveryId)}/assets/${encodeURIComponent(assetId)}`,
+      { method: "GET", signal },
+    );
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const mimeType = response.headers.get("content-type")?.split(";")[0]?.trim() || "image/png";
+    return { bytes, mimeType };
+  }
+
+  async submitReceipt(
+    deliveryId: string,
+    receipt: ExtensionReceiptPayload,
+    signal?: AbortSignal,
+  ): Promise<ExtensionDeliveryRecord> {
+    const data = await this.requestJson<{ delivery: ExtensionDeliveryRecord }>(
+      `/api/executors/deliveries/${encodeURIComponent(deliveryId)}/receipt`,
+      {
+        method: "POST",
+        body: JSON.stringify(receipt),
+        signal,
+      },
+    );
+    return data.delivery;
+  }
+
+  private async requestJson<T>(path: string, init: RequestInit): Promise<T> {
+    const response = await this.requestRaw(path, {
+      ...init,
+      headers: {
+        ...(init.body ? { "Content-Type": "application/json" } : {}),
+        ...(init.headers as Record<string, string> | undefined),
+      },
+    });
+    return (await response.json()) as T;
+  }
+
+  private async requestRaw(path: string, init: RequestInit): Promise<Response> {
+    if (!this.baseUrl) {
+      throw new ServerClientError("请先填写 TrendPublish 服务地址");
+    }
+    if (!this.token) {
+      throw new ServerClientError("请先填写配对令牌（Pairing Token）");
+    }
+    let response: Response;
+    try {
+      response = await this.fetcher(`${this.baseUrl}${path}`, {
+        ...init,
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          ...(init.headers as Record<string, string> | undefined),
+        },
+      });
+    } catch (error) {
+      throw new ServerClientError(
+        `无法连接到 TrendPublish 服务（${this.baseUrl}）：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    if (!response.ok) {
+      let message = `服务返回 HTTP ${response.status}`;
+      try {
+        const payload = (await response.json()) as { error?: string };
+        if (payload.error) message = payload.error;
+      } catch {
+        // Ignore non-JSON error bodies.
+      }
+      if (response.status === 401) {
+        message = `配对验证失败：${message}`;
+      }
+      throw new ServerClientError(message, response.status);
+    }
+    return response;
+  }
+}

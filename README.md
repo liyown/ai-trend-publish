@@ -13,6 +13,7 @@
   <a href="#快速开始">快速开始</a> ·
   <a href="#系统架构">系统架构</a> ·
   <a href="#核心能力">核心能力</a> ·
+  <a href="#34-个发布渠道与官方浏览器发布伴侣">34 渠道与扩展</a> ·
   <a href="#微信公众号-ip-白名单方案">微信 IP 方案</a> ·
   <a href="#v4-不兼容说明">⚠️ v4 不兼容说明</a> ·
   <a href="#更多文档">文档</a>
@@ -75,11 +76,11 @@ pnpm run doctor && pnpm run dev
 <details>
 <summary>进入工作台后，5 步完成第一篇查证与发布</summary>
 
-1. **设置 → 连接**：新建并测试支持原生 Tool Calling 的模型连接（`OpenAI Compatible` 或 `Google Gemini`），按需添加搜索（Tavily）、抓取（Jina Reader / Firecrawl）、生图（MiniMax / DashScope）与通知（钉钉支持加签 / 飞书 / Bark）。
+1. **设置 → 连接**：按分类 Tab（模型与生成 / 信息来源 / 通知推送 / 发布扩展与网关）新建并测试支持原生 Tool Calling 的模型连接（`OpenAI Compatible` 或 `Google Gemini`），按需添加搜索（Tavily）、抓取（Jina Reader / Firecrawl）、生图（MiniMax / DashScope）、通知（钉钉支持加签 / 飞书 / Bark）与**官方浏览器扩展**配对节点。
 2. **内容准备**：配置**内容身份**（立场与禁忌）、**输入来源**（监控 URL / 关键词）与可选**知识库**。
 3. **内容方案**：绑定内容策略（`ContentStrategy`）、主模型与授权工具。
-4. **发布配置**：选择或复制定制**写作风格**（内置 5 套预设），按需通过对话制作**排版模板**并接入微信公众号账号。
-5. **工作台 → 任务**：创建带时区的 Cron 定时任务或点击「立即运行」，在**运行记录**实时查看 SSE 流并在**内容包**预览封面与 HTML 后发布。
+4. **发布配置**：选择或复制定制**写作风格**（内置 5 套预设），按需通过对话制作**排版模板**，并在 **发布 → 发布账号** 接入任意官方 API 渠道或浏览器扩展隔离账号。
+5. **工作台 → 任务**：创建带时区的 Cron 定时任务或点击「立即运行」，在**运行记录**实时查看 SSE 流并在**内容包**预览封面与 HTML 后一键多渠道分发。
 
 </details>
 
@@ -93,8 +94,9 @@ pnpm run doctor && pnpm run dev
 flowchart TB
   subgraph Client["入口层"]
     UI["Web Dashboard<br/>React 19 + TanStack Router"]
+    EXT["官方浏览器发布伴侣<br/>WXT + React 19 MV3 扩展"]
     CLI["CLI & Daemon<br/>@becomeopc/trendpublish + pm2"]
-    API["REST API & SSE<br/>Hono RPC"]
+    API["REST API & SSE<br/>Hono RPC + /api/executors"]
   end
 
   subgraph Core["TrendPublish Runtime（单进程 Node.js）"]
@@ -106,7 +108,7 @@ flowchart TB
   end
 
   subgraph Store["持久化层"]
-    DB[("SQLite + Drizzle ORM<br/>29 张规范化关系表")]
+    DB[("SQLite + Drizzle ORM<br/>31 张规范化关系表")]
     OBJ[("对象存储<br/>Local Objects / S3")]
   end
 
@@ -114,16 +116,18 @@ flowchart TB
     LLM["OpenAI 兼容 / Google Gemini"]
     SRC["搜索 & 抓取<br/>Tavily / Jina / Firecrawl"]
     IMG["异步生图<br/>MiniMax / DashScope submit-poll"]
-    WX["微信公众号 API<br/>直连 / 住宅代理 / 固定 IP Relay"]
+    API_PUB["14 个官方 API 渠道<br/>微信 / GitHub / Ghost / WordPress / Telegram / Bluesky / Dev.to 等"]
+    EXT_PUB["20 个浏览器扩展渠道<br/>知乎 / 掘金 / 小红书 / B站 / 公众号网页版 / Medium 等"]
   end
 
-  UI & CLI --> API
+  UI & CLI & EXT --> API
   API --> SCH & AGENT & PUB & BOT
   SCH --> AGENT
   AGENT --> COMP --> PUB
   AGENT & COMP & PUB & BOT --> DB & OBJ
   AGENT --> LLM & SRC
-  PUB --> LLM & IMG & WX
+  PUB --> LLM & IMG & API_PUB
+  EXT --> EXT_PUB
 ```
 
 ### 内容生产与分发数据流
@@ -144,9 +148,9 @@ flowchart LR
   CT["排版模板 ChannelTemplate"] --> D
   ACC["发布账号 Accounts"] --> D
 
-  D --> W1["微信公众号 A"]
-  D --> W2["微信公众号 B"]
-  D --> WX["更多可扩展渠道"]
+  D --> W1["微信公众号 / Ghost / WordPress / GitHub 等 14 个官方 API 渠道"]
+  D --> W2["官方浏览器发布伴侣（本地加密多账号隔离）"]
+  W2 --> WX["知乎 / 掘金 / 小红书 / B站 / 抖音 / 公众号网页版 / Medium 等 20 个平台"]
 ```
 
 ---
@@ -171,6 +175,29 @@ flowchart LR
 - **发布不是 Agent 工具**：真实外部写操作完全由 `PublicationRunner` 在校验通过后确定性执行，维护 `(packageId, destinationId)` 回执台账防止重复建草稿；遇歧义网络错误进入 `needs_attention` 状态，支持人工核销（`reconcile`）。
 - **异步生图不重复扣费**：生图拆解为 `submit / poll` 检查点；单目的地失败重试时直接复用已完成改写稿、封面图与 HTML，不重跑检索、不重复扣费。
 - **全链路安全防护**：所有 `/api/*` 强制 Bearer 鉴权（SHA-256 常量时间比对），网页抓取与 Relay 外链拉图均内置回环/内网/云元数据 SSRF 拦截与跳转逐跳复检。
+
+---
+
+## 34 个发布渠道与官方浏览器发布伴侣
+
+TrendPublish 采用「**官方 API 优先 + 官方浏览器扩展补齐无 API 平台**」的混合发布体系，全量内置 **34 个发布渠道**：
+
+### 1. 14 个稳定官方 API 渠道（服务端直发，适合 24/7 定时无人值守）
+
+| 分类                 | 支持渠道                                                                        | 核心能力                                                                                          |
+| -------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| **博客与独立站**     | 微信公众号（直连 / Relay）、GitHub Markdown、Ghost、WordPress、Dev.to、Hashnode | 封面与正图自动上传、Markdown / HTML 适配、GitHub 支持直推或自动提 PR、Ghost 支持 Newsletter       |
+| **频道与海外社交**   | Telegram 频道、Discord、Bluesky、Mastodon                                       | 媒体直传、长文自动分段 / Thread 拆条、Discord Forum 发帖                                          |
+| **知识库与通用网关** | 语雀、Notion、通用 Webhook、Postiz                                              | AST 自动转 Notion Blocks、Webhook 带 `X-Idempotency-Key` 与 HMAC-SHA256 签名、Postiz 共享网关复用 |
+
+### 2. 20 个官方浏览器扩展渠道（`apps/extension`）
+
+基于 **WXT + React 19 + Tailwind CSS v4 + Manifest V3** 构建，内置 **本地 AES-GCM-256 加密多账号隔离保险库（Session Vault）** 与 **引导式扫码登录流**：
+
+- **内容大站（9 个）**：知乎专栏、哔哩哔哩专栏（Web API 直写）；小红书、今日头条、微信公众号网页版、微博头条文章、抖音图文、百家号、搜狐号（创作者编辑器注入）
+- **技术社区（6 个）**：稀土掘金、简书、博客园（Web API 直写）；CSDN、思否 SegmentFault、开源中国 OSChina（Markdown 编辑器注入）
+- **垂类与海外（5 个）**：豆瓣日记、雪球专栏、微信视频号图文、Medium、Substack
+- **多账号安全与防串号**：Cookie 仅以 AES-GCM 加密存在本机 `chrome.storage.local` 绝不上传服务端；切换槽位同步时强制校验实时 `platformUserId` 防串号并在 `finally` 还原主浏览器会话；同时支持多 Chrome Profile + 多扩展节点物理隔离高风控矩阵账号。详见 [官方浏览器发布伴侣文档](apps/docs/content/docs/browser-extension.mdx) 与 [扩展 README](apps/extension/README.md)。
 
 ---
 
@@ -225,11 +252,14 @@ trendpublish service install|uninstall                       # 注册 / 移除�
 ```bash
 pnpm run dev            # 本地 API 与 Dashboard 开发服务器
 pnpm run dev:docs       # 本地 Fumadocs 文档站点开发服务器
+pnpm run dev:extension  # 本地 WXT 浏览器扩展开发模式（热重载）
 pnpm run doctor         # 检查基础配置与数据库
-pnpm run verify         # 全仓 Lint、格式、类型检查、单测、Dashboard 与文档构建
-pnpm test               # 全仓测试（Server + Dashboard）
+pnpm run verify         # 全仓 Lint、格式、类型检查、单测、Dashboard / 文档 / 扩展全量构建
+pnpm test               # 全仓测试（Server + Dashboard + Extension）
 pnpm run build          # Dashboard 生产构建
 pnpm run build:docs     # 文档站点静态构建
+pnpm run build:extension # Chrome / Edge MV3 扩展包构建（产物：apps/extension/.output/chrome-mv3）
+pnpm run zip:extension  # 打包可分发的浏览器扩展 .zip
 pnpm run db:generate    # 生成 Drizzle 数据库迁移
 pnpm run relay          # 启动固定 IP 微信 Relay
 ```
@@ -239,6 +269,7 @@ pnpm run relay          # 启动固定 IP 微信 Relay
 ├── apps/
 │   ├── server/         # Hono API、ReAct Agent、Runtime 引擎、Drizzle SQLite、CLI、Weixin Relay
 │   ├── dashboard/      # TanStack Router + React 19 管理工作台（Hono RPC 强类型客户端）
+│   ├── extension/      # WXT + React 19 MV3 官方浏览器发布伴侣（本地加密多账号保险库 + 20 平台驱动）
 │   ├── cli/            # @becomeopc/trendpublish npm 单包构建脚本
 │   └── docs/           # Fumadocs + Vite 静态文档站点
 ├── packages/
@@ -259,7 +290,10 @@ pnpm run relay          # 启动固定 IP 微信 Relay
 - [快速开始：10 分钟跑通第一篇发文](apps/docs/content/docs/getting-started.mdx)
 - [基础设施与连接配置](apps/docs/content/docs/configuration.mdx)
 - [架构设计与可靠性取舍](apps/docs/content/docs/architecture.mdx)
+- [Connector 与 34 个发布渠道](apps/docs/content/docs/connectors.mdx)
+- [官方浏览器发布伴侣与多账号隔离](apps/docs/content/docs/browser-extension.mdx)
 - [单容器 Docker 部署与微信固定 IP](apps/docs/content/docs/deployment.mdx)
+- [REST API、扩展执行器协议与 SSE 流](apps/docs/content/docs/api/rest-api.mdx)
 - [更新日志（CHANGELOG）](CHANGELOG.md)
 
 ## Star History

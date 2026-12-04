@@ -5,13 +5,63 @@ type ValueOf<T> = T[keyof T];
 
 export const ChannelId = {
   WeixinOfficialAccount: "weixin-official-account",
+  Webhook: "webhook",
+  GitHubMarkdown: "github-markdown",
+  Ghost: "ghost",
+  WordPress: "wordpress",
+  TelegramChannel: "telegram-channel",
+  Discord: "discord",
+  Yuque: "yuque",
+  Notion: "notion",
+  Postiz: "postiz",
+  Bluesky: "bluesky",
+  Mastodon: "mastodon",
+  Devto: "devto",
+  Hashnode: "hashnode",
+  Zhihu: "zhihu",
+  Juejin: "juejin",
+  Xiaohongshu: "xiaohongshu",
+  Toutiao: "toutiao",
+  Csdn: "csdn",
+  Bilibili: "bilibili",
+  WeixinWeb: "weixin-web",
+  Weibo: "weibo",
+  Douyin: "douyin",
+  Baijiahao: "baijiahao",
+  Sohu: "sohu",
+  Jianshu: "jianshu",
+  Cnblogs: "cnblogs",
+  Segmentfault: "segmentfault",
+  Oschina: "oschina",
+  Douban: "douban",
+  Xueqiu: "xueqiu",
+  WeixinChannels: "weixin-channels",
+  Medium: "medium",
+  Substack: "substack",
 } as const;
 export type ChannelId = ValueOf<typeof ChannelId>;
+
+export const ChannelGroup = {
+  Blog: "blog",
+  Community: "community",
+  Broadcast: "broadcast",
+  Knowledge: "knowledge",
+  Gateway: "gateway",
+} as const;
+export type ChannelGroup = ValueOf<typeof ChannelGroup>;
+
+export const ChannelTransport = {
+  Api: "api",
+  Extension: "extension",
+} as const;
+export type ChannelTransport = ValueOf<typeof ChannelTransport>;
 
 export const PublicationTargetStatus = {
   Succeeded: "succeeded",
   Failed: "failed",
   Unknown: "unknown",
+  PendingExecutor: "pending_executor",
+  Executing: "executing",
 } as const;
 export type PublicationTargetStatus = ValueOf<typeof PublicationTargetStatus>;
 
@@ -20,6 +70,7 @@ export const PublicationBatchStatus = {
   Partial: "partial",
   Failed: "failed",
   NeedsAttention: "needs_attention",
+  Pending: "pending",
 } as const;
 export type PublicationBatchStatus = ValueOf<typeof PublicationBatchStatus>;
 

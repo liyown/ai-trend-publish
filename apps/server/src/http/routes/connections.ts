@@ -1,5 +1,10 @@
 import { Hono } from "hono";
-import { objectIdParam, saveConnectionSchema, WorkspaceKind } from "@trendpublish/contracts";
+import {
+  ConnectorCategory,
+  objectIdParam,
+  saveConnectionSchema,
+  WorkspaceKind,
+} from "@trendpublish/contracts";
 import { zValidator } from "@hono/zod-validator";
 import type { SaveConnectionInput } from "#connectors";
 import { factory, type AppVariables } from "../deps.ts";
@@ -9,17 +14,49 @@ import { paginate, parsePage } from "./helpers.ts";
 const list = factory.createHandlers(async (c) => {
   const runtime = await c.var.deps.getRuntime();
   const { page, pageSize } = parsePage(c.req.queries());
+  const rawCategory = c.req.query("category")?.trim();
+  const category =
+    rawCategory && rawCategory !== "all" ? (rawCategory as ConnectorCategory) : undefined;
   const channelConnectorIds = new Set(
     runtime.channels.definitions().flatMap((channel) => channel.connectorIds),
   );
-  const connections = (await runtime.connectionManager.list()).filter(
+  const allDefinitions = runtime.connectionManager
+    .definitions()
+    .filter(
+      (definition) =>
+        !channelConnectorIds.has(definition.id) &&
+        definition.category !== ConnectorCategory.Channel,
+    );
+  const definitionCategoryById = new Map(
+    allDefinitions.map((definition) => [definition.id, definition.category]),
+  );
+  const allConnections = (await runtime.connectionManager.list()).filter(
     (connection) => connection.metadata["managedBy"] !== "channel-account",
   );
+  const countsByCategory: Record<string, number> = {
+    [ConnectorCategory.Model]: 0,
+    [ConnectorCategory.Source]: 0,
+    [ConnectorCategory.Notification]: 0,
+    [ConnectorCategory.Delivery]: 0,
+  };
+  for (const connection of allConnections) {
+    const connCategory = definitionCategoryById.get(connection.connectorId);
+    if (connCategory && connCategory in countsByCategory) {
+      countsByCategory[connCategory] = (countsByCategory[connCategory] ?? 0) + 1;
+    }
+  }
+  const filteredConnections = category
+    ? allConnections.filter(
+        (connection) => definitionCategoryById.get(connection.connectorId) === category,
+      )
+    : allConnections;
+  const executorStatuses = await runtime.executors.listExecutorStatuses();
   return c.json({
-    definitions: runtime.connectionManager
-      .definitions()
-      .filter((definition) => !channelConnectorIds.has(definition.id)),
-    ...paginate(connections, page, pageSize),
+    definitions: allDefinitions,
+    countsByCategory,
+    totalAll: allConnections.length,
+    executorStatuses,
+    ...paginate(filteredConnections, page, pageSize),
   });
 });
 

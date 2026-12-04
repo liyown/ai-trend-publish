@@ -59,7 +59,9 @@ export function SessionDetail({
               {onPreviewHtml ? (
                 <Button size="sm" onClick={onPreviewHtml}>
                   <FileCode2 className="size-4" />
-                  HTML 预览
+                  {session.destination?.channel === "weixin-official-account"
+                    ? "HTML 预览"
+                    : "渠道预览"}
                 </Button>
               ) : null}
               <Badge tone={runStatusTone(session.status)}>{runStatusLabel(session.status)}</Badge>

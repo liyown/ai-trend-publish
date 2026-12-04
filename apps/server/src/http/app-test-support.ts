@@ -67,6 +67,21 @@ export function buildTestDeps(overrides: Partial<ApplicationRuntime> = {}): Http
     background: new InProcessBackgroundTasks(),
     objects: new MemoryObjectStorage(),
     chatbots: new ChatbotApplication(new MemoryChatStore(), new ChatbotProfileRegistry(), events),
+    executors: {
+      upsertHeartbeat: async () => {
+        throw new Error("not implemented in mock runtime");
+      },
+      getExecutorStatus: async () => null,
+      listExecutorStatuses: async () => [],
+      enqueueDelivery: async () => {
+        throw new Error("not implemented in mock runtime");
+      },
+      getDelivery: async () => null,
+      listDeliveries: async () => [],
+      countPendingDeliveries: async () => 0,
+      claimDelivery: async () => null,
+      completeDelivery: async () => null,
+    },
     ...overrides,
   };
   return {

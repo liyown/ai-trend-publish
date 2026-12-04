@@ -6,6 +6,7 @@
     "configuration",
     "architecture",
     "connectors",
+    "browser-extension",
     "deployment",
     "api/rest-api",
     "help"

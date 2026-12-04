@@ -15,6 +15,20 @@
       "when": 1796142153772,
       "tag": "0001_safe_green_goblin",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796356362353,
+      "tag": "0002_clumsy_loki",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796362655106,
+      "tag": "0003_bumpy_edwin_jarvis",
+      "breakpoints": true
     }
   ]
 }

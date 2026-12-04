@@ -1,0 +1,85 @@
+---
+title: 官方浏览器发布伴侣
+description: WXT + React 19 MV3 扩展，本地 AES-GCM 加密多账号隔离保险库与 20 个平台草稿箱同步
+---
+
+对于没有稳定开放 API 的国内主流内容与技术平台（知乎、掘金、小红书、B 站专栏、微信公众号网页版、抖音图文、今日头条、CSDN、思否等），以及已关闭个人 Token 申请的海外平台（Medium、Substack），TrendPublish 提供官方 **Manifest V3 浏览器发布伴侣（`apps/extension`）**。
+
+它直接复用你本机浏览器里的真实登录态，将服务端已冻结、改写、排版好的内容与配图安全同步至各平台草稿箱，并把草稿链接回传给 TrendPublish 幂等台账。
+
+<Callout type="info" title="核心安全边界：Cookie 永不离境">
+  所有平台登录态 Cookie 仅在你的本机浏览器内以 **WebCrypto AES-GCM-256** 加密保存于
+  `chrome.storage.local`，**绝不上传至 TrendPublish
+  服务端**。服务端心跳仅接收脱敏后的槽位元数据（`slotId`、`platformUserId`、`username`、`status`）。
+</Callout>
+
+## 支持的 20 个扩展平台
+
+| 分类                       | 平台                                                                                                                   | 执行引擎                                   | 多账号风控提示                            |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ----------------------------------------- |
+| **内容大站（Web API）**    | 知乎专栏 (`zhihu`)、哔哩哔哩专栏 (`bilibili`)                                                                          | Web API 直写（MV3 DNR 同源 Header）        | 标准                                      |
+| **内容大站（编辑器注入）** | 小红书 (`xiaohongshu`)、今日头条 (`toutiao`)、抖音图文 (`douyin`)                                                      | 创作者编辑器注入（含多图上传与短标题适配） | 高风控（矩阵运营推荐独立 Chrome Profile） |
+| **内容大站（编辑器注入）** | 微信公众号网页版 (`weixin-web`)、微博头条文章 (`weibo`)、百家号 (`baijiahao`)、搜狐号 (`sohu`)                         | 创作者编辑器注入                           | 标准                                      |
+| **技术社区（Web API）**    | 稀土掘金 (`juejin`)、简书 (`jianshu`)、博客园 (`cnblogs`)                                                              | Web API 直写（MV3 DNR 同源 Header）        | 标准                                      |
+| **技术社区（编辑器注入）** | CSDN (`csdn`)、思否 SegmentFault (`segmentfault`)、开源中国 (`oschina`)                                                | Markdown 编辑器注入                        | 标准                                      |
+| **垂类与海外**             | 豆瓣日记 (`douban`)、雪球专栏 (`xueqiu`)、微信视频号图文 (`weixin-channels`)、Medium (`medium`)、Substack (`substack`) | 创作者 / 海外编辑器注入                    | 视频号为高风控平台                        |
+
+> 除了这 20 个浏览器扩展渠道，TrendPublish 服务端还原生内置了 **14 个稳定官方 API 渠道**（微信公众号直连/Relay、GitHub Markdown、Ghost、WordPress、Telegram、Discord、语雀、Notion、Webhook、Postiz、Bluesky、Mastodon、Dev.to、Hashnode），总计 **34 个发布渠道**。详见 [Connector 扩展](/docs/connectors)。
+
+## 引导式登录与双层多账号隔离
+
+为了同时满足「个人快速切号」和「矩阵运营防关联」，扩展内置**双层隔离方案**：
+
+### 第一层：单浏览器本地加密 Session Vault（轻量多账号）
+
+1. **导入当前账号**：如果你已在当前浏览器登录了某平台，在扩展侧边栏「平台」页点击 **导入当前**，即可将当前会话加密存入一个独立槽位。
+2. **引导式添加新账号**：点击 **+ 添加账号**，扩展会按平台加串行锁执行：
+   - 自动备份你当前浏览器主会话 Cookie；
+   - 临时清空该平台 Cookie，打开干净的官方登录页；
+   - 每 2 秒轮询检测登录状态；扫码或密码登录完成后自动加密保存新槽位、关闭登录页，并**立即还原你的主浏览器会话**。
+3. **发布前强制防串号校验**：当某个发布任务绑定了隔离槽位时，执行引擎按平台串行互斥锁执行：
+   `备份主会话 → 恢复目标槽位 Cookie → 调用平台接口校验实时 platformUserId → 身份一致才执行同步 → 回写续期后的 Cookie → finally 还原主会话`。
+   若目标账号登录已过期或 `platformUserId` 与任务绑定不一致，立即中止并抛出 `ACCOUNT_MISMATCH`，确保绝不发错号。
+
+### 第二层：多 Chrome Profile 物理隔离（高风控矩阵推荐）
+
+对小红书、抖音图文、微信视频号、头条号等高风控平台，如果同一台机器运营多个矩阵账号，推荐搭配 Chrome 原生多用户配置文件（Profile）：
+
+1. 为每个矩阵账号新建一个独立 Chrome Profile，各自安装 TrendPublish Companion；
+2. 在 TrendPublish Dashboard 的 **设置 → 连接 → 发布扩展与网关** 分别新建配对节点（如「矩阵 Profile A」「矩阵 Profile B」）；
+3. 在 **发布 → 发布账号** 中选择对应扩展节点与隔离账号槽位，实现物理级 Cookie、LocalStorage 与浏览器指纹隔离。
+
+## 安装、配对与一键绑定
+
+<Steps>
+  <Step>
+    ### 构建并加载扩展
+
+    ```bash
+    pnpm run build:extension
+    ```
+
+    打开 Chrome / Edge 的 `chrome://extensions/`，开启右上角 **开发者模式**，点击 **加载已解压的扩展程序**，选择 `apps/extension/.output/chrome-mv3`。
+
+  </Step>
+  <Step>
+    ### 在 Dashboard 新建扩展配对节点
+
+    进入 **设置 → 连接 → 发布扩展与网关**，点击 **新建连接**，选择 **官方浏览器扩展（Chrome / Edge）**，填写节点名称并设置高强度 `配对令牌（Pairing Token）`。
+
+  </Step>
+  <Step>
+    ### 在扩展侧边栏完成配对与账号入库
+
+    点击浏览器工具栏的 TrendPublish 图标打开侧边栏工作台：
+    1. 在 **设置** 页填入服务地址（如 `http://127.0.0.1:8000`）与同一个配对令牌，点击 **测试连接** 并保存；
+    2. 切换到 **平台** 页，按分类或关键词找到目标平台，点击 **导入当前** 或 **+ 添加账号** 完成加密入库。
+
+  </Step>
+  <Step>
+    ### 在 Dashboard 一键绑定隔离账号
+
+    回到 Dashboard 的 **发布 → 发布账号 → 新增发布账号**，选择任意扩展平台后，在「接入配置」顶部即可通过 **快速绑定浏览器扩展隔离账号** 下拉框一键选中刚入库的槽位（系统会自动回填槽位 ID、平台用户 ID、用户名并关联对应扩展节点）。
+
+  </Step>
+</Steps>

@@ -1,4 +1,4 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -6,6 +6,7 @@ import {
   ExternalLink,
   FlaskConical,
   LayoutTemplate,
+  ShieldCheck,
   Sparkles,
 } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
@@ -13,6 +14,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 
 import { formatBecomeOpcPlan, useBecomeOpcStatus } from "#platform/api/becomeopc.ts";
 import { testChannelAccount } from "#platform/api/channel-accounts.ts";
+import { listConnections } from "#platform/api/connections.ts";
 import { Button, buttonVariants } from "#components/ui/button.tsx";
 import { Input } from "#components/ui/input.tsx";
 import { NativeSelect } from "#components/ui/select.tsx";
@@ -139,6 +141,28 @@ export function AccountDialog({
     [workspace, channel],
   );
   const connector = connectorChoices.find((item) => item.id === form.connectorId);
+  const isExtensionPublish = Boolean(connector?.capabilities.includes("extension-publish"));
+  const { data: deliveryConnections } = useQuery({
+    queryKey: ["connections", "delivery", "executor-slots"] as const,
+    queryFn: () => listConnections(1, 50, "delivery"),
+    enabled: open && isExtensionPublish,
+  });
+  const syncedExtensionSlots = useMemo(() => {
+    if (!isExtensionPublish || !deliveryConnections) return [];
+    const nameByConnectionId = new Map(
+      deliveryConnections.items.map((item) => [item.id, item.name]),
+    );
+    return (deliveryConnections.executorStatuses ?? []).flatMap((node) =>
+      (node.accounts ?? [])
+        .filter((slot) => slot.platform === form.channel)
+        .map((slot) => ({
+          ...slot,
+          executorConnectionId: node.connectionId,
+          executorName: nameByConnectionId.get(node.connectionId) ?? node.connectionId,
+          executorOnline: node.online,
+        })),
+    );
+  }, [deliveryConnections, form.channel, isExtensionPublish]);
   const publisherToolRequirements = useMemo(() => {
     const requirements = (workspace?.publicationTypeProfiles ?? [])
       .filter((profile) => profile.channel === form.channel)
@@ -451,6 +475,79 @@ export function AccountDialog({
                         </>
                       )}
                     </div>
+                  </div>
+                ) : null}
+                {isExtensionPublish ? (
+                  <div className="grid gap-2 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] p-3 text-xs">
+                    <div className="flex items-center gap-1.5 font-medium text-[var(--ink)]">
+                      <ShieldCheck className="size-3.5 text-[var(--success)]" aria-hidden />
+                      <span>快速绑定浏览器扩展隔离账号（可选）</span>
+                    </div>
+                    {syncedExtensionSlots.length > 0 ? (
+                      <NativeSelect
+                        aria-label="选择已同步的隔离账号槽位"
+                        value={
+                          typeof form.settings.targetAccountSlotId === "string"
+                            ? form.settings.targetAccountSlotId
+                            : ""
+                        }
+                        onChange={(event) => {
+                          const selectedId = event.target.value;
+                          if (!selectedId) {
+                            updateForm({
+                              ...form,
+                              settings: {
+                                ...form.settings,
+                                targetAccountSlotId: "",
+                                targetPlatformUserId: "",
+                                targetUsername: "",
+                              },
+                            });
+                            return;
+                          }
+                          const matched = syncedExtensionSlots.find(
+                            (slot) => slot.slotId === selectedId,
+                          );
+                          if (!matched) return;
+                          const nextTools = form.publisher?.toolConnectionIds ?? [];
+                          const withExecutor = nextTools.includes(matched.executorConnectionId)
+                            ? nextTools
+                            : [...nextTools, matched.executorConnectionId];
+                          updateForm({
+                            ...form,
+                            settings: {
+                              ...form.settings,
+                              targetAccountSlotId: matched.slotId,
+                              targetPlatformUserId: matched.platformUserId ?? "",
+                              targetUsername: matched.username,
+                            },
+                            publisher: {
+                              toolConnectionIds: withExecutor,
+                              layouts: form.publisher?.layouts,
+                              writingStyles: form.publisher?.writingStyles,
+                            },
+                          });
+                        }}
+                      >
+                        <option value="">使用浏览器当前主会话（默认）</option>
+                        {syncedExtensionSlots.map((slot) => (
+                          <option
+                            key={`${slot.executorConnectionId}:${slot.slotId}`}
+                            value={slot.slotId}
+                          >
+                            [{slot.executorName}
+                            {slot.executorOnline ? "" : " · 离线"}] {slot.label ?? slot.username}（
+                            {slot.username}
+                            {slot.status === "expired" ? " · 需重登" : ""}）
+                          </option>
+                        ))}
+                      </NativeSelect>
+                    ) : (
+                      <p className="leading-5 text-[var(--muted-strong)]">
+                        暂未检测到该平台的本机隔离账号槽位。可直接留空复用浏览器主会话，或在扩展侧边栏「平台」页点击「导入当前
+                        / 添加账号」后重新打开此弹窗即可一键绑定。
+                      </p>
+                    )}
                   </div>
                 ) : null}
                 <div className="grid gap-4 md:grid-cols-2">

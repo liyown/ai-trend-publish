@@ -7,7 +7,8 @@ import {
   updateConnection,
 } from "#platform/api/connections.ts";
 import { useEffect, useMemo, useState } from "react";
-import { FlaskConical, Plus } from "lucide-react";
+import { FlaskConical, Plus, Search } from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
 
 import { Button } from "#components/ui/button.tsx";
 import { Input } from "#components/ui/input.tsx";
@@ -24,6 +25,8 @@ import { PageGrid } from "#components/product/page-grid.tsx";
 import { Pagination } from "#components/ui/pagination.tsx";
 import { suggestConnectionName } from "./-connection-naming.ts";
 export { suggestConnectionName } from "./-connection-naming.ts";
+import { cn } from "#lib/utils.ts";
+import { ConnectorCategory } from "#platform/api/types.ts";
 import type {
   Connection,
   ConnectorDefinition,
@@ -31,13 +34,60 @@ import type {
   SaveConnectionPayload,
 } from "#platform/api/types.ts";
 
+export type ConnectionCategoryTab =
+  | "all"
+  | typeof ConnectorCategory.Model
+  | typeof ConnectorCategory.Source
+  | typeof ConnectorCategory.Notification
+  | typeof ConnectorCategory.Delivery;
+
+const CONNECTION_CATEGORY_TABS: Array<{
+  id: ConnectionCategoryTab;
+  label: string;
+  description: string;
+}> = [
+  { id: "all", label: "全部", description: "查看全部外部能力连接。" },
+  {
+    id: ConnectorCategory.Model,
+    label: "模型与生成",
+    description: "对话、向量检索与图片生成模型连接。",
+  },
+  {
+    id: ConnectorCategory.Source,
+    label: "信息来源",
+    description: "联网搜索、网页抓取与开放社区数据源。",
+  },
+  {
+    id: ConnectorCategory.Notification,
+    label: "通知推送",
+    description: "任务完成或需要关注时的外部提醒。",
+  },
+  {
+    id: ConnectorCategory.Delivery,
+    label: "发布扩展与网关",
+    description: "共享发布网关与扩展底座；单平台发布账号仍在「发布账号」中管理。",
+  },
+];
+
+export function parseConnectionCategoryTab(value: unknown): ConnectionCategoryTab {
+  if (
+    value === ConnectorCategory.Model ||
+    value === ConnectorCategory.Source ||
+    value === ConnectorCategory.Notification ||
+    value === ConnectorCategory.Delivery
+  ) {
+    return value;
+  }
+  return "all";
+}
+
 export const connectionsKey = () => ["connections"] as const;
 const PAGE_SIZE = 20;
 
-export function useConnections(page = 1) {
+export function useConnections(page = 1, category: ConnectionCategoryTab = "all") {
   return useQuery({
-    queryKey: [...connectionsKey(), page] as const,
-    queryFn: () => listConnections(page, PAGE_SIZE),
+    queryKey: [...connectionsKey(), category, page] as const,
+    queryFn: () => listConnections(page, PAGE_SIZE, category),
   });
 }
 
@@ -66,28 +116,122 @@ type Editor = { definition: ConnectorDefinition; connection?: Connection; sugges
 
 export function ConnectionsPage({
   page,
+  category = "all",
   onPageChange,
+  onCategoryChange,
 }: {
   page: number;
+  category?: ConnectionCategoryTab;
   onPageChange(page: number): void;
+  onCategoryChange?(category: ConnectionCategoryTab): void;
 }) {
-  const { data } = useConnections(page);
+  const { data } = useConnections(page, category);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [choose, setChoose] = useState(false);
+  const [pickerCategory, setPickerCategory] = useState<ConnectionCategoryTab>(category);
+  const [pickerQuery, setPickerQuery] = useState("");
+  const reduceMotion = useReducedMotion();
   const remove = useDeleteConnection();
   const definitions = data?.definitions ?? [];
   const connections = data?.items ?? [];
+  const countsByCategory = data?.countsByCategory ?? {};
+  const totalAll = data?.totalAll ?? data?.total ?? 0;
+  const executorByConnectionId = useMemo(
+    () => new Map((data?.executorStatuses ?? []).map((item) => [item.connectionId, item])),
+    [data?.executorStatuses],
+  );
   const byId = useMemo(() => new Map(definitions.map((item) => [item.id, item])), [definitions]);
+  const activeTab =
+    CONNECTION_CATEGORY_TABS.find((tab) => tab.id === category) ?? CONNECTION_CATEGORY_TABS[0]!;
+
+  const filteredDefinitions = useMemo(() => {
+    const query = pickerQuery.trim().toLowerCase();
+    return definitions.filter((definition) => {
+      if (pickerCategory !== "all" && definition.category !== pickerCategory) return false;
+      if (!query) return true;
+      return (
+        definition.displayName.toLowerCase().includes(query) ||
+        definition.description.toLowerCase().includes(query) ||
+        definition.id.toLowerCase().includes(query) ||
+        definition.capabilities.some((cap) => cap.toLowerCase().includes(query)) ||
+        (definition.group?.toLowerCase().includes(query) ?? false)
+      );
+    });
+  }, [definitions, pickerCategory, pickerQuery]);
+
+  const groupedDefinitions = useMemo(() => {
+    const groups = new Map<string, ConnectorDefinition[]>();
+    for (const definition of filteredDefinitions) {
+      const label =
+        definition.group ??
+        CONNECTION_CATEGORY_TABS.find((tab) => tab.id === definition.category)?.label ??
+        "其他";
+      const list = groups.get(label) ?? [];
+      list.push(definition);
+      groups.set(label, list);
+    }
+    return [...groups.entries()];
+  }, [filteredDefinitions]);
+
+  const openChooseDialog = () => {
+    setPickerCategory(category);
+    setPickerQuery("");
+    setChoose(true);
+  };
+
   return (
     <PageGrid>
       <BecomeOpcSubscriptionCard />
+      <div className="overflow-hidden rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)]">
+        <div
+          role="tablist"
+          aria-label="连接器分类"
+          className="flex min-h-11 items-stretch gap-1 overflow-x-auto px-3 sm:px-4"
+        >
+          {CONNECTION_CATEGORY_TABS.map((tab) => {
+            const active = tab.id === category;
+            const count = tab.id === "all" ? totalAll : (countsByCategory[tab.id] ?? 0);
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={cn(
+                  "relative flex shrink-0 items-center gap-1.5 px-3 text-sm font-medium text-[var(--muted)] transition-colors duration-[var(--motion-fast)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus)]",
+                  active && "text-[var(--ink)]",
+                )}
+                onClick={() => onCategoryChange?.(tab.id)}
+              >
+                <span>{tab.label}</span>
+                <span className="text-[11px] font-normal text-[var(--muted)]">{count}</span>
+                {active ? (
+                  <motion.span
+                    layoutId="connections-category-indicator"
+                    aria-hidden
+                    className="absolute inset-x-3 bottom-0 h-px bg-[var(--ink)]"
+                    transition={{
+                      duration: reduceMotion ? 0 : 0.22,
+                      ease: [0.16, 1, 0.3, 1],
+                    }}
+                  />
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      </div>
       <EntityList
-        title="连接列表"
-        description="超时、重试与恢复不属于连接配置；调用失败会由运行记录和检查点安全处理。"
+        title={category === "all" ? "连接列表" : `${activeTab.label}连接`}
+        description={
+          category === "all"
+            ? "超时、重试与恢复不属于连接配置；调用失败会由运行记录和检查点安全处理。"
+            : activeTab.description
+        }
         compact
         summary={`共 ${data?.total ?? 0} 个连接`}
         action={
-          <Button variant="primary" onClick={() => setChoose(true)}>
+          <Button variant="primary" onClick={openChooseDialog}>
             <Plus className="size-4" />
             新建连接
           </Button>
@@ -104,6 +248,10 @@ export function ConnectionsPage({
       >
         {connections.map((connection) => {
           const definition = byId.get(connection.connectorId);
+          const executorStatus = executorByConnectionId.get(connection.id);
+          const loggedInPlatforms =
+            executorStatus?.platforms.filter((item) => item.loggedIn).length ?? 0;
+          const isolatedAccounts = executorStatus?.accounts?.length ?? 0;
           return (
             <EntityRow
               key={connection.id}
@@ -111,7 +259,14 @@ export function ConnectionsPage({
               description={`${definition?.displayName ?? connection.connectorId} · ${definition?.description ?? ""}`}
               status={connection.enabled ? "ready" : "disabled"}
               meta={
-                <span className="flex gap-1">
+                <span className="flex flex-wrap gap-1">
+                  {connection.connectorId === "browser-extension" ? (
+                    <Badge tone={executorStatus?.online ? "success" : "neutral"}>
+                      {executorStatus?.online
+                        ? `扩展在线 · ${loggedInPlatforms} 平台 · ${isolatedAccounts} 隔离账号`
+                        : "等待扩展配对"}
+                    </Badge>
+                  ) : null}
                   {definition?.capabilities.map((capability) => (
                     <Badge key={capability}>{capability}</Badge>
                   ))}
@@ -128,37 +283,96 @@ export function ConnectionsPage({
         open={choose}
         onOpenChange={setChoose}
         title="选择 Connector"
-        description="每个 Connector 定义一组稳定能力和所需基础字段。"
+        description="按分类筛选或搜索外部能力连接器；单平台发布账号请在「发布账号」中新增。"
         size="medium"
       >
-        <div className="divide-y divide-[var(--border)]">
-          {definitions.map((definition) => (
-            <button
-              key={definition.id}
-              className="grid w-full gap-1 rounded-[var(--radius-sm)] px-2 py-3.5 text-left transition-colors duration-[var(--duration-fast)] hover:bg-[var(--overlay)]"
-              onClick={() => {
-                setEditor({
-                  definition,
-                  suggestedName: suggestConnectionName(
-                    definition.displayName,
-                    connections.map((connection) => connection.name),
-                  ),
-                });
-              }}
-            >
-              <span className="flex items-center gap-2 text-sm font-semibold">
-                {definition.displayName}
-                <span className="flex gap-1">
-                  {definition.capabilities.map((item) => (
-                    <Badge key={item}>{item}</Badge>
-                  ))}
-                </span>
-              </span>
-              <span className="text-xs leading-5 text-[var(--muted-strong)]">
-                {definition.description}
-              </span>
-            </button>
-          ))}
+        <div className="grid gap-3">
+          <div className="relative">
+            <Search
+              aria-hidden
+              className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--muted)]"
+            />
+            <Input
+              value={pickerQuery}
+              onChange={(event) => setPickerQuery(event.target.value)}
+              placeholder="搜索连接器名称或能力…"
+              className="pl-9"
+              aria-label="搜索连接器"
+            />
+          </div>
+          <div
+            role="tablist"
+            aria-label="选择连接器分类"
+            className="flex items-stretch gap-1 overflow-x-auto border-b border-[var(--border)]"
+          >
+            {CONNECTION_CATEGORY_TABS.map((tab) => {
+              const active = tab.id === pickerCategory;
+              const defCount =
+                tab.id === "all"
+                  ? definitions.length
+                  : definitions.filter((item) => item.category === tab.id).length;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  className={cn(
+                    "shrink-0 border-b-2 px-2.5 pb-2 text-xs font-medium transition-colors",
+                    active
+                      ? "border-[var(--ink)] text-[var(--ink)]"
+                      : "border-transparent text-[var(--muted)] hover:text-[var(--ink)]",
+                  )}
+                  onClick={() => setPickerCategory(tab.id)}
+                >
+                  {tab.label} ({defCount})
+                </button>
+              );
+            })}
+          </div>
+          {groupedDefinitions.length ? (
+            <div className="grid max-h-[52vh] gap-4 overflow-y-auto pr-1">
+              {groupedDefinitions.map(([groupLabel, items]) => (
+                <section key={groupLabel} className="grid gap-1">
+                  <h4 className="px-2 text-[11px] font-medium text-[var(--muted)]">{groupLabel}</h4>
+                  <div className="divide-y divide-[var(--border)]">
+                    {items.map((definition) => (
+                      <button
+                        key={definition.id}
+                        type="button"
+                        className="grid w-full gap-1 rounded-[var(--radius-sm)] px-2 py-3 text-left transition-colors duration-[var(--duration-fast)] hover:bg-[var(--overlay)]"
+                        onClick={() => {
+                          setEditor({
+                            definition,
+                            suggestedName: suggestConnectionName(
+                              definition.displayName,
+                              connections.map((connection) => connection.name),
+                            ),
+                          });
+                        }}
+                      >
+                        <span className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                          {definition.displayName}
+                          <span className="flex flex-wrap gap-1">
+                            {definition.capabilities.map((item) => (
+                              <Badge key={item}>{item}</Badge>
+                            ))}
+                          </span>
+                        </span>
+                        <span className="text-xs leading-5 text-[var(--muted-strong)]">
+                          {definition.description}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              ))}
+            </div>
+          ) : (
+            <p className="py-8 text-center text-xs text-[var(--muted)]">
+              没有匹配的连接器，试试切换分类或清空搜索词。
+            </p>
+          )}
         </div>
       </AppDialog>
       <ConnectionDialog

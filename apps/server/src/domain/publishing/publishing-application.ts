@@ -260,7 +260,8 @@ export class PublishingApplication {
         this.now(),
       );
       const status =
-        batch.status === PublicationBatchStatus.Succeeded
+        batch.status === PublicationBatchStatus.Succeeded ||
+        batch.status === PublicationBatchStatus.Pending
           ? JobStatus.Succeeded
           : batch.status === PublicationBatchStatus.NeedsAttention
             ? JobStatus.NeedsAttention

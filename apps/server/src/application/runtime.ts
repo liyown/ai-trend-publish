@@ -1,9 +1,24 @@
 import {
+  BlueskyPublishCapability,
   ConnectorManager,
   ConnectorClientResolver,
   ChatCapability,
+  DevtoPublishCapability,
+  DiscordPublishCapability,
+  ExtensionPublishCapability,
+  GhostPublishCapability,
+  GitHubMarkdownCapability,
+  HashnodePublishCapability,
   ImageCapability,
+  MastodonPublishCapability,
+  NotionPublishCapability,
+  PostizGatewayCapability,
+  PostizPublishCapability,
+  TelegramPublishCapability,
+  WebhookPublishCapability,
   WeixinCapability,
+  WordPressPublishCapability,
+  YuquePublishCapability,
   createBuiltInConnectorRegistry,
   describeConnectorError,
 } from "#connectors";
@@ -24,6 +39,10 @@ import {
   WeixinChannelAdapter,
   WEIXIN_ARTICLE_PROFILE,
   WEIXIN_CHANNEL_DEFINITION,
+  createCoreChannelRegistrations,
+  createExtendedChannelRegistrations,
+  createExtensionChannelRegistrations,
+  createGlobalChannelRegistrations,
 } from "#publishing";
 import {
   EventedJobStore,
@@ -34,7 +53,7 @@ import {
   type TaskStore,
 } from "#runtime";
 import type { ObjectStorage } from "#storage";
-import { createSqliteDatabase } from "#db";
+import { createSqliteDatabase, type ExecutorStore } from "#db";
 import {
   ChatbotApplication,
   ChatbotProfileRegistry,
@@ -57,6 +76,7 @@ export interface ApplicationRuntime {
   background: BackgroundTasks;
   objects: ObjectStorage;
   chatbots: ChatbotApplication;
+  executors: ExecutorStore;
   close?: () => void;
 }
 
@@ -74,6 +94,7 @@ export async function createLocalApplicationRuntime(
     runs: runStore,
     tasks,
     chats,
+    executors,
   } = database;
   const registry = createBuiltInConnectorRegistry();
   const events = new RuntimeEventHub();
@@ -98,6 +119,7 @@ export async function createLocalApplicationRuntime(
     ]),
     events,
   );
+  const assetLoader = new FetchPublicationAssetLoader({ objects });
   const channels = new ChannelRegistry([
     {
       definition: WEIXIN_CHANNEL_DEFINITION,
@@ -105,12 +127,80 @@ export async function createLocalApplicationRuntime(
       adapters: [
         new WeixinChannelAdapter({
           resolveClient: (connectionId) => connectors.get(connectionId, WeixinCapability),
-          assetLoader: new FetchPublicationAssetLoader({ objects }),
+          assetLoader,
           objectStorage: objects,
           resolveTemplate: (id) => workspace.get(WorkspaceKind.ChannelTemplate, id),
         }),
       ],
     },
+    ...createCoreChannelRegistrations({
+      resolveWebhookClient: (connectionId) =>
+        connectors.get(connectionId, WebhookPublishCapability),
+      resolveGitHubClient: (connectionId) => connectors.get(connectionId, GitHubMarkdownCapability),
+      resolveGhostClient: (connectionId) => connectors.get(connectionId, GhostPublishCapability),
+      resolveWordPressClient: (connectionId) =>
+        connectors.get(connectionId, WordPressPublishCapability),
+      assetLoader,
+    }),
+    ...createExtendedChannelRegistrations({
+      resolveTelegramClient: (connectionId) =>
+        connectors.get(connectionId, TelegramPublishCapability),
+      resolveDiscordClient: (connectionId) =>
+        connectors.get(connectionId, DiscordPublishCapability),
+      resolveYuqueClient: (connectionId) => connectors.get(connectionId, YuquePublishCapability),
+      resolveNotionClient: (connectionId) => connectors.get(connectionId, NotionPublishCapability),
+      resolvePostizClient: (connectionId) => connectors.get(connectionId, PostizPublishCapability),
+      resolvePostizGatewayClient: async (account) => {
+        const available = await connectionManager.listByCapability("postiz-gateway");
+        const gatewayId = account.publisher?.toolConnectionIds.find((id) =>
+          available.some((connection) => connection.id === id),
+        );
+        if (!gatewayId) return undefined;
+        return await connectors.get(gatewayId, PostizGatewayCapability);
+      },
+      assetLoader,
+    }),
+    ...createGlobalChannelRegistrations({
+      resolveBlueskyClient: (connectionId) =>
+        connectors.get(connectionId, BlueskyPublishCapability),
+      resolveMastodonClient: (connectionId) =>
+        connectors.get(connectionId, MastodonPublishCapability),
+      resolveDevtoClient: (connectionId) => connectors.get(connectionId, DevtoPublishCapability),
+      resolveHashnodeClient: (connectionId) =>
+        connectors.get(connectionId, HashnodePublishCapability),
+      assetLoader,
+    }),
+    ...createExtensionChannelRegistrations({
+      resolveClient: (connectionId) => connectors.get(connectionId, ExtensionPublishCapability),
+      dispatcher: {
+        async resolveExecutorConnectionId(account) {
+          const available = await connectionManager.listByCapability("browser-extension");
+          const explicit = account.publisher?.toolConnectionIds.find((id) =>
+            available.some((connection) => connection.id === id),
+          );
+          const resolved = explicit ?? available[0]?.id;
+          if (!resolved) {
+            throw new Error(
+              "未找到可用的官方浏览器扩展连接；请先在「设置 → 连接 → 发布扩展与网关」新建并配对官方浏览器扩展。",
+            );
+          }
+          return resolved;
+        },
+        async enqueue(input) {
+          const delivery = await executors.enqueueDelivery(input);
+          events.publish({
+            type: "delivery.queued",
+            jobId: input.jobId,
+            data: {
+              deliveryId: delivery.id,
+              channel: delivery.channel,
+              executorConnectionId: delivery.executorConnectionId,
+            },
+          });
+          return delivery;
+        },
+      },
+    }),
   ]);
   const planResolver = new WorkspaceContentPlanResolver({
     workspace,
@@ -133,7 +223,7 @@ export async function createLocalApplicationRuntime(
       resolveModel: async (contentPackage) => {
         const plan = await workspace.get(WorkspaceKind.ContentPlan, contentPackage.origin.planId);
         const connectionId = plan?.agent?.modelConnectionId ?? plan?.connections.chat;
-        if (!connectionId) throw new Error("内容包对应的内容方案没有生成模型连接");
+        if (!connectionId) return undefined;
         return await connectors.get(connectionId, ChatCapability);
       },
       resolveImage: async (_contentPackage, _destination, account) => {
@@ -199,6 +289,7 @@ export async function createLocalApplicationRuntime(
     background,
     objects,
     chatbots,
+    executors,
     close() {
       scheduler.stop();
       database.close();

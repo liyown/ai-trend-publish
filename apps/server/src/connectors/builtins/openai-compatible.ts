@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ConnectorError } from "../errors.ts";
-import { defineConnector, type ConnectorCreateContext } from "../definition.ts";
+import { ConnectorCategory, defineConnector, type ConnectorCreateContext } from "../definition.ts";
 import type {
   ChatClient,
   ChatFinishReason,
@@ -44,6 +44,8 @@ export const openAICompatibleConnector = defineConnector({
   version: 1,
   displayName: "OpenAI Compatible",
   description: "兼容 OpenAI Chat Completions 和 Embeddings 协议的模型服务。",
+  category: ConnectorCategory.Model,
+  group: "对话与向量模型",
   capabilities: ["chat", "tool-calling", "embedding"],
   settingsSchema,
   credentialsSchema,

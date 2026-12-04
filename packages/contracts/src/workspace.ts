@@ -3,6 +3,8 @@ import type { PublicConnection, PublicConnectorDefinition } from "./connectors.t
 import type { JobRecord, RunRecord } from "./execution.ts";
 import type { JsonValue } from "./json.ts";
 import type {
+  ChannelGroup,
+  ChannelTransport,
   PublicationBatchResult,
   PublicationLayoutSelection,
   PublicationTypeProfileDefinition,
@@ -289,6 +291,8 @@ export interface ChannelDefinition {
   id: string;
   name: string;
   description: string;
+  group?: ChannelGroup;
+  transports?: ChannelTransport[];
   connectorIds: string[];
   defaultPublicationType: string;
 }

@@ -244,6 +244,19 @@ export class ConnectorManager {
     return connection ? await this.toPublicConnection(connection) : null;
   }
 
+  /** Constant-time credential verification without exposing raw secrets outside the connector layer. */
+  async verifyCredential(
+    id: string,
+    key: string,
+    matcher: (storedValue: string) => boolean,
+  ): Promise<boolean> {
+    const connection = await this.connections.get(id);
+    if (!connection || !connection.enabled) return false;
+    const stored = await this.credentials.get(connection.credentialRef);
+    const value = stored?.[key];
+    return typeof value === "string" && value.trim().length > 0 && matcher(value.trim());
+  }
+
   async save(input: SaveConnectionInput): Promise<PublicConnection> {
     const definition = this.registry.get(input.connectorId);
     const settings = definition.settingsSchema.parse(input.settings) as JsonObject;

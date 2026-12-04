@@ -4,6 +4,8 @@
     "apps/dashboard/src/routeTree.gen.ts",
     "apps/docs/.source/**",
     "apps/docs/.react-router/**",
-    "apps/docs/build/**"
+    "apps/docs/build/**",
+    "apps/extension/.wxt/**",
+    "apps/extension/.output/**"
   ]
 }

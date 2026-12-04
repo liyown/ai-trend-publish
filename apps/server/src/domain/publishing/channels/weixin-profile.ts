@@ -1,4 +1,10 @@
-import { ChannelId, type ChannelDefinition, type JsonObject } from "@trendpublish/contracts";
+import {
+  ChannelGroup,
+  ChannelId,
+  ChannelTransport,
+  type ChannelDefinition,
+  type JsonObject,
+} from "@trendpublish/contracts";
 import { requiredText } from "#shared/validation";
 import type { PublicationTypeProfile } from "../profile.ts";
 import {
@@ -17,6 +23,8 @@ export const WEIXIN_CHANNEL_DEFINITION: ChannelDefinition = {
   id: ChannelId.WeixinOfficialAccount,
   name: "微信公众号",
   description: "通过公众号 API 创建 HTML 图文草稿。",
+  group: ChannelGroup.Blog,
+  transports: [ChannelTransport.Api],
   connectorIds: [ChannelId.WeixinOfficialAccount, "weixin-relay"],
   defaultPublicationType: "article",
 };

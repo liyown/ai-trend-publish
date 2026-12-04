@@ -38,7 +38,12 @@ test("request overrides merge JSON and credentials are applied last", () => {
 });
 
 test("request overrides reject protected headers", async () => {
-  for (const header of ["Authorization", "x-goog-api-key"]) {
+  for (const header of [
+    "Authorization",
+    "x-goog-api-key",
+    "x-auth-token",
+    "x-trendpublish-signature",
+  ]) {
     await rejects(
       async () =>
         buildConnectorRequest(

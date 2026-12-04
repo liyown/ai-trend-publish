@@ -1,14 +1,31 @@
 import { api, parseJson } from "./client.ts";
-import type { Connection, ConnectorDefinition, SaveConnectionPayload } from "./types.ts";
+import type {
+  Connection,
+  ConnectorDefinition,
+  ExtensionNodeStatus,
+  SaveConnectionPayload,
+} from "./types.ts";
 import type { PageResult } from "./content-plans.ts";
 
 export const listConnections = (
   page = 1,
   pageSize = 20,
-): Promise<PageResult<Connection> & { definitions: ConnectorDefinition[] }> =>
+  category?: string,
+): Promise<
+  PageResult<Connection> & {
+    definitions: ConnectorDefinition[];
+    countsByCategory?: Record<string, number>;
+    totalAll?: number;
+    executorStatuses?: ExtensionNodeStatus[];
+  }
+> =>
   parseJson(
     api.api.connections.$get({
-      query: { page: String(page), pageSize: String(pageSize) },
+      query: {
+        page: String(page),
+        pageSize: String(pageSize),
+        ...(category && category !== "all" ? { category } : {}),
+      },
     }),
   );
 

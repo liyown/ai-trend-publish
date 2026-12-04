@@ -8,6 +8,7 @@
     "./chatbot": "./src/chatbot.ts",
     "./connectors": "./src/connectors.ts",
     "./execution": "./src/execution.ts",
+    "./extension": "./src/extension.ts",
     "./json": "./src/json.ts",
     "./publishing": "./src/publishing.ts",
     "./schemas": "./src/schemas.ts",

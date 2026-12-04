@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ConnectorError } from "../errors.ts";
-import { defineConnector, type ConnectorCreateContext } from "../definition.ts";
+import { ConnectorCategory, defineConnector, type ConnectorCreateContext } from "../definition.ts";
 import type {
   CallContext,
   ChatClient,
@@ -49,6 +49,8 @@ export const geminiConnector = defineConnector({
   displayName: "Google Gemini",
   description:
     "Google Gemini 官方 API（支持 Google AI Studio 免费密钥、Tool Calling 与 Embeddings）。",
+  category: ConnectorCategory.Model,
+  group: "对话与向量模型",
   capabilities: ["chat", "tool-calling", "embedding"],
   settingsSchema,
   credentialsSchema,

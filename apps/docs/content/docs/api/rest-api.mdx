@@ -65,6 +65,19 @@ curl -X POST http://localhost:8000/api/publications \
 | 单目的地重试       | `POST /api/runs/:runId/destinations/:destinationId/retry`                  | 状态为 `needs_attention` 时返回 `409` 防重发   |
 | 人工核销未知副作用 | `POST /api/runs/:runId/destinations/:destinationId/reconcile`              | 确认外部已创建（补录回执）或未创建（解锁重试） |
 
+### 浏览器扩展执行器协议（`/api/executors/*`）
+
+`/api/executors/*` 使用独立于主 `TRENDPUBLISH_API_KEY` 的**节点配对令牌**鉴权（`Authorization: Bearer <pairingToken>`），并自动放行 `chrome-extension://` / `moz-extension://` CORS：
+
+| 操作               | 路径                                                | 说明                                                                        |
+| ------------------ | --------------------------------------------------- | --------------------------------------------------------------------------- |
+| 连通性与待发探测   | `POST /api/executors/ping`                          | 验证配对令牌，返回节点名、服务端版本与当前待发数量                          |
+| 节点与隔离槽位心跳 | `POST /api/executors/heartbeat`                     | 上报扩展版本、20 平台主会话检测状态及脱敏隔离账号槽位清单（不含 Cookie）    |
+| 拉取待同步队列     | `GET /api/executors/deliveries?status=pending`      | 读取分配给本扩展节点的待同步任务（含 `targetAccount` 防串号元数据）         |
+| 签收任务租约       | `POST /api/executors/deliveries/:id/claim`          | 获取任务执行租约，防止同一节点重复执行                                      |
+| 下载图片资产       | `GET /api/executors/deliveries/:id/assets/:assetId` | 拉取经 SHA-256 校验的封面或插图二进制文件                                   |
+| 回传执行回执       | `POST /api/executors/deliveries/:id/receipt`        | 回传草稿链接、外部 ID 或失败原因，并原子更新工作区 `StoredPublication` 台账 |
+
 ### 多轮模板制作 ChatBot
 
 - `GET /api/chatbot-profiles/:profileId`（注意包含 `/` 的 `profileId` 需做 `encodeURIComponent`，如 `channel-template-authoring%2Fweixin%2Farticle`）

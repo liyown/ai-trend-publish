@@ -68,6 +68,60 @@ test("connections paginate while keeping the safe connector catalog complete", a
   assert(body.items.every((connection) => !("credentials" in connection)));
 });
 
+test("connections filter by category and expose category counts excluding channel connectors", async () => {
+  const deps = buildTestDeps();
+  const runtime = await deps.getRuntime();
+  await runtime.connectionManager.save({
+    id: "conn-model-1",
+    connectorId: "openai-compatible",
+    name: "模型连接",
+    enabled: true,
+    settings: { baseUrl: "https://api.example.com/v1", model: "gpt-4o" },
+    credentials: { apiKey: "secret-model" },
+  });
+  await runtime.connectionManager.save({
+    id: "conn-notify-1",
+    connectorId: "bark",
+    name: "Bark 提醒",
+    enabled: true,
+    settings: {},
+    credentials: { url: "https://api.day.app/demo" },
+  });
+  await runtime.connectionManager.save({
+    id: "conn-delivery-1",
+    connectorId: "postiz-gateway",
+    name: "Postiz 网关",
+    enabled: true,
+    settings: { baseUrl: "https://api.postiz.com" },
+    credentials: { apiKey: "postiz-secret" },
+  });
+
+  const app = createHttpApp(deps);
+  const deliveryRes = await app.request("/api/connections?category=delivery&page=1&pageSize=20", {
+    headers: auth,
+  });
+  assertEquals(deliveryRes.status, 200);
+  const deliveryBody = (await deliveryRes.json()) as {
+    definitions: Array<{ id: string; category: string }>;
+    countsByCategory: Record<string, number>;
+    totalAll: number;
+    total: number;
+    items: Array<{ id: string; connectorId: string }>;
+  };
+
+  assertEquals(deliveryBody.totalAll, 3);
+  assertEquals(deliveryBody.total, 1);
+  assertEquals(
+    deliveryBody.items.map((item) => item.id),
+    ["conn-delivery-1"],
+  );
+  assertEquals(deliveryBody.countsByCategory.model, 1);
+  assertEquals(deliveryBody.countsByCategory.notification, 1);
+  assertEquals(deliveryBody.countsByCategory.delivery, 1);
+  assert(deliveryBody.definitions.some((definition) => definition.id === "postiz-gateway"));
+  assert(deliveryBody.definitions.every((definition) => definition.category !== "channel"));
+});
+
 test("channel accounts expose paginated public account views", async () => {
   const deps = buildTestDeps();
   const runtime = await deps.getRuntime();

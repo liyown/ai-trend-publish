@@ -10,6 +10,7 @@ import { createCliOAuthRoutes, type OAuthCallbackHub } from "./routes/cli-oauth.
 import { connectionRoutes } from "./routes/connections.ts";
 import { contentConfigRoutes } from "./routes/content-config.ts";
 import { executionRoutes } from "./routes/executions.ts";
+import { executorRoutes } from "./routes/executors.ts";
 import { healthRoutes } from "./routes/health.ts";
 import { publishingConfigRoutes } from "./routes/publishing-config.ts";
 import { runRoutes } from "./routes/runs.ts";
@@ -24,6 +25,7 @@ export function createApiRoutes(oauthHub: OAuthCallbackHub) {
     .route("/", publishingConfigRoutes)
     .route("/", automationRoutes)
     .route("/", executionRoutes)
+    .route("/", executorRoutes)
     .route("/", runRoutes);
 }
 

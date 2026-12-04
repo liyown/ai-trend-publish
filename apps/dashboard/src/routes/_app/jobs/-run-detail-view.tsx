@@ -364,7 +364,7 @@ export function RunDetailView({
                               : undefined
                           }
                           onPreviewHtml={
-                            isWeixinArticleSession(selectedSession)
+                            selectedSession.kind === RunSessionKind.Publication
                               ? () => setChannelPreviewMode("html")
                               : undefined
                           }

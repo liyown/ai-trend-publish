@@ -17,10 +17,16 @@ import type {
   ChatTurnRecord,
   ContentPackage,
   ContentPlan,
+  ExtensionAccountSlot,
+  ExtensionDeliveryPayload,
+  ExtensionDeliveryStatus,
+  ExtensionPlatformSession,
   JobRecord,
   JsonObject,
+  PreparedPublication,
   PublicationBatchResult,
   PublicationLayoutSelection,
+  PublishReceipt,
   ReviewRequest,
   RunActivity,
   RunRecord,
@@ -545,3 +551,49 @@ export const chatContextCheckpoints = sqliteTable("chat_context_checkpoints", {
   data: text("data", { mode: "json" }).$type<ChatContextCheckpoint>().notNull(),
   createdAt: text("created_at").notNull(),
 });
+
+// ── Browser Extension Executors & Async Publish Deliveries ──────────────────
+
+export const publishExecutors = sqliteTable("publish_executors", {
+  connectionId: text("connection_id").primaryKey(),
+  nodeName: text("node_name").notNull(),
+  extensionVersion: text("extension_version"),
+  platforms: text("platforms", { mode: "json" }).$type<ExtensionPlatformSession[]>().notNull(),
+  accounts: text("accounts", { mode: "json" }).$type<ExtensionAccountSlot[]>(),
+  lastSeenAt: text("last_seen_at").notNull(),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const publishDeliveries = sqliteTable(
+  "publish_deliveries",
+  {
+    id: text("id").primaryKey(),
+    jobId: text("job_id").notNull(),
+    packageId: text("package_id").notNull(),
+    destinationId: text("destination_id").notNull(),
+    accountId: text("account_id").notNull(),
+    accountName: text("account_name"),
+    executorConnectionId: text("executor_connection_id").notNull(),
+    channel: text("channel").notNull(),
+    publicationType: text("publication_type").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    status: text("status").$type<ExtensionDeliveryStatus>().notNull(),
+    leaseUntil: text("lease_until"),
+    payload: text("payload", { mode: "json" }).$type<ExtensionDeliveryPayload>().notNull(),
+    prepared: text("prepared", { mode: "json" }).$type<PreparedPublication>().notNull(),
+    receipt: text("receipt", { mode: "json" }).$type<PublishReceipt>(),
+    error: text("error"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_publish_deliveries_idempotency").on(table.idempotencyKey),
+    index("idx_publish_deliveries_executor_status").on(
+      table.executorConnectionId,
+      table.status,
+      table.updatedAt,
+    ),
+    index("idx_publish_deliveries_package_dest").on(table.packageId, table.destinationId),
+  ],
+);

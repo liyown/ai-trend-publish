@@ -1,5 +1,24 @@
 # 更新日志
 
+## [4.0.0-alpha.2] - 2026-12-04
+
+### 34 个全渠道发布矩阵与连接器分类
+
+- **连接器显式分类与 Dashboard Tab**：为全部 58 个内置连接器引入显式 `ConnectorCategory`（`model` / `source` / `notification` / `delivery` / `channel`），Dashboard **设置 → 连接** 升级为分类 Tab + 搜索分组选择器，并与 **发布 → 发布账号** 解耦。
+- **14 个稳定官方 API 发布渠道**：在微信公众号（直连 / Relay）基础上新增 13 个服务端直发渠道——`github-markdown`（直推或自动提 PR）、`ghost`（Admin API JWT + Newsletter）、`wordpress`、`telegram-channel`、`discord`、`yuque`、`notion`、`webhook`（`X-Idempotency-Key` + HMAC-SHA256 签名）、`postiz`（含共享 `postiz-gateway`）、`bluesky`（AT Protocol）、`mastodon`、`devto`、`hashnode`。
+- **模型与通知增强**：新增 `gemini` 原生连接器（支持 Google AI Studio API Key、SSE 流式、Tool Calling 与 Embeddings），`dingtalk` 新增自定义机器人加签（HMAC-SHA256 `timestamp + sign`）支持。
+
+### 官方浏览器发布伴侣与本地加密多账号隔离（`apps/extension`）
+
+- **生产级 WXT + React 19 + Tailwind v4 MV3 扩展**：新增独立应用 `apps/extension`，配套 SQLite `publish_executors` / `publish_deliveries` 投递队列表（Drizzle 迁移 `0002` / `0003`）与 `/api/executors/*` 配对令牌协议。
+- **20 个主流平台驱动**：
+  - Web API 直写（MV3 DNR 同源 Header）：知乎专栏、稀土掘金、哔哩哔哩专栏、简书、博客园；
+  - 创作者 / Markdown 编辑器注入：小红书、今日头条、CSDN、微信公众号网页版、微博头条文章、抖音图文、百家号、搜狐号、思否 SegmentFault、开源中国 OSChina、豆瓣日记、雪球专栏、微信视频号图文、Medium、Substack。
+- **双层多账号隔离与引导式扫码登录**：
+  - 本地 WebCrypto AES-GCM-256 加密 Session Vault（Cookie 永不上传服务端）；
+  - 按平台串行互斥锁事务切换（备份主会话 → 恢复目标槽位 → 强制 `platformUserId` 防串号校验 → 同步 → 自动续期 Cookie → 还原主会话）；
+  - 支持一键导入当前浏览器账号、引导式添加新账号、过期重登，以及 Dashboard 发布账号向导一键下拉绑定隔离账号槽位；同时支持多 Chrome Profile 物理隔离高风控矩阵账号。
+
 ## [4.0.0] - 2026-12-02
 
 > **Breaking Release**：v4 是一次面向自托管 Node + Docker 环境的完整架构现代化升级，移除 Cloudflare / Wrangler / D1 / R2 与 Vite+ (`vp`) 工具链，不提供旧版表结构与旧 API 兼容层。

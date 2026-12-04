@@ -226,7 +226,7 @@ test("publisher tool resolution failure only fails its destination", async () =>
   );
 
   expect(result.status).toBe("partial");
-  expect(prepared).toEqual(["target-a", "target-c"]);
+  expect([...prepared].sort()).toEqual(["target-a", "target-c"]);
   expect(result.destinations.find((item) => item.destinationId === "target-b")).toMatchObject({
     status: "failed",
     error: "图片生成连接初始化失败：连接已禁用",

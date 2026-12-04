@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { defineConnector, type ConnectorCreateContext } from "../definition.ts";
+import { ConnectorCategory, defineConnector, type ConnectorCreateContext } from "../definition.ts";
 import type { HttpRequest } from "../http.ts";
 import { assertPublicHttpUrl } from "../url-policy.ts";
 import type {
@@ -83,12 +83,20 @@ const providers: ProviderDefinition[] = [
   { id: "arxiv", name: "arXiv", description: "论文与研究动态。", credential: "none" },
 ];
 
+const openCommunityProviders = new Set<ProviderId>(["gdelt", "hackernews", "arxiv"]);
+
 export const sourceConnectors = providers.map((provider) =>
   defineConnector({
     id: provider.id,
     version: 1,
     displayName: provider.name,
     description: provider.description,
+    category: ConnectorCategory.Source,
+    group: urlProviders.has(provider.id)
+      ? "网页与订阅抓取"
+      : openCommunityProviders.has(provider.id)
+        ? "开放社区与论文源"
+        : "联网搜索引擎",
     capabilities: [urlProviders.has(provider.id) ? "source-fetch" : "source-search"],
     settingsSchema: empty,
     credentialsSchema:

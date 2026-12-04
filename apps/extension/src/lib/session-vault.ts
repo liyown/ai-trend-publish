@@ -1,0 +1,527 @@
+import type {
+  ExtensionAccountSlot,
+  ExtensionPlatformId,
+  ExtensionPlatformSession,
+  ExtensionTargetAccount,
+} from "@trendpublish/contracts";
+import { PlatformDriverError, type PlatformDriver } from "../drivers/types.ts";
+
+export interface EncryptedPayload {
+  v: 1;
+  iv: string;
+  ct: string;
+}
+
+export type SerializedCookieSameSite = "no_restriction" | "lax" | "strict" | "unspecified";
+
+export interface SerializedCookie {
+  name: string;
+  value: string;
+  domain: string;
+  path: string;
+  secure: boolean;
+  httpOnly: boolean;
+  sameSite: SerializedCookieSameSite;
+  expirationDate?: number;
+  hostOnly: boolean;
+  storeId?: string;
+}
+
+export interface StoredVaultSlot extends ExtensionAccountSlot {
+  encryptedCookies: EncryptedPayload;
+  cookieCount: number;
+}
+
+export interface CookieStoreAdapter {
+  getAll(details: { domain: string }): Promise<SerializedCookie[]>;
+  set(cookie: SerializedCookie): Promise<void>;
+  remove(cookie: SerializedCookie): Promise<void>;
+}
+
+export interface VaultStorageAdapter {
+  get(key: string): Promise<unknown>;
+  set(key: string, value: unknown): Promise<void>;
+}
+
+const VAULT_MASTER_KEY_STORAGE = "tp_vault_master_key_v1";
+const VAULT_SLOTS_STORAGE = "tp_vault_slots_v1";
+
+const platformMutexTail = new Map<string, Promise<unknown>>();
+
+export function withPlatformLock<T>(
+  platform: ExtensionPlatformId,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const prev = platformMutexTail.get(platform) ?? Promise.resolve();
+  const next = prev.catch(() => undefined).then(fn);
+  const cleanup = next
+    .catch(() => undefined)
+    .finally(() => {
+      if (platformMutexTail.get(platform) === cleanup) {
+        platformMutexTail.delete(platform);
+      }
+    });
+  platformMutexTail.set(platform, cleanup);
+  return next;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(encoded: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(encoded);
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export function generateMasterKeyBase64(): string {
+  const raw = new Uint8Array(32);
+  globalThis.crypto.getRandomValues(raw);
+  return bytesToBase64(raw);
+}
+
+async function importAesKey(keyBase64: string): Promise<CryptoKey> {
+  return await globalThis.crypto.subtle.importKey(
+    "raw",
+    base64ToBytes(keyBase64),
+    { name: "AES-GCM" },
+    false,
+    ["encrypt", "decrypt"],
+  );
+}
+
+export async function encryptJson<T>(value: T, keyBase64: string): Promise<EncryptedPayload> {
+  const key = await importAesKey(keyBase64);
+  const iv = new Uint8Array(new ArrayBuffer(12));
+  globalThis.crypto.getRandomValues(iv);
+  const encoded = new TextEncoder().encode(JSON.stringify(value));
+  const encrypted = await globalThis.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoded);
+  return {
+    v: 1,
+    iv: bytesToBase64(iv),
+    ct: bytesToBase64(new Uint8Array(encrypted)),
+  };
+}
+
+export async function decryptJson<T>(payload: EncryptedPayload, keyBase64: string): Promise<T> {
+  const key = await importAesKey(keyBase64);
+  const iv = base64ToBytes(payload.iv);
+  const cipher = base64ToBytes(payload.ct);
+  const plain = await globalThis.crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, cipher);
+  return JSON.parse(new TextDecoder().decode(plain)) as T;
+}
+
+const chromeVaultStorage: VaultStorageAdapter = {
+  async get(key) {
+    const result = await chrome.storage.local.get(key);
+    return result[key];
+  },
+  async set(key, value) {
+    await chrome.storage.local.set({ [key]: value });
+  },
+};
+
+function buildCookieUrl(cookie: Pick<SerializedCookie, "domain" | "path" | "secure">): string {
+  const host = cookie.domain.replace(/^\./, "");
+  const path = cookie.path.startsWith("/") ? cookie.path : `/${cookie.path}`;
+  return `${cookie.secure ? "https" : "http"}://${host}${path}`;
+}
+
+export const chromeCookieAdapter: CookieStoreAdapter = {
+  async getAll({ domain }) {
+    if (!chrome.cookies?.getAll) return [];
+    const cookies = await chrome.cookies.getAll({ domain });
+    return cookies.map((cookie) => ({
+      name: cookie.name,
+      value: cookie.value,
+      domain: cookie.domain,
+      path: cookie.path,
+      secure: cookie.secure,
+      httpOnly: cookie.httpOnly,
+      sameSite: cookie.sameSite,
+      ...(cookie.expirationDate !== undefined ? { expirationDate: cookie.expirationDate } : {}),
+      hostOnly: cookie.hostOnly,
+      storeId: cookie.storeId,
+    }));
+  },
+
+  async set(cookie) {
+    if (!chrome.cookies?.set) return;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (cookie.expirationDate !== undefined && cookie.expirationDate <= nowSec) {
+      return;
+    }
+    const isHostPrefix = cookie.name.startsWith("__Host-");
+    const isSecurePrefix = isHostPrefix || cookie.name.startsWith("__Secure-");
+    const secure = isSecurePrefix ? true : cookie.secure;
+    const sameSite = cookie.sameSite === "no_restriction" && !secure ? "lax" : cookie.sameSite;
+    const details: chrome.cookies.SetDetails = {
+      url: buildCookieUrl({ ...cookie, secure }),
+      name: cookie.name,
+      value: cookie.value,
+      path: isHostPrefix ? "/" : cookie.path,
+      secure,
+      httpOnly: cookie.httpOnly,
+      sameSite: sameSite as chrome.cookies.SameSiteStatus,
+      ...(cookie.expirationDate !== undefined ? { expirationDate: cookie.expirationDate } : {}),
+      ...(cookie.storeId ? { storeId: cookie.storeId } : {}),
+    };
+    if (!cookie.hostOnly && !isHostPrefix) {
+      details.domain = cookie.domain;
+    }
+    try {
+      await chrome.cookies.set(details);
+    } catch {
+      // Some browser-reserved or partitioned cookies cannot be re-set; continue restoring the rest.
+    }
+  },
+
+  async remove(cookie) {
+    if (!chrome.cookies?.remove) return;
+    try {
+      await chrome.cookies.remove({
+        url: buildCookieUrl(cookie),
+        name: cookie.name,
+        ...(cookie.storeId ? { storeId: cookie.storeId } : {}),
+      });
+    } catch {
+      // Ignore already-expired or unremovable cookies.
+    }
+  },
+};
+
+export async function ensureVaultMasterKey(
+  storage: VaultStorageAdapter = chromeVaultStorage,
+): Promise<string> {
+  const existing = await storage.get(VAULT_MASTER_KEY_STORAGE);
+  if (typeof existing === "string" && existing.length > 0) {
+    return existing;
+  }
+  const generated = generateMasterKeyBase64();
+  await storage.set(VAULT_MASTER_KEY_STORAGE, generated);
+  return generated;
+}
+
+export function toPublicAccountSlot(slot: StoredVaultSlot): ExtensionAccountSlot {
+  return {
+    slotId: slot.slotId,
+    platform: slot.platform,
+    ...(slot.label ? { label: slot.label } : {}),
+    platformUserId: slot.platformUserId,
+    username: slot.username,
+    ...(slot.avatarUrl ? { avatarUrl: slot.avatarUrl } : {}),
+    ...(slot.profileUrl ? { profileUrl: slot.profileUrl } : {}),
+    status: slot.status,
+    lastVerifiedAt: slot.lastVerifiedAt,
+    createdAt: slot.createdAt,
+  };
+}
+
+export async function listVaultSlots(
+  platform?: ExtensionPlatformId,
+  storage: VaultStorageAdapter = chromeVaultStorage,
+): Promise<StoredVaultSlot[]> {
+  const raw = await storage.get(VAULT_SLOTS_STORAGE);
+  const all = Array.isArray(raw) ? (raw as StoredVaultSlot[]) : [];
+  return platform ? all.filter((slot) => slot.platform === platform) : all;
+}
+
+export async function listPublicAccountSlots(
+  platform?: ExtensionPlatformId,
+  storage: VaultStorageAdapter = chromeVaultStorage,
+): Promise<ExtensionAccountSlot[]> {
+  const slots = await listVaultSlots(platform, storage);
+  return slots.map(toPublicAccountSlot);
+}
+
+export async function getVaultSlot(
+  slotId: string,
+  storage: VaultStorageAdapter = chromeVaultStorage,
+): Promise<StoredVaultSlot | undefined> {
+  const all = await listVaultSlots(undefined, storage);
+  return all.find((slot) => slot.slotId === slotId);
+}
+
+export async function saveVaultSlotCookies(input: {
+  slotId?: string;
+  platform: ExtensionPlatformId;
+  session: ExtensionPlatformSession;
+  label?: string;
+  cookies: SerializedCookie[];
+  storage?: VaultStorageAdapter;
+}): Promise<StoredVaultSlot> {
+  const storage = input.storage ?? chromeVaultStorage;
+  const masterKey = await ensureVaultMasterKey(storage);
+  const encryptedCookies = await encryptJson(input.cookies, masterKey);
+  const now = new Date().toISOString();
+  const all = await listVaultSlots(undefined, storage);
+
+  const existingIndex = all.findIndex((item) => {
+    if (input.slotId && item.slotId === input.slotId) return true;
+    if (
+      !input.slotId &&
+      item.platform === input.platform &&
+      input.session.platformUserId &&
+      item.platformUserId === input.session.platformUserId
+    ) {
+      return true;
+    }
+    return false;
+  });
+
+  const existing = existingIndex >= 0 ? all[existingIndex] : undefined;
+  const username = input.session.username || existing?.username || "已登录账号";
+  const slotId =
+    existing?.slotId ??
+    input.slotId ??
+    `slot_${input.platform}_${Math.random().toString(36).slice(2, 10)}`;
+  const platformUserId =
+    input.session.platformUserId || existing?.platformUserId || username || slotId;
+
+  const nextSlot: StoredVaultSlot = {
+    slotId,
+    platform: input.platform,
+    label: input.label?.trim() || existing?.label || username,
+    platformUserId,
+    username,
+    ...((input.session.avatarUrl ?? existing?.avatarUrl)
+      ? { avatarUrl: input.session.avatarUrl ?? existing?.avatarUrl }
+      : {}),
+    ...((input.session.profileUrl ?? existing?.profileUrl)
+      ? { profileUrl: input.session.profileUrl ?? existing?.profileUrl }
+      : {}),
+    status: "active",
+    lastVerifiedAt: now,
+    createdAt: existing?.createdAt ?? now,
+    encryptedCookies,
+    cookieCount: input.cookies.length,
+  };
+
+  if (existingIndex >= 0) {
+    all[existingIndex] = nextSlot;
+  } else {
+    all.push(nextSlot);
+  }
+  await storage.set(VAULT_SLOTS_STORAGE, all);
+  return nextSlot;
+}
+
+export async function updateVaultSlotMeta(
+  slotId: string,
+  patch: Partial<
+    Pick<
+      StoredVaultSlot,
+      | "label"
+      | "status"
+      | "username"
+      | "avatarUrl"
+      | "profileUrl"
+      | "platformUserId"
+      | "lastVerifiedAt"
+    >
+  >,
+  storage: VaultStorageAdapter = chromeVaultStorage,
+): Promise<StoredVaultSlot | undefined> {
+  const all = await listVaultSlots(undefined, storage);
+  const idx = all.findIndex((item) => item.slotId === slotId);
+  if (idx < 0) return undefined;
+  const updated: StoredVaultSlot = {
+    ...all[idx]!,
+    ...patch,
+    lastVerifiedAt: patch.lastVerifiedAt ?? all[idx]!.lastVerifiedAt,
+  };
+  all[idx] = updated;
+  await storage.set(VAULT_SLOTS_STORAGE, all);
+  return updated;
+}
+
+export async function deleteVaultSlot(
+  slotId: string,
+  storage: VaultStorageAdapter = chromeVaultStorage,
+): Promise<boolean> {
+  const all = await listVaultSlots(undefined, storage);
+  const filtered = all.filter((item) => item.slotId !== slotId);
+  if (filtered.length === all.length) return false;
+  await storage.set(VAULT_SLOTS_STORAGE, filtered);
+  return true;
+}
+
+export async function captureCookiesForDomains(
+  domains: readonly string[],
+  adapter: CookieStoreAdapter = chromeCookieAdapter,
+): Promise<SerializedCookie[]> {
+  const map = new Map<string, SerializedCookie>();
+  for (const domain of domains) {
+    const list = await adapter.getAll({ domain });
+    for (const cookie of list) {
+      const key = `${cookie.storeId ?? "0"}|${cookie.domain}|${cookie.path}|${cookie.name}`;
+      map.set(key, cookie);
+    }
+  }
+  return [...map.values()];
+}
+
+export async function clearCookiesForDomains(
+  domains: readonly string[],
+  adapter: CookieStoreAdapter = chromeCookieAdapter,
+): Promise<void> {
+  const cookies = await captureCookiesForDomains(domains, adapter);
+  for (const cookie of cookies) {
+    await adapter.remove(cookie);
+  }
+}
+
+export async function restoreCookies(
+  cookies: readonly SerializedCookie[],
+  adapter: CookieStoreAdapter = chromeCookieAdapter,
+): Promise<void> {
+  for (const cookie of cookies) {
+    await adapter.set(cookie);
+  }
+}
+
+export interface IsolatedExecutionOptions<T> {
+  driver: PlatformDriver;
+  targetAccount?: ExtensionTargetAccount;
+  onProgress?: (label: string, progress: number) => void;
+  run: (verifiedSession: ExtensionPlatformSession) => Promise<T>;
+  cookieAdapter?: CookieStoreAdapter;
+  vaultStorage?: VaultStorageAdapter;
+  fetcher?: typeof fetch;
+}
+
+/**
+ * Executes a platform operation under per-platform serial lock with optional
+ * encrypted Session Vault context switching and mandatory platformUserId guard.
+ *
+ * Security invariants:
+ * - Cookies never leave chrome.storage.local and are encrypted with AES-GCM-256.
+ * - Switching to a vault slot always snapshots the user's primary browser cookies
+ *   beforehand and restores them in `finally`, keeping the primary session intact.
+ * - Before executing `run`, verifies live login state and rejects mismatches with
+ *   `PlatformDriverError("ACCOUNT_MISMATCH")` so content can never be published
+ *   to the wrong account.
+ */
+export async function withIsolatedAccountSlot<T>(options: IsolatedExecutionOptions<T>): Promise<T> {
+  const {
+    driver,
+    targetAccount,
+    onProgress,
+    run,
+    cookieAdapter = chromeCookieAdapter,
+    vaultStorage = chromeVaultStorage,
+    fetcher,
+  } = options;
+
+  return await withPlatformLock(driver.meta.id, async () => {
+    const slotId = targetAccount?.slotId?.trim();
+
+    if (!slotId) {
+      const session = await driver.checkSession(fetcher);
+      if (!session.loggedIn) {
+        throw new PlatformDriverError(
+          "NOT_LOGGED_IN",
+          `未检测到${driver.meta.name}登录状态，请先在扩展中引导登录或打开平台完成登录`,
+        );
+      }
+      if (
+        targetAccount?.platformUserId &&
+        session.platformUserId &&
+        session.platformUserId !== targetAccount.platformUserId
+      ) {
+        throw new PlatformDriverError(
+          "ACCOUNT_MISMATCH",
+          `${driver.meta.name}账号防串号校验失败：任务绑定账号 ID 为 ${targetAccount.platformUserId}（${targetAccount.username ?? "未命名"}），但当前浏览器登录的是 ${session.username ?? session.platformUserId}，已中止发布。`,
+        );
+      }
+      return await run(session);
+    }
+
+    const slot = await getVaultSlot(slotId, vaultStorage);
+    if (!slot || slot.platform !== driver.meta.id) {
+      throw new PlatformDriverError(
+        "ACCOUNT_MISMATCH",
+        `本机保险库中未找到${driver.meta.name}账号槽位（${slotId}），请先在扩展「平台 → 账号槽位」重新导入或登录。`,
+      );
+    }
+
+    const masterKey = await ensureVaultMasterKey(vaultStorage);
+    const slotCookies = await decryptJson<SerializedCookie[]>(slot.encryptedCookies, masterKey);
+
+    onProgress?.(`切换至${driver.meta.shortName}隔离账号：${slot.label}…`, 8);
+    const mainBackup = await captureCookiesForDomains(driver.meta.cookieDomains, cookieAdapter);
+    let slotVerifiedSession: ExtensionPlatformSession | undefined;
+
+    try {
+      await clearCookiesForDomains(driver.meta.cookieDomains, cookieAdapter);
+      await restoreCookies(slotCookies, cookieAdapter);
+
+      onProgress?.(`校验${slot.label}账号身份（防串号）…`, 14);
+      const liveSession = await driver.checkSession(fetcher);
+      if (!liveSession.loggedIn) {
+        await updateVaultSlotMeta(slot.slotId, { status: "expired" }, vaultStorage);
+        throw new PlatformDriverError(
+          "NOT_LOGGED_IN",
+          `${driver.meta.name}账号「${slot.label}」登录态已过期，请在扩展中点击「重新登录」。`,
+        );
+      }
+
+      const expectedUid = targetAccount?.platformUserId || slot.platformUserId;
+      if (expectedUid && liveSession.platformUserId && liveSession.platformUserId !== expectedUid) {
+        await updateVaultSlotMeta(slot.slotId, { status: "expired" }, vaultStorage);
+        throw new PlatformDriverError(
+          "ACCOUNT_MISMATCH",
+          `${driver.meta.name}防串号校验失败：槽位「${slot.label}」期望账号 ID ${expectedUid}，但恢复后检测到 ${liveSession.username ?? liveSession.platformUserId}，已安全中止并还原主会话。`,
+        );
+      }
+
+      slotVerifiedSession = liveSession;
+      await updateVaultSlotMeta(
+        slot.slotId,
+        {
+          status: "active",
+          lastVerifiedAt: new Date().toISOString(),
+          ...(liveSession.username ? { username: liveSession.username } : {}),
+          ...(liveSession.avatarUrl ? { avatarUrl: liveSession.avatarUrl } : {}),
+          ...(liveSession.profileUrl ? { profileUrl: liveSession.profileUrl } : {}),
+          ...(liveSession.platformUserId ? { platformUserId: liveSession.platformUserId } : {}),
+        },
+        vaultStorage,
+      );
+
+      return await run(liveSession);
+    } finally {
+      try {
+        if (slotVerifiedSession?.loggedIn) {
+          const refreshedCookies = await captureCookiesForDomains(
+            driver.meta.cookieDomains,
+            cookieAdapter,
+          );
+          if (refreshedCookies.length > 0) {
+            await saveVaultSlotCookies({
+              slotId: slot.slotId,
+              platform: driver.meta.id,
+              session: slotVerifiedSession,
+              label: slot.label,
+              cookies: refreshedCookies,
+              storage: vaultStorage,
+            });
+          }
+        }
+      } catch {
+        // Never prevent main session restoration if cookie refresh fails.
+      } finally {
+        await clearCookiesForDomains(driver.meta.cookieDomains, cookieAdapter);
+        await restoreCookies(mainBackup, cookieAdapter);
+      }
+    }
+  });
+}

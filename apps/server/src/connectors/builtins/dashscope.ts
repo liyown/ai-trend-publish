@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ConnectorError } from "../errors.ts";
-import { defineConnector, type ConnectorCreateContext } from "../definition.ts";
+import { ConnectorCategory, defineConnector, type ConnectorCreateContext } from "../definition.ts";
 import type {
   CallContext,
   ImageClient,
@@ -37,6 +37,8 @@ export const dashScopeConnector = defineConnector({
   version: 1,
   displayName: "DashScope",
   description: "阿里云百炼图片生成服务。",
+  category: ConnectorCategory.Model,
+  group: "图片生成",
   capabilities: ["image"],
   settingsSchema,
   credentialsSchema,

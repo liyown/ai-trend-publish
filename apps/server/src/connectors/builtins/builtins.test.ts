@@ -23,7 +23,7 @@ import {
 } from "./index.ts";
 
 test("built-in connector registry exposes supported service definitions", () => {
-  equal(builtInConnectors.length, 23);
+  equal(builtInConnectors.length, 58);
   deepStrictEqual(
     createBuiltInConnectorRegistry()
       .list()
@@ -36,8 +36,43 @@ test("built-in connector registry exposes supported service definitions", () => 
       "bark",
       "dingtalk",
       "feishu",
+      "browser-extension",
+      "postiz-gateway",
       "weixin-official-account",
       "weixin-relay",
+      "github-markdown",
+      "ghost",
+      "wordpress",
+      "devto",
+      "hashnode",
+      "webhook",
+      "telegram-channel",
+      "discord",
+      "bluesky",
+      "mastodon",
+      "yuque",
+      "notion",
+      "postiz",
+      "zhihu",
+      "juejin",
+      "xiaohongshu",
+      "toutiao",
+      "csdn",
+      "bilibili",
+      "weixin-web",
+      "weibo",
+      "douyin",
+      "baijiahao",
+      "sohu",
+      "jianshu",
+      "cnblogs",
+      "segmentfault",
+      "oschina",
+      "douban",
+      "xueqiu",
+      "weixin-channels",
+      "medium",
+      "substack",
       "auto",
       "firecrawl",
       "jina",

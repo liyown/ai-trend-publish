@@ -18,7 +18,15 @@ export function baseOptions(): BaseLayoutProps {
     githubUrl: "https://github.com/liyown/ai-trend-publish",
     links: [
       {
-        text: "快速开始",
+        text: "产品介绍",
+        url: "/docs",
+      },
+      {
+        text: "34 个发布渠道",
+        url: "/docs/channels",
+      },
+      {
+        text: "使用教程",
         url: "/docs/getting-started",
       },
       {
@@ -26,16 +34,8 @@ export function baseOptions(): BaseLayoutProps {
         url: "/docs/browser-extension",
       },
       {
-        text: "34 渠道",
-        url: "/docs/connectors",
-      },
-      {
         text: "部署与代理",
         url: "/docs/deployment",
-      },
-      {
-        text: "REST API",
-        url: "/docs/api/rest-api",
       },
     ],
   };

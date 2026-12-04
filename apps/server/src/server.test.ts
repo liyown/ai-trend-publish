@@ -3,9 +3,10 @@
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "vitest";
+import { expect, test } from "vitest";
 import { assertEquals } from "#shared/test";
 import { buildLocalDashboardApp } from "./server.ts";
 
@@ -132,3 +133,36 @@ async function closeServer(server: Server): Promise<void> {
     server.close((error) => (error ? reject(error) : resolve()));
   });
 }
+
+test("startServer rejects with a readable message when the port is already taken", async () => {
+  const home = await mkdtemp(path.join(tmpdir(), "trendpublish-server-start-"));
+  const envKeys = [
+    "TRENDPUBLISH_HOME",
+    "TRENDPUBLISH_API_KEY",
+    "TRENDPUBLISH_SQLITE_PATH",
+    "TRENDPUBLISH_OBJECT_STORAGE",
+    "TRENDPUBLISH_OBJECT_STORAGE_PATH",
+  ];
+  const previous = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  process.env.TRENDPUBLISH_HOME = home;
+  process.env.TRENDPUBLISH_API_KEY = "test-key";
+  process.env.TRENDPUBLISH_SQLITE_PATH = path.join(home, "trendpublish.sqlite3");
+  process.env.TRENDPUBLISH_OBJECT_STORAGE = "local";
+  process.env.TRENDPUBLISH_OBJECT_STORAGE_PATH = path.join(home, "objects");
+
+  const blocker = createNetServer();
+  // The app binds 0.0.0.0; on macOS a loopback-only listener would not conflict with it.
+  await new Promise<void>((resolve) => blocker.listen(0, "0.0.0.0", resolve));
+  const port = (blocker.address() as { port: number }).port;
+  try {
+    const { default: startServer } = await import("./server.ts");
+    await expect(startServer(port)).rejects.toThrow(`端口 ${port} 已被占用`);
+  } finally {
+    await new Promise<void>((resolve) => blocker.close(() => resolve()));
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(home, { recursive: true, force: true });
+  }
+});

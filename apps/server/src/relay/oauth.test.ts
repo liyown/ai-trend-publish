@@ -78,3 +78,89 @@ test("fetchEntitlement returns the signed grant and surfaces not_entitled", asyn
     fetchEntitlement({ issuer: "https://becomeopc.com/auth", accessToken: "acc" }, deniedFetch),
   ).rejects.toThrow(/订阅/);
 });
+
+test("token and entitlement calls surface non-JSON error bodies and network failures", async () => {
+  const htmlFetch = (async () =>
+    new Response("<html>502 Bad Gateway</html>", {
+      status: 502,
+      headers: { "content-type": "text/html" },
+    })) as typeof fetch;
+  await expect(
+    exchangeCode(
+      {
+        issuer: "https://becomeopc.com/auth",
+        redirectUri: "http://127.0.0.1:53683/callback",
+        code: "code-1",
+        verifier: "ver-1",
+      },
+      htmlFetch,
+    ),
+  ).rejects.toThrow("令牌交换失败：HTTP 502");
+
+  const offlineFetch = (async () => {
+    throw new TypeError("fetch failed");
+  }) as typeof fetch;
+  await expect(
+    fetchEntitlement({ issuer: "https://becomeopc.com/auth", accessToken: "acc" }, offlineFetch),
+  ).rejects.toThrow(/网络请求失败/);
+});
+
+test("malformed success payloads are rejected instead of being trusted", async () => {
+  const wrongTypeFetch = (async () =>
+    new Response(JSON.stringify({ access_token: 42 }), {
+      headers: { "content-type": "application/json" },
+    })) as typeof fetch;
+  await expect(
+    exchangeCode(
+      {
+        issuer: "https://becomeopc.com/auth",
+        redirectUri: "http://127.0.0.1:53683/callback",
+        code: "code-1",
+        verifier: "ver-1",
+      },
+      wrongTypeFetch,
+    ),
+  ).rejects.toThrow("令牌交换失败");
+
+  const partialFetch = (async () =>
+    new Response(JSON.stringify({ token: "jwt" }), {
+      headers: { "content-type": "application/json" },
+    })) as typeof fetch;
+  await expect(
+    fetchEntitlement({ issuer: "https://becomeopc.com/auth", accessToken: "acc" }, partialFetch),
+  ).resolves.toMatchObject({ token: "jwt", product: "trendpublish", period_end: null });
+});
+
+test("every OAuth request carries a timeout signal", async () => {
+  let signal: AbortSignal | null | undefined;
+  const capturingFetch = (async (_url: string, init: RequestInit) => {
+    signal = init.signal;
+    return new Response(JSON.stringify({ token: "jwt" }), {
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  await fetchEntitlement(
+    { issuer: "https://becomeopc.com/auth", accessToken: "acc" },
+    capturingFetch,
+  );
+  expect(signal).toBeInstanceOf(AbortSignal);
+});
+
+test("a JSON null body is reported as a failed request, not as a TypeError", async () => {
+  const nullFetch = ((url: string | URL) =>
+    new Response("null", {
+      status: String(url).includes("/entitlement") ? 500 : 200,
+      headers: { "content-type": "application/json" },
+    })) as typeof fetch;
+  const options = {
+    issuer: "https://becomeopc.com/auth",
+    redirectUri: "http://127.0.0.1:53683/callback",
+    code: "code-1",
+    verifier: "ver-1",
+  };
+
+  await expect(exchangeCode(options, nullFetch)).rejects.toThrow("令牌交换失败：HTTP 200");
+  await expect(
+    fetchEntitlement({ issuer: options.issuer, accessToken: "acc" }, nullFetch),
+  ).rejects.toThrow("获取 entitlement 失败：HTTP 500");
+});

@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   applyConfigToEnv,
   CLI_PORT,
@@ -19,17 +20,20 @@ import {
   exchangeCode,
   fetchEntitlement,
 } from "../relay/oauth.ts";
+import { inspectRelayCredential, readRelayCredential } from "../relay/credential.ts";
 import {
+  DEFAULT_LOG_LINES,
   daemonDelete,
   daemonLogs,
   daemonRestart,
   daemonStart,
   daemonStatus,
   daemonStop,
+  detectPortInUse,
   isServerReachable,
-  serviceInstall,
-  serviceUninstall,
+  normalizeLogLines,
 } from "./daemon.ts";
+import { resolveServicePlatform, serviceInstall, serviceUninstall } from "./service.ts";
 
 const out = (text: string): void => {
   process.stdout.write(`${text}\n`);
@@ -37,6 +41,10 @@ const out = (text: string): void => {
 const err = (text: string): void => {
   process.stderr.write(`${text}\n`);
 };
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 export function usage(): string {
   return [
@@ -48,14 +56,14 @@ export function usage(): string {
     "  start                前台启动服务",
     "  open                 打开浏览器进入 Dashboard（未运行时自动后台启动）",
     "  login                登录 becomeopc 获取 relay 订阅凭证（OAuth loopback）",
-    "  doctor               检查配置与数据库",
-    "  daemon start         后台启动（pm2）",
+    "  doctor               检查配置、端口、服务与订阅状态",
+    "  daemon start         后台启动（pm2；已在健康运行时不会重启）",
     "  daemon stop          停止后台服务",
     "  daemon restart       重启后台服务",
     "  daemon status        查看后台服务状态",
     "  daemon logs [n]      查看最近 n 行日志（默认 50）",
     "  daemon delete        移除后台服务",
-    "  service install      注册开机自启（systemd / launchd）",
+    "  service install      注册开机自启（macOS launchd / Linux systemd 用户单元）",
     "  service uninstall    移除开机自启",
     "  help                 显示本帮助",
   ].join("\n");
@@ -113,10 +121,17 @@ function waitForLoopbackCode(
     function cleanup(): void {
       clearTimeout(timer);
       server.close();
+      // Keep-alive sockets from the browser would otherwise hold the listener open.
+      server.closeIdleConnections?.();
     }
     server.on("error", (error) => {
       cleanup();
-      reject(error);
+      // Preserve `code` so the caller can still detect EADDRINUSE and hand off to a running server.
+      const wrapped = new Error(`无法监听本地回调端口 ${port}：${messageOf(error)}`) as Error & {
+        code?: string;
+      };
+      wrapped.code = (error as NodeJS.ErrnoException).code;
+      reject(wrapped);
     });
     server.listen(port, "127.0.0.1", () => openBrowser(authorizeUrl));
   });
@@ -144,17 +159,24 @@ async function waitForRunningServerCallback(
     method: "POST",
     headers,
     body: JSON.stringify({ state: expectedState, timeoutMs }),
+    signal: AbortSignal.timeout(10_000),
   }).catch(() => null);
   if (!registerResponse?.ok) {
+    const reason =
+      registerResponse?.status === 401
+        ? "本地服务的 API key 与当前配置不一致（可运行 trendpublish daemon restart 重新同步）。"
+        : "当前运行的服务不支持接管 OAuth 回调。";
     throw new Error(
-      `端口 ${port} 已被占用（当前运行的服务不支持接管 OAuth 回调）。请先停止占用 ${port} 的进程后再执行 trendpublish login。`,
+      `端口 ${port} 已被占用。${reason}请先停止占用 ${port} 的进程后再执行 trendpublish login。`,
     );
   }
   openBrowser(authorizeUrl);
   const waitResponse = await fetch(
     `${baseUrl}/api/cli/oauth-callback/wait?state=${encodeURIComponent(expectedState)}`,
-    { headers },
-  );
+    { headers, signal: AbortSignal.timeout(timeoutMs + 10_000) },
+  ).catch((error: unknown) => {
+    throw new Error(`等待 OAuth 回调时与本地服务的连接中断：${messageOf(error)}`);
+  });
   const body = (await waitResponse.json().catch(() => ({}))) as {
     code?: string;
     error?: string;
@@ -169,15 +191,13 @@ async function acquireOAuthCode(
   port: number,
   expectedState: string,
   authorizeUrl: string,
-): Promise<{ code: string; viaRunningServer: boolean }> {
+): Promise<string> {
   try {
-    const code = await waitForLoopbackCode(port, expectedState, authorizeUrl);
-    return { code, viaRunningServer: false };
+    return await waitForLoopbackCode(port, expectedState, authorizeUrl);
   } catch (error) {
     const errno = (error as NodeJS.ErrnoException | null)?.code;
     if (errno !== "EADDRINUSE") throw error;
-    const code = await waitForRunningServerCallback(port, expectedState, authorizeUrl);
-    return { code, viaRunningServer: true };
+    return waitForRunningServerCallback(port, expectedState, authorizeUrl);
   }
 }
 
@@ -187,17 +207,53 @@ async function notifyRunningServerRelaySync(port: number): Promise<void> {
   await fetch(`http://127.0.0.1:${port}/api/cli/relay-sync`, {
     method: "POST",
     headers: { authorization: `Bearer ${config.apiKey}` },
+    signal: AbortSignal.timeout(10_000),
   }).catch(() => undefined);
+}
+
+function formatUptime(ms: number): string {
+  const totalSeconds = Math.floor(ms / 1000);
+  const days = Math.floor(totalSeconds / 86_400);
+  const hours = Math.floor((totalSeconds % 86_400) / 3_600);
+  const minutes = Math.floor((totalSeconds % 3_600) / 60);
+  if (days > 0) return `${days} 天 ${hours} 小时`;
+  if (hours > 0) return `${hours} 小时 ${minutes} 分`;
+  if (minutes > 0) return `${minutes} 分`;
+  return `${totalSeconds} 秒`;
+}
+
+function formatExpiry(value: string | null | undefined): string {
+  const parsed = value ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : "未知";
 }
 
 export interface RunCommandDeps {
   isServerReachable?: typeof isServerReachable;
+  isPortInUse?: typeof detectPortInUse;
   daemonStart?: typeof daemonStart;
+  daemonStop?: typeof daemonStop;
+  daemonDelete?: typeof daemonDelete;
+  daemonStatus?: typeof daemonStatus;
+  daemonLogs?: typeof daemonLogs;
+  serviceInstall?: typeof serviceInstall;
+  serviceUninstall?: typeof serviceUninstall;
+  servicePlatform?: typeof resolveServicePlatform;
   openBrowser?: (url: string) => void;
 }
 
 export async function runCommand(argv: string[], deps: RunCommandDeps = {}): Promise<number> {
   const [command, ...rest] = argv;
+  const isReachable = deps.isServerReachable ?? isServerReachable;
+  const isPortInUse = deps.isPortInUse ?? detectPortInUse;
+  const startDaemon = deps.daemonStart ?? daemonStart;
+  const stopDaemon = deps.daemonStop ?? daemonStop;
+  const deleteDaemon = deps.daemonDelete ?? daemonDelete;
+  const getDaemonStatus = deps.daemonStatus ?? daemonStatus;
+  const readDaemonLogs = deps.daemonLogs ?? daemonLogs;
+  const installService = deps.serviceInstall ?? serviceInstall;
+  const uninstallService = deps.serviceUninstall ?? serviceUninstall;
+  const servicePlatform = deps.servicePlatform ?? resolveServicePlatform;
+
   switch (command) {
     case "init": {
       const config = initConfig();
@@ -215,10 +271,9 @@ export async function runCommand(argv: string[], deps: RunCommandDeps = {}): Pro
     }
     case "open": {
       const config = readConfig() ?? initConfig();
-      const checkReachable = deps.isServerReachable ?? isServerReachable;
-      if (!(await checkReachable(config))) {
+      if (!(await isReachable(config))) {
         out("后台服务未运行，正在自动启动…");
-        await (deps.daemonStart ?? daemonStart)();
+        await startDaemon();
       }
       const url = `${dashboardUrl(config)}/workspace?token=${encodeURIComponent(config.apiKey)}`;
       (deps.openBrowser ?? openBrowser)(url);
@@ -237,7 +292,7 @@ export async function runCommand(argv: string[], deps: RunCommandDeps = {}): Pro
         state,
       });
       out("正在打开浏览器登录 becomeopc…");
-      const { code, viaRunningServer } = await acquireOAuthCode(CLI_PORT, state, authorizeUrl);
+      const code = await acquireOAuthCode(CLI_PORT, state, authorizeUrl);
       const tokens = await exchangeCode({ issuer, redirectUri, code, verifier: pkce.verifier });
       const entitlement = await fetchEntitlement({ issuer, accessToken: tokens.access_token });
       writeRelayCredential({
@@ -250,10 +305,13 @@ export async function runCommand(argv: string[], deps: RunCommandDeps = {}): Pro
         periodEnd: entitlement.period_end,
         trialEnd: entitlement.trial_end,
       });
-      if (viaRunningServer) {
-        await notifyRunningServerRelaySync(CLI_PORT);
-      }
-      out(`已登录，relay 凭证已保存（${entitlement.plan}，到期 ${entitlement.expires_at}）`);
+      // The running server must pick up the new token now rather than at its next 6-hour sync.
+      // On macOS the loopback listener wins over the server's wildcard bind, so this cannot be
+      // conditional on the callback having been delegated. A missing server simply fails fast.
+      await notifyRunningServerRelaySync(CLI_PORT);
+      out(
+        `已登录，relay 凭证已保存（${entitlement.plan || "未知套餐"}，到期 ${formatExpiry(entitlement.expires_at)}）`,
+      );
       return 0;
     }
     case "doctor": {
@@ -267,39 +325,93 @@ export async function runCommand(argv: string[], deps: RunCommandDeps = {}): Pro
       out(`端口: ${config.port}`);
       out(`数据库: ${dbPath} ${existsSync(dbPath) ? "（存在）" : "（尚未创建，首次启动时生成）"}`);
       out(`配置: ${existsSync(path.join(stateDir(), "config.json")) ? "OK" : "缺失"}`);
+
+      const [portInUse, reachable] = await Promise.all([
+        isPortInUse(config.port),
+        isReachable(config),
+      ]);
+      if (!portInUse) {
+        out(`服务: 未运行（端口 ${config.port} 空闲）`);
+      } else if (reachable) {
+        out("服务: 运行中，API key 有效");
+      } else {
+        out(
+          `服务: 端口 ${config.port} 被占用，但 API key 认证失败` +
+            "（可能是其他进程，或配置与服务不一致；可运行 trendpublish daemon restart 重新同步）",
+        );
+      }
+
+      const credential = readRelayCredential();
+      if (!credential) {
+        out("Relay 订阅: 未登录（运行 trendpublish login）");
+      } else {
+        const summary = inspectRelayCredential(credential);
+        const plan = summary.plan ?? "未知套餐";
+        const status = summary.expired
+          ? "已过期"
+          : `状态 ${summary.status ?? "未知"}，到期 ${formatExpiry(summary.expiresAt)}`;
+        out(`Relay 订阅: ${plan}，${status}`);
+      }
+
+      const dashboardDir = process.env.TRENDPUBLISH_DASHBOARD_DIR?.trim();
+      if (dashboardDir) {
+        out(
+          `Dashboard: ${existsSync(path.join(dashboardDir, "index.html")) ? "OK" : `缺失 ${path.join(dashboardDir, "index.html")}`}`,
+        );
+      }
       return 0;
     }
     case "daemon": {
       const sub = rest[0];
       switch (sub) {
-        case "start":
-          await daemonStart();
-          out("后台服务已启动（pm2）");
+        case "start": {
+          const result = await startDaemon();
+          out(result === "already-running" ? "后台服务已在运行" : "后台服务已启动（pm2）");
           return 0;
-        case "stop":
-          await daemonStop();
-          out("后台服务已停止");
+        }
+        case "stop": {
+          const stopped = await stopDaemon();
+          out(stopped ? "后台服务已停止" : "后台服务未在运行，无需停止");
           return 0;
-        case "restart":
+        }
+        case "restart": {
           await daemonRestart();
           out("后台服务已重启");
           return 0;
-        case "delete":
-          await daemonDelete();
-          out("后台服务已移除");
+        }
+        case "delete": {
+          const removed = await deleteDaemon();
+          out(removed ? "后台服务已移除" : "后台服务未注册，无需移除");
           return 0;
+        }
         case "status": {
-          const status = await daemonStatus();
-          out(
-            status
-              ? `${status.name}: ${status.status}${status.pid ? ` (pid ${status.pid})` : ""}`
-              : "后台服务未运行",
-          );
+          const status = await getDaemonStatus();
+          if (!status) {
+            out("后台服务未运行");
+            return 0;
+          }
+          const details: string[] = [];
+          if (status.pid) details.push(`pid ${status.pid}`);
+          if (typeof status.uptime === "number")
+            details.push(`已运行 ${formatUptime(status.uptime)}`);
+          let line = `${status.name}: ${status.status}`;
+          if (details.length > 0) line += ` (${details.join(", ")})`;
+          const config = readConfig();
+          if (status.status === "online" && config && !(await isReachable(config))) {
+            line +=
+              "\n警告：PM2 进程在线，但健康检查未通过（运行 trendpublish daemon logs 查看详情）。";
+          }
+          out(line);
           return 0;
         }
         case "logs": {
-          const lines = Number(rest[1]) || 50;
-          out(await daemonLogs(lines));
+          const raw = rest[1];
+          const requested = raw === undefined ? DEFAULT_LOG_LINES : Number(raw);
+          const valid = Number.isFinite(requested) && requested >= 1;
+          if (raw !== undefined && !valid) {
+            err(`无效的行数 "${raw}"，已改用默认 ${DEFAULT_LOG_LINES} 行。`);
+          }
+          out(await readDaemonLogs(valid ? normalizeLogLines(requested) : DEFAULT_LOG_LINES));
           return 0;
         }
         default:
@@ -311,13 +423,31 @@ export async function runCommand(argv: string[], deps: RunCommandDeps = {}): Pro
     case "service": {
       const sub = rest[0];
       if (sub === "install") {
-        await serviceInstall();
-        out("已注册开机自启（Linux systemd 可能需 sudo；macOS launchd 用户级）");
-        return 0;
+        // Start first so the autostart entry's own `daemon start` (launchd runs it on load) is a no-op.
+        if (servicePlatform() !== "unsupported") await startDaemon();
+        const result = await installService();
+        if (result.installed) {
+          out(`已注册开机自启（${result.file}）`);
+          // e.g. "takes effect at next login" or "the unit could not be started".
+          for (const line of result.instructions) out(`  ${line}`);
+          return 0;
+        }
+        err(result.detail ?? "注册开机自启失败");
+        for (const line of result.instructions) out(line);
+        return 1;
       }
       if (sub === "uninstall") {
-        await serviceUninstall();
-        out("已移除开机自启");
+        const result = await uninstallService();
+        if (result.detail) {
+          out(result.removed ? `已移除开机自启（${result.file}）` : "未注册开机自启，无需移除");
+          err(result.detail);
+          return 1;
+        }
+        if (result.platform === "unsupported") {
+          out("当前平台不支持开机自启，无需移除");
+          return 0;
+        }
+        out(result.removed ? `已移除开机自启（${result.file}）` : "未注册开机自启，无需移除");
         return 0;
       }
       err(`未知 service 子命令: ${sub ?? "(缺失)"}（可用 install / uninstall）`);
@@ -334,14 +464,25 @@ export async function runCommand(argv: string[], deps: RunCommandDeps = {}): Pro
   }
 }
 
+/** True when this module is the process entry point (argv[1] may be a symlink or contain spaces). */
+function isDirectRun(): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(entry)).href;
+  } catch {
+    return import.meta.url === pathToFileURL(entry).href;
+  }
+}
+
 // Run only when invoked directly (not when imported by tests).
-if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
+if (isDirectRun()) {
   runCommand(process.argv.slice(2))
     .then((code) => {
       if (code !== 0) process.exitCode = code;
     })
     .catch((error) => {
-      err(error instanceof Error ? error.message : String(error));
+      err(messageOf(error));
       process.exitCode = 1;
     });
 }

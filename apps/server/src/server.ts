@@ -1,5 +1,6 @@
 import { Hono, type Context, type Next } from "hono";
 import { existsSync } from "node:fs";
+import type { Server } from "node:http";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { serveFetch } from "#shared/node";
@@ -17,6 +18,34 @@ import { Logger } from "#shared/logging";
 import { startEntitlementSync } from "./relay/entitlement-sync.ts";
 
 const logger = new Logger("server");
+
+/** Hard cap for graceful shutdown so pm2 / systemd never have to SIGKILL a half-closed database. */
+const SHUTDOWN_TIMEOUT_MS = 5_000;
+
+/**
+ * Resolves once the HTTP server is accepting connections. `serveFetch` calls `listen` itself and
+ * reports failures through the server's `error` event, so the listener has to be attached here.
+ */
+function waitForListening(server: Server, port: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onError = (error: NodeJS.ErrnoException): void => {
+      server.off("listening", onListening);
+      reject(
+        error.code === "EADDRINUSE"
+          ? new Error(
+              `端口 ${port} 已被占用，请先释放该端口（运行 trendpublish doctor 可查看详情）。`,
+            )
+          : error,
+      );
+    };
+    function onListening(): void {
+      server.off("error", onError);
+      resolve();
+    }
+    server.once("error", onError);
+    server.once("listening", onListening);
+  });
+}
 
 /**
  * 本地 dashboard 子 app。入口直接按产品路由契约处理:
@@ -181,6 +210,21 @@ export default async function startServer(port = 8000): Promise<void> {
   const stopEntitlementSync = startEntitlementSync(runtime.connectionManager);
   const app = createHttpApp(deps);
   const server = serveFetch({ port }, (req) => app.fetch(req));
+  try {
+    await waitForListening(server, port);
+  } catch (error) {
+    // Nothing is serving: release the timers and database before the caller decides what to do.
+    stopEntitlementSync();
+    runtime.scheduler.stop();
+    server.close();
+    runtime.close?.();
+    throw error;
+  }
+  // After startup, listener failures must not crash the process without a log line.
+  server.on("error", (error) => {
+    logger.error("HTTP 服务出错:", error instanceof Error ? error.message : String(error));
+  });
+
   let shuttingDown = false;
   const shutdown = (signal: string) => {
     if (shuttingDown) return;
@@ -188,7 +232,16 @@ export default async function startServer(port = 8000): Promise<void> {
     logger.info(`收到 ${signal}，正在优雅关闭服务…`);
     stopEntitlementSync();
     runtime.scheduler.stop();
+    const forceExit = setTimeout(() => {
+      logger.warn(`优雅关闭超过 ${SHUTDOWN_TIMEOUT_MS}ms，强制退出`);
+      runtime.close?.();
+      process.exit(1);
+    }, SHUTDOWN_TIMEOUT_MS);
+    forceExit.unref?.();
+    // Idle keep-alive sockets would otherwise delay `close` until the timeout.
+    server.closeIdleConnections?.();
     server.close(() => {
+      clearTimeout(forceExit);
       runtime.close?.();
       process.exit(0);
     });

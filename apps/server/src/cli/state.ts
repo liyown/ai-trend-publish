@@ -1,4 +1,13 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -11,9 +20,15 @@ export interface CliConfig {
   port: number;
 }
 
+export function isValidPort(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65_535;
+}
+
 /** Per-user state directory; override with TRENDPUBLISH_HOME (tests / custom installs). */
 export function stateDir(): string {
-  return process.env.TRENDPUBLISH_HOME?.trim() || path.join(homedir(), ".trendpublish");
+  const override = process.env.TRENDPUBLISH_HOME?.trim();
+  // Always absolute: the daemon inherits this path and must not depend on a caller's cwd.
+  return override ? path.resolve(override) : path.join(homedir(), ".trendpublish");
 }
 
 export function configPath(): string {
@@ -25,8 +40,12 @@ export function readConfig(): CliConfig | null {
   if (!existsSync(file)) return null;
   try {
     const parsed = JSON.parse(readFileSync(file, "utf8")) as Partial<CliConfig>;
-    if (typeof parsed.apiKey !== "string" || !parsed.apiKey) return null;
-    return { apiKey: parsed.apiKey, port: parsed.port ?? CLI_PORT };
+    if (typeof parsed.apiKey !== "string" || !parsed.apiKey.trim()) return null;
+    // A hand-edited or truncated port must not break every command: fall back to the fixed port.
+    return {
+      apiKey: parsed.apiKey.trim(),
+      port: isValidPort(parsed.port) ? parsed.port : CLI_PORT,
+    };
   } catch {
     return null;
   }
@@ -44,9 +63,89 @@ export function initConfig(): CliConfig {
   } catch {
     // Best-effort on platforms/filesystems that ignore POSIX modes.
   }
+  const file = configPath();
   const config: CliConfig = { apiKey: crypto.randomUUID(), port: CLI_PORT };
-  writeFileSync(configPath(), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+  const payload = `${JSON.stringify(config, null, 2)}\n`;
+
+  try {
+    publishConfig(file, payload);
+    return config;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+
+  // Another invocation created the file first: adopt its config once its write is visible. The
+  // generous window matters on filesystems without hard links, where the winner writes in place.
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const raced = readConfig();
+    if (raced) return raced;
+    sleepSync(50);
+  }
+
+  // Unreadable leftover (truncated write, hand edit): keep a copy instead of destroying the only one.
+  const quarantined = quarantineCorruptConfig(file);
+  if (quarantined) {
+    process.stderr.write(
+      `警告：${file} 内容无效，已备份为 ${quarantined}，并重新生成配置（旧 API key 将失效）。\n`,
+    );
+  }
+  try {
+    writeFileSync(file, payload, { flag: "wx", mode: 0o600 });
+    return config;
+  } catch (error) {
+    // Someone published between the quarantine and this write: keep their key.
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    const raced = readConfig();
+    if (raced) return raced;
+    writeFileSync(file, payload, { mode: 0o600 });
+  }
+  try {
+    chmodSync(file, 0o600);
+  } catch {
+    // Best-effort.
+  }
   return config;
+}
+
+/**
+ * Publishes a complete config file without ever exposing a partial one, failing with EEXIST when
+ * another process got there first, so concurrent CLI invocations converge on a single key.
+ */
+function publishConfig(file: string, payload: string): void {
+  const temp = `${file}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temp, payload, { mode: 0o600 });
+    try {
+      linkSync(temp, file);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (code === "EEXIST") throw error;
+      if (!HARD_LINK_UNSUPPORTED.has(code)) throw error;
+      // Filesystem without hard links: an exclusive create still prevents clobbering a winner.
+      writeFileSync(file, payload, { flag: "wx", mode: 0o600 });
+    }
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+const HARD_LINK_UNSUPPORTED = new Set(["EPERM", "ENOSYS", "ENOTSUP", "EOPNOTSUPP"]);
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** Moves an unparseable config aside so a regenerated key never destroys the only copy. */
+function quarantineCorruptConfig(file: string): string | null {
+  if (!existsSync(file)) return null;
+  const backup = `${file}.corrupt-${process.pid}-${Date.now()}`;
+  try {
+    renameSync(file, backup);
+    return backup;
+  } catch {
+    return null;
+  }
 }
 
 /** Loads CLI config into process.env so the existing env-based app config picks it up. */

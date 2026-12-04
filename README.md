@@ -88,7 +88,7 @@ trendpublish open
 执行后自动初始化 `~/.trendpublish`、在后台常驻运行并自动打开浏览器工作台（默认 `http://127.0.0.1:53683/dashboard/`）：
 
 - 需要使用 BecomeOPC 托管微信公众号 Relay：运行 `trendpublish login`；
-- 需要开机自启：运行 `trendpublish service install`（支持 macOS `launchd` / Linux `systemd`）。
+- 需要开机自启：运行 `trendpublish service install`（用户级，无需 sudo；macOS 写入 `launchd` LaunchAgent，Linux 写入 `systemd` 用户单元）。
 
 #### 方式二：Docker 单容器（服务器 / NAS 24/7 运行）
 
@@ -200,9 +200,9 @@ trendpublish init                                            # 初始化 ~/.tren
 trendpublish start                                           # 前台启动服务
 trendpublish open                                            # 打开浏览器并自动登录 Dashboard
 trendpublish login                                           # 登录 BecomeOPC 获取并同步托管 Relay 凭证
-trendpublish doctor                                          # 检查配置与数据库状态
-trendpublish daemon start|stop|restart|status|logs|delete    # pm2 后台常驻管理
-trendpublish service install|uninstall                       # 注册 / 移除系统开机自启
+trendpublish doctor                                          # 检查配置、端口、服务与订阅状态
+trendpublish daemon start|stop|restart|status|logs|delete    # pm2 后台常驻管理（start 幂等，restart 才重启）
+trendpublish service install|uninstall                       # 注册 / 移除开机自启（用户级，无需 sudo）
 
 # 源码开发
 pnpm run dev             # 本地 API 与 Dashboard 开发服务器

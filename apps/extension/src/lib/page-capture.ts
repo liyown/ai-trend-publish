@@ -109,7 +109,11 @@ export async function captureUrlInBackgroundTab(url: string): Promise<ExtensionC
 
 export async function clipActiveTabToServer(
   client: TrendPublishServerClient,
-  knowledgeBaseId?: string,
+  options: {
+    target?: "source" | "knowledge-base";
+    sourceId?: string;
+    knowledgeBaseId?: string;
+  } = {},
 ): Promise<ExtensionClipResponse & { title: string }> {
   const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!activeTab?.id || !activeTab.url || !/^https?:\/\//i.test(activeTab.url)) {
@@ -120,10 +124,12 @@ export async function clipActiveTabToServer(
     url: article.url,
     title: article.title,
     content: article.content,
+    target: options.target ?? (options.knowledgeBaseId ? "knowledge-base" : "source"),
     ...(article.author ? { author: article.author } : {}),
     ...(article.publishedAt ? { publishedAt: article.publishedAt } : {}),
     ...(article.siteName ? { siteName: article.siteName } : {}),
-    ...(knowledgeBaseId ? { knowledgeBaseId } : {}),
+    ...(options.sourceId ? { sourceId: options.sourceId } : {}),
+    ...(options.knowledgeBaseId ? { knowledgeBaseId: options.knowledgeBaseId } : {}),
   });
   return { ...res, title: article.title };
 }

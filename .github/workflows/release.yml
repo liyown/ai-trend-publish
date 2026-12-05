@@ -60,6 +60,8 @@ jobs:
           EXT_ZIP=$(ls apps/extension/.output/*-chrome.zip | head -n 1)
           cp "$EXT_ZIP" "dist/trendpublish-extension-${VERSION}-chrome.zip"
           sha256sum "dist/trendpublish-extension-${VERSION}-chrome.zip" > "dist/trendpublish-extension-${VERSION}-chrome.zip.sha256"
+          cp "$EXT_ZIP" "dist/trendpublish-extension-chrome.zip"
+          sha256sum "dist/trendpublish-extension-chrome.zip" > "dist/trendpublish-extension-chrome.zip.sha256"
 
       - name: Upload Release Assets
         env:
@@ -70,3 +72,5 @@ jobs:
           gh release upload "$VERSION" "dist/trendpublish-${VERSION}.tar.gz.sha256" --clobber
           gh release upload "$VERSION" "dist/trendpublish-extension-${VERSION}-chrome.zip" --clobber
           gh release upload "$VERSION" "dist/trendpublish-extension-${VERSION}-chrome.zip.sha256" --clobber
+          gh release upload "$VERSION" "dist/trendpublish-extension-chrome.zip" --clobber
+          gh release upload "$VERSION" "dist/trendpublish-extension-chrome.zip.sha256" --clobber

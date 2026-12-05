@@ -13,6 +13,7 @@ import type {
   ExtensionPingResponse,
   ExtensionReceiptPayload,
 } from "@trendpublish/contracts";
+import { t } from "../i18n/index.ts";
 import { normalizeServerUrl } from "./storage.ts";
 
 export async function exchangePairingTicket(
@@ -24,10 +25,10 @@ export async function exchangePairingTicket(
   const baseUrl = normalizeServerUrl(serverUrl);
   const cleanTicket = ticket.trim();
   if (!baseUrl) {
-    throw new ServerClientError("缺少 TrendPublish 服务地址");
+    throw new ServerClientError(t("lib.missingServerUrl"));
   }
   if (!cleanTicket) {
-    throw new ServerClientError("缺少一次性配对码");
+    throw new ServerClientError(t("lib.missingTicket"));
   }
   let response: Response;
   try {
@@ -39,11 +40,14 @@ export async function exchangePairingTicket(
     });
   } catch (error) {
     throw new ServerClientError(
-      `无法连接到 TrendPublish 服务（${baseUrl}）：${error instanceof Error ? error.message : String(error)}`,
+      t("lib.cannotReach", {
+        url: baseUrl,
+        reason: error instanceof Error ? error.message : String(error),
+      }),
     );
   }
   if (!response.ok) {
-    let message = `配对换取失败（HTTP ${response.status}）`;
+    let message = t("lib.pairExchangeFailed", { status: response.status });
     try {
       const payload = (await response.json()) as { error?: string };
       if (payload.error) message = payload.error;
@@ -223,10 +227,10 @@ export class TrendPublishServerClient {
 
   private async requestRaw(path: string, init: RequestInit): Promise<Response> {
     if (!this.baseUrl) {
-      throw new ServerClientError("请先填写 TrendPublish 服务地址");
+      throw new ServerClientError(t("lib.enterServerUrl"));
     }
     if (!this.token) {
-      throw new ServerClientError("请先填写配对令牌（Pairing Token）");
+      throw new ServerClientError(t("lib.enterToken"));
     }
     let response: Response;
     const fetcher = this.fetcher;
@@ -240,11 +244,14 @@ export class TrendPublishServerClient {
       });
     } catch (error) {
       throw new ServerClientError(
-        `无法连接到 TrendPublish 服务（${this.baseUrl}）：${error instanceof Error ? error.message : String(error)}`,
+        t("lib.cannotReach", {
+          url: this.baseUrl,
+          reason: error instanceof Error ? error.message : String(error),
+        }),
       );
     }
     if (!response.ok) {
-      let message = `服务返回 HTTP ${response.status}`;
+      let message = t("lib.serverHttpError", { status: response.status });
       try {
         const payload = (await response.json()) as { error?: string };
         if (payload.error) message = payload.error;
@@ -252,7 +259,7 @@ export class TrendPublishServerClient {
         // Ignore non-JSON error bodies.
       }
       if (response.status === 401) {
-        message = `配对验证失败：${message}`;
+        message = t("lib.pairVerifyFailed", { message });
       }
       throw new ServerClientError(message, response.status);
     }

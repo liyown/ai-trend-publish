@@ -1,3 +1,5 @@
+import { t } from "../i18n/index.ts";
+
 const DASHBOARD_SOURCE = "trendpublish-dashboard";
 const EXTENSION_SOURCE = "trendpublish-extension";
 
@@ -79,7 +81,7 @@ export default defineContentScript({
               type: "TP_PAIR_RESULT",
               requestId: data.requestId,
               ok: false,
-              error: "配对来源校验失败，请在 TrendPublish 本地控制台重试",
+              error: t("bg.pairOriginCheckFailed"),
             },
             window.location.origin,
           );

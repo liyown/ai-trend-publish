@@ -1,4 +1,5 @@
 import type { ExtensionPlatformSession } from "@trendpublish/contracts";
+import { t } from "../i18n/index.ts";
 import {
   bytesToBase64,
   executeInTab,
@@ -69,18 +70,18 @@ export function createEditorInjectDriver(spec: EditorPlatformSpec): PlatformDriv
 
     async publish(context: DriverExecutionContext) {
       const fetcher = context.fetcher ?? fetch;
-      context.reportProgress(`校验${spec.meta.shortName}登录态…`, 15);
+      context.reportProgress(t("drv.editor.verify", { platform: spec.meta.shortName }), 15);
       const session = await this.checkSession(fetcher);
       if (!session.loggedIn) {
         throw new PlatformDriverError(
           "NOT_LOGGED_IN",
-          `未检测到${spec.meta.name}登录态，请先在扩展中引导登录或打开平台完成登录`,
+          t("drv.editor.notLoggedIn", { platform: spec.meta.name }),
         );
       }
 
       const files: SerializedFileAsset[] = [];
       if (spec.editor.uploadFiles) {
-        context.reportProgress(`准备${spec.meta.shortName}配图资产…`, 30);
+        context.reportProgress(t("drv.editor.assets", { platform: spec.meta.shortName }), 30);
         const maxImages = spec.editor.maxImages ?? 9;
         for (const asset of context.payload.assets.slice(0, maxImages)) {
           try {
@@ -114,11 +115,11 @@ export function createEditorInjectDriver(spec: EditorPlatformSpec): PlatformDriv
         .join(" ");
       const plainBody = [context.payload.content.trim(), tagsSuffix].filter(Boolean).join("\n\n");
 
-      context.reportProgress(`打开${spec.meta.shortName}创作者编辑器…`, 50);
+      context.reportProgress(t("drv.editor.openEditor", { platform: spec.meta.shortName }), 50);
       const tab = await openAndWaitForTab(spec.meta.editorUrl, { active: false });
       const tabId = tab.id!;
 
-      context.reportProgress(`注入标题与正文至${spec.meta.shortName}…`, 75);
+      context.reportProgress(t("drv.editor.inject", { platform: spec.meta.shortName }), 75);
       const injected = await executeInTab(
         tabId,
         async (input: {
@@ -136,6 +137,7 @@ export function createEditorInjectDriver(spec: EditorPlatformSpec): PlatformDriv
           draftButtonPattern?: string;
           notFoundHint?: string;
           draftOnly: boolean;
+          messages: { loginRedirect: string; titleNotFound: string; bodyNotFound: string };
         }) => {
           const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
           const waitFor = async <T extends Element>(
@@ -157,7 +159,7 @@ export function createEditorInjectDriver(spec: EditorPlatformSpec): PlatformDriv
             input.loginUrlPattern &&
             new RegExp(input.loginUrlPattern, "i").test(window.location.href)
           ) {
-            return { ok: false, code: "NOT_LOGGED_IN", message: "目标平台跳转到了登录页" };
+            return { ok: false, code: "NOT_LOGGED_IN", message: input.messages.loginRedirect };
           }
 
           if (input.tabSwitchText) {
@@ -193,8 +195,7 @@ export function createEditorInjectDriver(spec: EditorPlatformSpec): PlatformDriv
               return {
                 ok: false,
                 code: "EDITOR_NOT_FOUND",
-                message:
-                  input.notFoundHint || "未找到目标平台标题输入框（请确认已登录或页面未改版）",
+                message: input.notFoundHint || input.messages.titleNotFound,
               };
             }
             if (titleEl instanceof HTMLInputElement || titleEl instanceof HTMLTextAreaElement) {
@@ -217,7 +218,7 @@ export function createEditorInjectDriver(spec: EditorPlatformSpec): PlatformDriv
             return {
               ok: false,
               code: "EDITOR_NOT_FOUND",
-              message: input.notFoundHint || "未找到目标平台正文编辑器",
+              message: input.notFoundHint || input.messages.bodyNotFound,
             };
           }
 
@@ -293,6 +294,11 @@ export function createEditorInjectDriver(spec: EditorPlatformSpec): PlatformDriv
             draftButtonPattern: spec.editor.draftButtonPattern,
             notFoundHint: spec.editor.notFoundHint,
             draftOnly: context.draftOnly,
+            messages: {
+              loginRedirect: t("drv.editor.loginRedirect"),
+              titleNotFound: t("drv.editor.titleNotFound"),
+              bodyNotFound: t("drv.editor.bodyNotFound"),
+            },
           },
         ],
       );
@@ -300,16 +306,16 @@ export function createEditorInjectDriver(spec: EditorPlatformSpec): PlatformDriv
       if (!injected.ok) {
         throw new PlatformDriverError(
           (injected.code as "NOT_LOGGED_IN" | "EDITOR_NOT_FOUND") ?? "API_ERROR",
-          injected.message ?? `${spec.meta.name}编辑器注入失败`,
+          injected.message ?? t("drv.editor.injectFailed", { platform: spec.meta.name }),
         );
       }
 
-      context.reportProgress(`已注入${spec.meta.shortName}草稿`, 100);
+      context.reportProgress(t("drv.editor.done", { platform: spec.meta.shortName }), 100);
       return {
         externalId: `${spec.meta.id}-${context.deliveryId.slice(-10)}`,
         url: injected.url || spec.meta.draftBoxUrl,
         stage: "draft",
-        message: `已将内容注入${spec.meta.name}编辑器并触发草稿保存`,
+        message: t("drv.editor.result", { platform: spec.meta.name }),
       };
     },
   };

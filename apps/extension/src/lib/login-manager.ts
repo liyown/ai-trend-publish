@@ -4,6 +4,7 @@ import type {
   ExtensionPlatformSession,
 } from "@trendpublish/contracts";
 import { PlatformDriverError, type PlatformDriver } from "../drivers/types.ts";
+import { t } from "../i18n/index.ts";
 import {
   captureCookiesForDomains,
   clearCookiesForDomains,
@@ -46,14 +47,14 @@ export async function captureCurrentBrowserAccount(
     if (!session.loggedIn) {
       throw new PlatformDriverError(
         "NOT_LOGGED_IN",
-        `当前浏览器尚未登录${driver.meta.name}，请先登录或点击「+ 添加新账号」进行引导登录。`,
+        t("lib.notLoggedIn", { platform: driver.meta.name }),
       );
     }
     const cookies = await captureCookiesForDomains(driver.meta.cookieDomains);
     if (cookies.length === 0) {
       throw new PlatformDriverError(
         "NOT_LOGGED_IN",
-        `未能读取到${driver.meta.name}的会话 Cookie，请确认浏览器已授予扩展访问该站点的权限。`,
+        t("lib.cookiesUnreadable", { platform: driver.meta.name }),
       );
     }
     const saved = await saveVaultSlotCookies({
@@ -193,7 +194,7 @@ export async function verifyVaultAccountSlot(
     platform: driver.meta.id,
     label: session.username || driver.meta.shortName,
     platformUserId: session.platformUserId || session.username || slotId,
-    username: session.username || "已验证",
+    username: session.username || t("lib.verifiedFallback"),
     ...(session.avatarUrl ? { avatarUrl: session.avatarUrl } : {}),
     ...(session.profileUrl ? { profileUrl: session.profileUrl } : {}),
     status: "active",
@@ -211,7 +212,7 @@ export async function startGuidedLogin(options: {
 }): Promise<ExtensionAccountSlot> {
   const { driver, reloginSlotId, label, timeoutMs = 180_000, onStateChange } = options;
   if (currentLoginController) {
-    throw new Error("当前已有正在进行的引导登录流程，请先完成或取消");
+    throw new Error(t("lib.loginInProgress"));
   }
 
   const controller: LoginController = { cancelled: false };
@@ -239,7 +240,7 @@ export async function startGuidedLogin(options: {
         });
         tabId = tab.id;
         if (tabId === undefined) {
-          throw new Error(`无法打开${driver.meta.name}登录标签页`);
+          throw new Error(t("lib.loginTabFailed", { platform: driver.meta.name }));
         }
         controller.tabId = tabId;
         chrome.tabs.onRemoved.addListener(onTabRemoved);
@@ -255,7 +256,7 @@ export async function startGuidedLogin(options: {
         while (Date.now() < deadline) {
           await delay(2000);
           if (controller.cancelled || tabClosed) {
-            throw new Error(`已取消${driver.meta.name}引导登录`);
+            throw new Error(t("lib.loginCancelled", { platform: driver.meta.name }));
           }
           const session = await driver.checkSession();
           if (session.loggedIn) {
@@ -278,7 +279,7 @@ export async function startGuidedLogin(options: {
           }
         }
 
-        throw new Error(`${driver.meta.name}引导登录超时（3 分钟内未检测到登录成功）`);
+        throw new Error(t("lib.loginTimeout", { platform: driver.meta.name }));
       } finally {
         chrome.tabs.onRemoved.removeListener(onTabRemoved);
         onStateChange?.(undefined);

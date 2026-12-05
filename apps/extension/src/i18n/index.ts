@@ -15,11 +15,11 @@ export type Locale = "zh" | "en";
 
 const AREAS = [backgroundMessages, driverMessages, libMessages, panelMessages, settingsMessages];
 
-type ZhCatalog = (typeof backgroundMessages.zh &
+type ZhCatalog = typeof backgroundMessages.zh &
   typeof driverMessages.zh &
   typeof libMessages.zh &
   typeof panelMessages.zh &
-  typeof settingsMessages.zh);
+  typeof settingsMessages.zh;
 export type MessageKey = keyof ZhCatalog & string;
 
 const CATALOG: Record<Locale, Record<string, string>> = {
@@ -71,3 +71,10 @@ export function t(key: MessageKey, params?: MessageParams): string {
 
 /** Raw catalogs, for the parity test. */
 export const MESSAGE_CATALOGS = CATALOG;
+
+/** Keeps `<html lang>` in line with the UI language (screen readers, font selection). */
+export function applyDocumentLanguage(): void {
+  if (typeof document !== "undefined") {
+    document.documentElement.lang = getIntlLocale();
+  }
+}

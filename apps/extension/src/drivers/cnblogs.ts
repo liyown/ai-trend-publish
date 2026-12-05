@@ -1,19 +1,28 @@
 import { ExtensionPlatformId, type ExtensionPlatformSession } from "@trendpublish/contracts";
+import { t } from "../i18n/index.ts";
 import { PlatformDriverError, type DriverExecutionContext, type PlatformDriver } from "./types.ts";
 
 export const cnblogsDriver: PlatformDriver = {
   meta: {
     id: ExtensionPlatformId.Cnblogs,
-    name: "博客园",
-    shortName: "博客园",
+    get name() {
+      return t("drv.cnblogs.name");
+    },
+    get shortName() {
+      return t("drv.cnblogs.shortName");
+    },
     category: "tech",
     engine: "web-api",
-    engineLabel: "Web API 直写",
+    get engineLabel() {
+      return t("drv.engine.webApi");
+    },
     loginUrl: "https://account.cnblogs.com/signin",
     draftBoxUrl: "https://i.cnblogs.com/posts",
     editorUrl: "https://i.cnblogs.com/posts/edit",
     cookieDomains: ["cnblogs.com"],
-    description: "复用本机博客园登录态，原生写入 Markdown 随笔草稿至博客园后台。",
+    get description() {
+      return t("drv.cnblogs.description");
+    },
     accentColor: "#2B7DE9",
   },
 
@@ -59,10 +68,10 @@ export const cnblogsDriver: PlatformDriver = {
 
   async publish(context: DriverExecutionContext) {
     const fetcher = context.fetcher ?? fetch;
-    context.reportProgress("校验博客园登录态…", 15);
+    context.reportProgress(t("drv.cnblogs.verify"), 15);
     const session = await this.checkSession(fetcher);
     if (!session.loggedIn) {
-      throw new PlatformDriverError("NOT_LOGGED_IN", "未检测到博客园登录态，请先登录 cnblogs.com");
+      throw new PlatformDriverError("NOT_LOGGED_IN", t("drv.cnblogs.notLoggedIn"));
     }
 
     let markdown = context.payload.markdown ?? context.payload.content;
@@ -72,7 +81,7 @@ export const cnblogsDriver: PlatformDriver = {
       }
     }
 
-    context.reportProgress("保存博客园 Markdown 草稿…", 75);
+    context.reportProgress(t("drv.cnblogs.saveDraft"), 75);
     const response = await fetcher("https://i.cnblogs.com/api/posts", {
       method: "POST",
       credentials: "include",
@@ -99,22 +108,25 @@ export const cnblogsDriver: PlatformDriver = {
     });
 
     if (response.status === 401 || response.status === 403) {
-      throw new PlatformDriverError("NOT_LOGGED_IN", "博客园登录态已失效，请重新登录");
+      throw new PlatformDriverError("NOT_LOGGED_IN", t("drv.cnblogs.sessionExpired"));
     }
     if (!response.ok) {
-      throw new PlatformDriverError("API_ERROR", `博客园保存草稿失败（HTTP ${response.status}）`);
+      throw new PlatformDriverError(
+        "API_ERROR",
+        t("drv.cnblogs.saveHttp", { status: response.status }),
+      );
     }
 
     const result = (await response.json()) as { id?: number | string; url?: string };
     const postId = result.id ? String(result.id) : `cnblogs-${context.deliveryId.slice(-8)}`;
-    context.reportProgress("已写入博客园草稿箱", 100);
+    context.reportProgress(t("drv.cnblogs.done"), 100);
     return {
       externalId: postId,
       url: result.id
         ? `https://i.cnblogs.com/posts/edit;postId=${result.id}`
         : this.meta.draftBoxUrl,
       stage: "draft",
-      message: "已写入博客园随笔草稿箱",
+      message: t("drv.cnblogs.result"),
     };
   },
 };

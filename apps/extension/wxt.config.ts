@@ -9,10 +9,11 @@ export default defineConfig({
     plugins: [tailwindcss()],
   }),
   manifest: {
-    name: "TrendPublish Companion",
-    short_name: "TrendPublish",
-    description:
-      "TrendPublish 官方发布伴侣：本地加密多账号隔离保险库，一键将内容同步至 20+ 主流内容与技术平台草稿箱。",
+    // Strings live in src/public/_locales/{en,zh_CN}/messages.json; English is the fallback.
+    default_locale: "en",
+    name: "__MSG_extName__",
+    short_name: "__MSG_extShortName__",
+    description: "__MSG_extDescription__",
     permissions: [
       "storage",
       "cookies",
@@ -51,7 +52,7 @@ export default defineConfig({
     ],
     optional_host_permissions: ["https://*/*", "http://*/*"],
     action: {
-      default_title: "TrendPublish 发布伴侣",
+      default_title: "__MSG_extActionTitle__",
     },
     icons: {
       16: "icon/16.png",

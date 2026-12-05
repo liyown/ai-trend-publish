@@ -43,17 +43,18 @@ import {
   formatRelativeTime,
 } from "../../components/ui.tsx";
 import { useExtensionState } from "../../hooks/use-extension-state.ts";
+import { t, type MessageKey } from "../../i18n/index.ts";
 import { ensureActiveTabOriginPermission } from "../../lib/permissions.ts";
 
 type PanelTab = "queue" | "platforms" | "history" | "settings";
 type PlatformFilter = "all" | "ready" | PlatformCategory;
 
-const PLATFORM_FILTER_TABS: ReadonlyArray<{ id: PlatformFilter; label: string }> = [
-  { id: "all", label: "全部" },
-  { id: "ready", label: "已就绪" },
-  { id: "content", label: "内容大站" },
-  { id: "tech", label: "技术社区" },
-  { id: "global", label: "垂类与海外" },
+const PLATFORM_FILTER_TABS: ReadonlyArray<{ id: PlatformFilter; labelKey: MessageKey }> = [
+  { id: "all", labelKey: "sp.filter.all" },
+  { id: "ready", labelKey: "sp.filter.ready" },
+  { id: "content", labelKey: "sp.filter.content" },
+  { id: "tech", labelKey: "sp.filter.tech" },
+  { id: "global", labelKey: "sp.filter.global" },
 ];
 
 export function SidepanelApp() {
@@ -123,7 +124,7 @@ export function SidepanelApp() {
     state.setBannerNotice(null);
     const permission = await ensureActiveTabOriginPermission();
     if (!permission.ok) {
-      state.setBannerError(permission.error ?? "未获得当前页面剪藏权限");
+      state.setBannerError(permission.error ?? t("sp.clip.noPermission"));
       return;
     }
     await state.clipCurrentPage({ target: "source" });
@@ -144,19 +145,23 @@ export function SidepanelApp() {
                 {state.runtime.connected ? (
                   <Badge tone="success">
                     <Wifi className="size-3" />
-                    已连接
+                    {t("sp.connected")}
                   </Badge>
                 ) : (
                   <Badge tone={isConfigured ? "warning" : "neutral"}>
                     <WifiOff className="size-3" />
-                    {isConfigured ? "离线" : "未配对"}
+                    {isConfigured ? t("sp.offline") : t("sp.notPaired")}
                   </Badge>
                 )}
               </div>
               <p className="truncate text-[11px] tabular-nums text-[var(--muted)]">
                 {state.runtime.nodeName
-                  ? `${state.runtime.nodeName} · ${totalSlotsCount} 账号 · ${formatRelativeTime(state.runtime.lastSyncedAt)}`
-                  : "官方多平台发布伴侣"}
+                  ? t(totalSlotsCount === 1 ? "sp.subtitle.node.one" : "sp.subtitle.node.other", {
+                      node: state.runtime.nodeName,
+                      count: totalSlotsCount,
+                      time: formatRelativeTime(state.runtime.lastSyncedAt),
+                    })
+                  : t("sp.subtitle.default")}
               </p>
             </div>
           </div>
@@ -166,8 +171,8 @@ export function SidepanelApp() {
                 variant="ghost"
                 size="sm"
                 className="w-7 px-0"
-                aria-label="剪藏当前网页"
-                title="一键剪藏当前浏览网页推入 TrendPublish 数据源"
+                aria-label={t("sp.clip.aria")}
+                title={t("sp.clip.title")}
                 disabled={state.busyAction === "clip-page"}
                 onClick={() => void handleClipCurrentPage()}
               >
@@ -179,8 +184,8 @@ export function SidepanelApp() {
                 variant="ghost"
                 size="sm"
                 className="w-7 px-0"
-                aria-label="打开控制台"
-                title="打开 TrendPublish 控制台"
+                aria-label={t("sp.dashboard.aria")}
+                title={t("sp.dashboard.title")}
                 onClick={() => openExternal(`${state.settings.serverUrl}/dashboard`)}
               >
                 <ExternalLink className="size-3.5" />
@@ -196,7 +201,7 @@ export function SidepanelApp() {
               <RefreshCw
                 className={cn("size-3.5", state.busyAction === "sync" && "animate-spin")}
               />
-              同步
+              {t("sp.sync")}
             </Button>
           </div>
         </div>
@@ -205,20 +210,25 @@ export function SidepanelApp() {
         <div className="px-3 pb-2.5">
           <nav
             role="tablist"
-            aria-label="发布伴侣导航"
+            aria-label={t("sp.nav")}
             className="grid grid-cols-4 gap-0.5 rounded-[9px] bg-[rgba(17,24,39,0.055)] p-[3px] shadow-[inset_0_0.5px_1.5px_rgba(17,24,39,0.06)]"
           >
             {(
               [
-                { id: "queue", label: "队列", count: pendingCount, icon: Send },
+                { id: "queue", label: t("sp.tab.queue"), count: pendingCount, icon: Send },
                 {
                   id: "platforms",
-                  label: "平台",
+                  label: t("sp.tab.platforms"),
                   count: `${readyPlatformCount}/${PLATFORM_META_LIST.length}`,
                   icon: Layers,
                 },
-                { id: "history", label: "历史", count: state.history.length, icon: History },
-                { id: "settings", label: "设置", icon: Settings },
+                {
+                  id: "history",
+                  label: t("sp.tab.history"),
+                  count: state.history.length,
+                  icon: History,
+                },
+                { id: "settings", label: t("sp.tab.settings"), icon: Settings },
               ] as const
             ).map((item) => {
               const Icon = item.icon;
@@ -231,7 +241,7 @@ export function SidepanelApp() {
                   aria-selected={active}
                   onClick={() => setTab(item.id)}
                   className={cn(
-                    "relative flex h-[30px] cursor-pointer items-center justify-center gap-1 rounded-[6.5px] text-xs font-medium transition-[background-color,color,box-shadow,transform] duration-150 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.975]",
+                    "relative flex h-[30px] min-w-0 cursor-pointer items-center justify-center gap-1 rounded-[6.5px] px-1 text-[11px] font-medium transition-[background-color,color,box-shadow,transform] duration-150 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.975]",
                     active
                       ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-[0_1px_2.5px_rgba(17,24,39,0.10),0_0.5px_1px_rgba(17,24,39,0.06)]"
                       : "text-[var(--muted-strong)] hover:text-[var(--ink)]",
@@ -258,16 +268,18 @@ export function SidepanelApp() {
             <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-[var(--accent-strong)]">
               <KeyRound className="size-3.5 shrink-0 animate-pulse" />
               <span className="truncate">
-                等待 {activeLoginMeta?.name ?? state.runtime.activeLogin.platform} 扫码登录…
+                {t("sp.login.waiting", {
+                  name: activeLoginMeta?.name ?? state.runtime.activeLogin.platform,
+                })}
               </span>
             </div>
             <Button variant="ghost" size="sm" onClick={() => void state.cancelLogin()}>
               <X className="size-3" />
-              取消
+              {t("sp.login.cancel")}
             </Button>
           </div>
           <p className="mt-0.5 text-[11px] leading-4 text-[var(--accent-strong)]">
-            请在弹出的登录标签页中完成登录。成功后会自动加密存入本机保险库，并立即还原你原本的主浏览器会话。
+            {t("sp.login.hint")}
           </p>
         </div>
       ) : null}
@@ -277,7 +289,7 @@ export function SidepanelApp() {
         <div className="border-b border-[var(--accent-border)] bg-[var(--accent-bg)] px-3.5 py-2.5">
           <div className="flex items-center justify-between gap-2 text-xs">
             <strong className="truncate font-semibold text-[var(--accent-strong)]">
-              正在同步：{state.runtime.activeExecution.title}
+              {t("sp.exec.syncing", { title: state.runtime.activeExecution.title })}
             </strong>
             <span className="shrink-0 font-mono text-[11px] text-[var(--accent-strong)]">
               {state.runtime.activeExecution.progress}%
@@ -337,18 +349,18 @@ export function SidepanelApp() {
           <div className="grid gap-3">
             {!isConfigured ? (
               <EmptyBlock
-                title="先完成服务端配对"
-                description="在 TrendPublish 本地控制台点「一键配对浏览器扩展」即可自动完成配对；也可到「设置」页粘贴 60 秒配对码或手动填写配对令牌。"
+                title={t("sp.queue.pair.title")}
+                description={t("sp.queue.pair.desc")}
                 action={
                   <Button variant="primary" size="sm" onClick={() => setTab("settings")}>
-                    前往配对设置
+                    {t("sp.queue.pair.action")}
                   </Button>
                 }
               />
             ) : pendingCount === 0 && totalSlotsCount === 0 ? (
               <EmptyBlock
-                title="已配对成功，下一步导入已登录平台"
-                description="点击下方按钮即可快速预筛当前浏览器已登录的 20 个内容平台，加密存入本机 AES-GCM-256 保险库并自动绑定至工作台。"
+                title={t("sp.queue.import.title")}
+                description={t("sp.queue.import.desc")}
                 action={
                   <div className="flex flex-wrap justify-center gap-1.5">
                     <Button
@@ -359,19 +371,19 @@ export function SidepanelApp() {
                     >
                       <Sparkles className="size-3.5" />
                       {state.busyAction === "scan-import"
-                        ? "正在扫描并导入…"
-                        : "一键导入已登录平台"}
+                        ? t("sp.queue.import.scanning")
+                        : t("sp.queue.import.action")}
                     </Button>
                     <Button variant="secondary" size="sm" onClick={() => setTab("platforms")}>
-                      查看全部 20 平台
+                      {t("sp.queue.import.viewAll")}
                     </Button>
                   </div>
                 }
               />
             ) : pendingCount === 0 ? (
               <EmptyBlock
-                title="当前没有待同步任务"
-                description="在 TrendPublish 中向知乎、掘金、小红书、B站、公众号网页版等 20 个扩展渠道发布后，任务会自动出现在这里。"
+                title={t("sp.queue.empty.title")}
+                description={t("sp.queue.empty.desc")}
                 action={
                   <Button
                     variant="secondary"
@@ -380,7 +392,7 @@ export function SidepanelApp() {
                     onClick={() => void state.syncNow()}
                   >
                     <RefreshCw className="size-3.5" />
-                    刷新队列
+                    {t("sp.queue.empty.refresh")}
                   </Button>
                 }
               />
@@ -388,7 +400,7 @@ export function SidepanelApp() {
               <>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-[var(--muted-strong)]">
-                    待同步到草稿箱（{pendingCount}）
+                    {t("sp.queue.pendingTitle", { count: pendingCount })}
                   </span>
                   <Button
                     variant="primary"
@@ -399,7 +411,7 @@ export function SidepanelApp() {
                     onClick={() => void state.runAllPending()}
                   >
                     <Play className="size-3.5" />
-                    全部推入草稿箱
+                    {t("sp.queue.runAll")}
                   </Button>
                 </div>
                 <div className="grid gap-2.5">
@@ -432,11 +444,12 @@ export function SidepanelApp() {
                 <ShieldCheck className="mt-0.5 size-4 shrink-0 text-[var(--success)]" />
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-medium text-[var(--ink)]">
-                    本地加密账号保险库 · {totalSlotsCount} 个隔离账号
+                    {t(totalSlotsCount === 1 ? "sp.vault.title.one" : "sp.vault.title.other", {
+                      count: totalSlotsCount,
+                    })}
                   </div>
                   <p className="mt-0.5 text-[10px] leading-4 text-[var(--muted)]">
-                    Cookie 仅以 AES-GCM-256
-                    加密存在本机，绝不上传服务端；发布前强制校验账号身份防串号。
+                    {t("sp.vault.desc")}
                   </p>
                 </div>
               </div>
@@ -453,8 +466,8 @@ export function SidepanelApp() {
                 >
                   <Sparkles className="size-3.5" />
                   {state.busyAction === "scan-import"
-                    ? "正在扫描并加密导入…"
-                    : "一键导入全部已登录平台"}
+                    ? t("sp.vault.scanning")
+                    : t("sp.vault.importAll")}
                 </Button>
                 <Button
                   variant="secondary"
@@ -465,7 +478,7 @@ export function SidepanelApp() {
                   <RefreshCw
                     className={cn("size-3.5", state.busyAction === "check-all" && "animate-spin")}
                   />
-                  仅检测
+                  {t("sp.vault.checkOnly")}
                 </Button>
               </div>
             </div>
@@ -478,7 +491,7 @@ export function SidepanelApp() {
                   type="search"
                   value={platformQuery}
                   onChange={(e) => setPlatformQuery(e.target.value)}
-                  placeholder="搜索 20 个平台（如：知乎、B站、公众号、Medium）"
+                  placeholder={t("sp.search.placeholder")}
                   className="h-8.5 w-full rounded-[8px] border border-[rgba(17,24,39,0.12)] bg-[var(--surface)] pr-3 pl-8 text-xs text-[var(--ink)] shadow-[0_1px_1.5px_rgba(17,24,39,0.025)] outline-none transition-[border-color,box-shadow] duration-150 placeholder:text-[var(--muted)] hover:border-[rgba(17,24,39,0.22)] focus:border-[rgba(17,24,39,0.42)] focus:ring-[3px] focus:ring-[rgba(17,24,39,0.07)]"
                 />
               </div>
@@ -497,7 +510,7 @@ export function SidepanelApp() {
                           : "border border-[rgba(17,24,39,0.10)] bg-[var(--surface)] text-[var(--muted-strong)] shadow-[0_1px_1.5px_rgba(17,24,39,0.025)] hover:border-[rgba(17,24,39,0.18)] hover:text-[var(--ink)]",
                       )}
                     >
-                      {filter.label}
+                      {t(filter.labelKey)}
                     </button>
                   );
                 })}
@@ -507,8 +520,8 @@ export function SidepanelApp() {
             {/* Platform List */}
             {filteredPlatforms.length === 0 ? (
               <EmptyBlock
-                title="没有匹配的平台"
-                description="换个关键词，或切回「全部」查看全部 20 个已支持的发布平台。"
+                title={t("sp.search.empty.title")}
+                description={t("sp.search.empty.desc")}
               />
             ) : (
               <div className="divide-y divide-[rgba(17,24,39,0.065)] overflow-hidden rounded-[12px] border border-[rgba(17,24,39,0.08)] bg-[var(--surface)] shadow-[0_1px_2px_rgba(17,24,39,0.04)]">
@@ -538,18 +551,18 @@ export function SidepanelApp() {
           <div className="grid gap-3">
             {state.history.length === 0 ? (
               <EmptyBlock
-                title="暂无同步历史"
-                description="完成草稿同步后，这里会保留最近 100 条执行记录与直达草稿箱链接。"
+                title={t("sp.history.empty.title")}
+                description={t("sp.history.empty.desc")}
               />
             ) : (
               <>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-[var(--muted-strong)]">
-                    最近记录（{state.history.length}）
+                    {t("sp.history.recent", { count: state.history.length })}
                   </span>
                   <Button variant="ghost" size="sm" onClick={() => void state.clearHistory()}>
                     <Trash2 className="size-3.5" />
-                    清空
+                    {t("sp.history.clear")}
                   </Button>
                 </div>
                 <div className="divide-y divide-[rgba(17,24,39,0.065)] overflow-hidden rounded-[12px] border border-[rgba(17,24,39,0.08)] bg-[var(--surface)] shadow-[0_1px_2px_rgba(17,24,39,0.04)]">
@@ -572,10 +585,12 @@ export function SidepanelApp() {
                             <div className="mt-1 flex flex-wrap items-center gap-1.5">
                               <Badge>{meta?.shortName ?? item.channel}</Badge>
                               <Badge tone={item.status === "succeeded" ? "success" : "danger"}>
-                                {item.status === "succeeded" ? "草稿已写入" : "同步失败"}
+                                {item.status === "succeeded"
+                                  ? t("sp.history.written")
+                                  : t("sp.history.failed")}
                               </Badge>
                               {item.errorCode === "ACCOUNT_MISMATCH" ? (
-                                <Badge tone="warning">防串号拦截</Badge>
+                                <Badge tone="warning">{t("sp.history.mismatch")}</Badge>
                               ) : null}
                               <span className="flex items-center gap-0.5 text-[10px] text-[var(--muted)]">
                                 <Clock className="size-2.5" />
@@ -591,7 +606,7 @@ export function SidepanelApp() {
                               onClick={() => openExternal(item.url!)}
                             >
                               <ExternalLink className="size-3" />
-                              打开
+                              {t("sp.history.open")}
                             </Button>
                           ) : null}
                         </div>
@@ -674,9 +689,17 @@ function PlatformVaultCard({
             />
             <strong className="text-xs font-semibold text-[var(--ink)]">{platform.name}</strong>
             <Badge tone={session?.loggedIn ? "success" : "neutral"}>
-              {session?.loggedIn ? `主会话 · ${session.username}` : "主会话未登录"}
+              {session?.loggedIn
+                ? t("sp.platform.sessionOn", { username: session.username ?? "" })
+                : t("sp.platform.sessionOff")}
             </Badge>
-            {slots.length > 0 ? <Badge tone="accent">{slots.length} 隔离账号</Badge> : null}
+            {slots.length > 0 ? (
+              <Badge tone="accent">
+                {t(slots.length === 1 ? "sp.platform.slots.one" : "sp.platform.slots.other", {
+                  count: slots.length,
+                })}
+              </Badge>
+            ) : null}
           </div>
           <p className="mt-1 text-[11px] leading-4 text-[var(--muted)]">
             {platform.engineLabel} · {platform.description}
@@ -702,13 +725,14 @@ function PlatformVaultCard({
                       {slot.label ?? slot.username}
                     </span>
                     <Badge tone={slot.status === "active" ? "success" : "warning"}>
-                      {slot.status === "active" ? "有效" : "已过期"}
+                      {slot.status === "active" ? t("sp.slot.active") : t("sp.slot.expired")}
                     </Badge>
                   </div>
                   <div className="mt-0.5 truncate text-[10px] text-[var(--muted)]">
                     {slot.username}
                     {slot.platformUserId ? ` · ID:${slot.platformUserId.slice(0, 12)}` : ""}
-                    {" · "}校验于 {formatRelativeTime(slot.lastVerifiedAt)}
+                    {" · "}
+                    {t("sp.slot.verifiedAt", { time: formatRelativeTime(slot.lastVerifiedAt) })}
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
@@ -726,12 +750,12 @@ function PlatformVaultCard({
                     disabled={relogging || loginActive}
                     onClick={() => onReloginSlot(slot.slotId)}
                   >
-                    重登
+                    {t("sp.slot.relogin")}
                   </Button>
                   <Button
                     variant="ghost"
                     size="sm"
-                    title="移除槽位"
+                    title={t("sp.slot.remove")}
                     onClick={() => onDeleteSlot(slot.slotId)}
                   >
                     <Trash2 className="size-3" />
@@ -744,11 +768,7 @@ function PlatformVaultCard({
           {platform.highRiskMultiAccount && slots.length > 1 ? (
             <div className="flex items-start gap-1.5 rounded bg-[var(--warning-bg)] px-2 py-1.5 text-[10px] leading-4 text-[var(--warning)]">
               <AlertTriangle className="mt-0.5 size-3 shrink-0" />
-              <span>
-                {platform.shortName}
-                属于高风控平台：已启用发前账号 ID 防串号校验；若进行大规模矩阵运营，建议配合独立
-                Chrome Profile 配对多扩展节点以彻底隔离浏览器指纹。
-              </span>
+              <span>{t("sp.platform.highRisk", { name: platform.shortName })}</span>
             </div>
           ) : null}
         </div>
@@ -757,12 +777,12 @@ function PlatformVaultCard({
       {/* Actions */}
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <span className="text-[10px] text-[var(--muted)]">
-          检测于 {formatRelativeTime(session?.checkedAt)}
+          {t("sp.platform.checkedAt", { time: formatRelativeTime(session?.checkedAt) })}
         </span>
         <div className="flex flex-wrap items-center gap-1">
           <Button variant="ghost" size="sm" disabled={checking} onClick={onCheck}>
             <RefreshCw className={cn("size-3", checking && "animate-spin")} />
-            检测
+            {t("sp.platform.check")}
           </Button>
           {session?.loggedIn ? (
             <Button
@@ -772,7 +792,7 @@ function PlatformVaultCard({
               onClick={onCaptureCurrent}
             >
               <UserPlus className="size-3" />
-              导入当前
+              {t("sp.platform.importCurrent")}
             </Button>
           ) : null}
           <Button
@@ -782,7 +802,7 @@ function PlatformVaultCard({
             onClick={onStartAdd}
           >
             <Plus className="size-3" />
-            添加账号
+            {t("sp.platform.addAccount")}
           </Button>
           <Button
             variant="ghost"
@@ -792,7 +812,7 @@ function PlatformVaultCard({
             }
           >
             <ExternalLink className="size-3" />
-            {session?.loggedIn ? "草稿箱" : "官网"}
+            {session?.loggedIn ? t("sp.platform.draftBox") : t("sp.platform.website")}
           </Button>
         </div>
       </div>
@@ -825,7 +845,9 @@ function DeliveryCard({
               style={{ backgroundColor: meta?.accentColor ?? "#111827" }}
             />
             <Badge>{meta?.name ?? delivery.channel}</Badge>
-            <Badge tone="accent">{delivery.payload.draftOnly ? "草稿优先" : "发布"}</Badge>
+            <Badge tone="accent">
+              {delivery.payload.draftOnly ? t("sp.delivery.draftFirst") : t("sp.delivery.publish")}
+            </Badge>
             {targetAccount?.username || targetAccount?.slotId ? (
               <Badge tone="success">
                 <UserCheck className="size-2.5" />
@@ -833,7 +855,14 @@ function DeliveryCard({
               </Badge>
             ) : null}
             {delivery.payload.assets.length > 0 ? (
-              <Badge tone="neutral">{delivery.payload.assets.length} 张图</Badge>
+              <Badge tone="neutral">
+                {t(
+                  delivery.payload.assets.length === 1
+                    ? "sp.delivery.images.one"
+                    : "sp.delivery.images.other",
+                  { count: delivery.payload.assets.length },
+                )}
+              </Badge>
             ) : null}
           </div>
           <h3 className="mt-1.5 text-xs font-semibold leading-5 text-[var(--ink)]">
@@ -856,11 +885,11 @@ function DeliveryCard({
       <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] pt-2">
         <Button variant="ghost" size="sm" onClick={onToggleExpand}>
           {expanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-          {expanded ? "收起预览" : "预览正文"}
+          {expanded ? t("sp.delivery.hidePreview") : t("sp.delivery.showPreview")}
         </Button>
         <Button variant="primary" size="sm" disabled={busy} onClick={onRun}>
           <Send className="size-3" />
-          同步到草稿箱
+          {t("sp.delivery.sync")}
         </Button>
       </div>
     </article>

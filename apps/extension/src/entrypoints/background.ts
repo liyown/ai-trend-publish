@@ -6,6 +6,7 @@ import {
   type ExtensionPlatformSession,
 } from "@trendpublish/contracts";
 import { getPlatformDriver, PLATFORM_DRIVERS, PlatformDriverError } from "../drivers/index.ts";
+import { t } from "../i18n/index.ts";
 import { installPlatformDnrRules } from "../lib/dnr.ts";
 import {
   batchImportLoggedInAccounts,
@@ -139,7 +140,10 @@ async function handleCommand(command: BackgroundCommand): Promise<BackgroundResp
         ok: true,
         settings,
         runtime,
-        message: `已完成一键配对：${exchanged.nodeName}（服务端 v${exchanged.serverVersion}）`,
+        message: t("bg.pairedOneClick", {
+          nodeName: exchanged.nodeName,
+          serverVersion: exchanged.serverVersion,
+        }),
       };
     }
 
@@ -151,7 +155,11 @@ async function handleCommand(command: BackgroundCommand): Promise<BackgroundResp
       const ping = await client.ping();
       return {
         ok: true,
-        message: `连接成功：${ping.nodeName}（服务端 v${ping.serverVersion}，当前待发 ${ping.pendingCount} 条）`,
+        message: t("bg.connectionOk", {
+          nodeName: ping.nodeName,
+          serverVersion: ping.serverVersion,
+          pendingCount: ping.pendingCount,
+        }),
       };
     }
 
@@ -230,12 +238,14 @@ async function handleCommand(command: BackgroundCommand): Promise<BackgroundResp
       const runtime = await getRuntimeState();
       const summary =
         batch.imported.length > 0
-          ? `已加密导入 ${batch.imported.length} 个已登录平台至本机保险库${boundCount > 0 ? `，并在工作台自动绑定 ${boundCount} 个发布账号` : ""}`
+          ? boundCount > 0
+            ? t("bg.importedAndBound", { imported: batch.imported.length, bound: boundCount })
+            : t("bg.imported", { imported: batch.imported.length })
           : boundCount > 0
-            ? `保险库已有 ${allSlots.length} 个账号，已在工作台自动补全绑定 ${boundCount} 个发布账号`
+            ? t("bg.vaultBound", { total: allSlots.length, bound: boundCount })
             : batch.skipped > 0
-              ? `扫描完成：已登录的 ${batch.skipped} 个平台均已在保险库中`
-              : "扫描完成：当前浏览器未检测到已登录的创作者平台，请先登录目标平台或点击「+ 添加账号」";
+              ? t("bg.scanAllInVault", { skipped: batch.skipped })
+              : t("bg.scanNoneFound");
       return {
         ok: true,
         runtime,
@@ -265,7 +275,7 @@ async function handleCommand(command: BackgroundCommand): Promise<BackgroundResp
     case "CAPTURE_CURRENT_ACCOUNT": {
       const driver = getPlatformDriver(command.platform);
       if (!driver) {
-        return { ok: false, error: `不支持的平台：${command.platform}` };
+        return { ok: false, error: t("bg.unsupportedPlatform", { platform: command.platform }) };
       }
       const account = await captureCurrentBrowserAccount(driver, command.label);
       await refreshVaultSlotsInRuntime();
@@ -275,7 +285,10 @@ async function handleCommand(command: BackgroundCommand): Promise<BackgroundResp
         ok: true,
         account,
         runtime,
-        message: `已加密导入${driver.meta.shortName}账号「${account.username}」至本机隔离保险库`,
+        message: t("bg.accountCaptured", {
+          platform: driver.meta.shortName,
+          username: account.username,
+        }),
       };
     }
 
@@ -283,7 +296,7 @@ async function handleCommand(command: BackgroundCommand): Promise<BackgroundResp
     case "START_RELOGIN_ACCOUNT": {
       const driver = getPlatformDriver(command.platform);
       if (!driver) {
-        return { ok: false, error: `不支持的平台：${command.platform}` };
+        return { ok: false, error: t("bg.unsupportedPlatform", { platform: command.platform }) };
       }
       const account = await startGuidedLogin({
         driver,
@@ -303,7 +316,10 @@ async function handleCommand(command: BackgroundCommand): Promise<BackgroundResp
         ok: true,
         account,
         runtime,
-        message: `已完成${driver.meta.shortName}账号「${account.username}」登录并加密存入保险库，主浏览器会话已还原`,
+        message: t("bg.guidedLoginDone", {
+          platform: driver.meta.shortName,
+          username: account.username,
+        }),
       };
     }
 
@@ -314,13 +330,13 @@ async function handleCommand(command: BackgroundCommand): Promise<BackgroundResp
         activeLogin: undefined,
       }));
       const runtime = await getRuntimeState();
-      return { ok: true, runtime, message: "已取消引导登录" };
+      return { ok: true, runtime, message: t("bg.guidedLoginCancelled") };
     }
 
     case "VERIFY_ACCOUNT_SLOT": {
       const driver = getPlatformDriver(command.platform);
       if (!driver) {
-        return { ok: false, error: `不支持的平台：${command.platform}` };
+        return { ok: false, error: t("bg.unsupportedPlatform", { platform: command.platform }) };
       }
       try {
         const verified = await verifyVaultAccountSlot(driver, command.slotId);
@@ -331,7 +347,7 @@ async function handleCommand(command: BackgroundCommand): Promise<BackgroundResp
           ok: true,
           account: verified,
           runtime,
-          message: `账号「${verified.username}」登录态有效，已自动续期快照`,
+          message: t("bg.slotVerified", { username: verified.username }),
         };
       } catch (error) {
         await refreshVaultSlotsInRuntime();
@@ -344,7 +360,7 @@ async function handleCommand(command: BackgroundCommand): Promise<BackgroundResp
       await refreshVaultSlotsInRuntime();
       await syncWithServer({ allowAutoRun: false });
       const runtime = await getRuntimeState();
-      return { ok: true, runtime, message: "已从本机保险库移除该账号槽位" };
+      return { ok: true, runtime, message: t("bg.slotRemoved") };
     }
 
     case "CLIP_CURRENT_PAGE": {
@@ -362,8 +378,14 @@ async function handleCommand(command: BackgroundCommand): Promise<BackgroundResp
         ok: true,
         message:
           clipped.target === "source"
-            ? `已剪藏《${clipped.title}》推入数据源「${clipped.sourceName}」，下次定时任务将自动消费`
-            : `已剪藏《${clipped.title}》至知识库「${clipped.knowledgeBaseName}」`,
+            ? t("bg.clippedToSource", {
+                title: clipped.title,
+                sourceName: clipped.sourceName ?? "",
+              })
+            : t("bg.clippedToKb", {
+                title: clipped.title,
+                knowledgeBaseName: clipped.knowledgeBaseName ?? "",
+              }),
       };
     }
   }
@@ -486,7 +508,7 @@ async function runAllPendingDeliveries(): Promise<void> {
 
 async function executeDeliveryById(deliveryId: string): Promise<void> {
   if (executionInFlight) {
-    throw new Error("当前已有同步任务正在执行，请稍候完成");
+    throw new Error(t("bg.syncInFlight"));
   }
   const state = await getRuntimeState();
   let delivery = state.pendingDeliveries.find((item) => item.id === deliveryId);
@@ -500,7 +522,7 @@ async function executeDeliveryById(deliveryId: string): Promise<void> {
     delivery = refreshed.find((item) => item.id === deliveryId);
   }
   if (!delivery) {
-    throw new Error("未找到对应的待发任务（可能已完成或被取消）");
+    throw new Error(t("bg.deliveryNotFound"));
   }
   await executeDelivery(delivery);
 }
@@ -532,9 +554,12 @@ async function executeDelivery(delivery: ExtensionDeliveryRecord): Promise<void>
 
   try {
     if (!driver) {
-      throw new PlatformDriverError("UNKNOWN", `扩展暂不支持渠道：${delivery.channel}`);
+      throw new PlatformDriverError(
+        "UNKNOWN",
+        t("bg.unsupportedChannel", { channel: delivery.channel }),
+      );
     }
-    reportProgress("签收服务端任务…", 5);
+    reportProgress(t("bg.progressClaim"), 5);
     const claimed = await client.claimDelivery(delivery.id);
 
     const result = await withIsolatedAccountSlot({
@@ -550,7 +575,7 @@ async function executeDelivery(delivery: ExtensionDeliveryRecord): Promise<void>
           async loadAsset(assetId) {
             const assetMeta = claimed.payload.assets.find((item) => item.id === assetId);
             if (!assetMeta) {
-              throw new PlatformDriverError("ASSET_ERROR", `未找到资产 ${assetId}`);
+              throw new PlatformDriverError("ASSET_ERROR", t("bg.assetNotFound", { assetId }));
             }
             const fetched = await client.fetchAsset(claimed.id, assetId);
             return {
@@ -562,7 +587,7 @@ async function executeDelivery(delivery: ExtensionDeliveryRecord): Promise<void>
         }),
     });
 
-    reportProgress("回传发布回执…", 95);
+    reportProgress(t("bg.progressReceipt"), 95);
     await client.submitReceipt(claimed.id, {
       status: "succeeded",
       externalId: result.externalId,
@@ -586,7 +611,10 @@ async function executeDelivery(delivery: ExtensionDeliveryRecord): Promise<void>
     });
 
     if (settings.desktopNotifications) {
-      notifyUser(`${driver.meta.name}同步成功`, `《${claimed.payload.title}》${result.message}`);
+      notifyUser(
+        t("bg.notifySuccessTitle", { platform: driver.meta.name }),
+        t("bg.notifySuccessBody", { title: claimed.payload.title, message: result.message }),
+      );
     }
   } catch (error) {
     const errorCode = error instanceof PlatformDriverError ? error.code : "UNKNOWN";
@@ -613,8 +641,8 @@ async function executeDelivery(delivery: ExtensionDeliveryRecord): Promise<void>
     });
     if (settings.desktopNotifications) {
       notifyUser(
-        `${driver?.meta.name ?? delivery.channel}同步失败`,
-        `《${delivery.payload.title}》：${message}`,
+        t("bg.notifyFailureTitle", { platform: driver?.meta.name ?? delivery.channel }),
+        t("bg.notifyFailureBody", { title: delivery.payload.title, message }),
       );
     }
   } finally {

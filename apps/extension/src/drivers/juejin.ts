@@ -1,19 +1,28 @@
 import { ExtensionPlatformId, type ExtensionPlatformSession } from "@trendpublish/contracts";
+import { t } from "../i18n/index.ts";
 import { PlatformDriverError, type DriverExecutionContext, type PlatformDriver } from "./types.ts";
 
 export const juejinDriver: PlatformDriver = {
   meta: {
     id: ExtensionPlatformId.Juejin,
-    name: "稀土掘金",
-    shortName: "掘金",
+    get name() {
+      return t("drv.juejin.name");
+    },
+    get shortName() {
+      return t("drv.juejin.shortName");
+    },
     category: "tech",
     engine: "web-api",
-    engineLabel: "Web API 直写",
+    get engineLabel() {
+      return t("drv.engine.webApi");
+    },
     loginUrl: "https://juejin.cn/login",
     draftBoxUrl: "https://juejin.cn/creator/content/article/drafts",
     editorUrl: "https://juejin.cn/editor/drafts/new",
     cookieDomains: ["juejin.cn"],
-    description: "复用本机掘金登录态，原生写入 Markdown 与配图至掘金草稿箱。",
+    get description() {
+      return t("drv.juejin.description");
+    },
     accentColor: "#1E80FF",
   },
 
@@ -56,10 +65,10 @@ export const juejinDriver: PlatformDriver = {
 
   async publish(context: DriverExecutionContext) {
     const fetcher = context.fetcher ?? fetch;
-    context.reportProgress("校验掘金登录态…", 15);
+    context.reportProgress(t("drv.juejin.verify"), 15);
     const session = await this.checkSession(fetcher);
     if (!session.loggedIn) {
-      throw new PlatformDriverError("NOT_LOGGED_IN", "未检测到掘金登录状态，请先在浏览器登录掘金");
+      throw new PlatformDriverError("NOT_LOGGED_IN", t("drv.juejin.notLoggedIn"));
     }
 
     let markdown = context.payload.markdown ?? context.payload.content;
@@ -68,7 +77,7 @@ export const juejinDriver: PlatformDriver = {
     const imageAssets = context.payload.assets;
     for (const [index, asset] of imageAssets.entries()) {
       context.reportProgress(
-        `上传图片 (${index + 1}/${imageAssets.length})…`,
+        t("drv.juejin.upload", { current: index + 1, total: imageAssets.length }),
         25 + Math.round(((index + 1) / Math.max(1, imageAssets.length)) * 35),
       );
       let uploadedUrl = asset.sourceUrl ?? "";
@@ -104,7 +113,7 @@ export const juejinDriver: PlatformDriver = {
       }
     }
 
-    context.reportProgress("创建掘金草稿…", 75);
+    context.reportProgress(t("drv.juejin.createDraft"), 75);
     const createRes = await fetcher("https://api.juejin.cn/content_api/v1/article_draft/create", {
       method: "POST",
       credentials: "include",
@@ -127,7 +136,10 @@ export const juejinDriver: PlatformDriver = {
     });
 
     if (!createRes.ok) {
-      throw new PlatformDriverError("API_ERROR", `掘金草稿接口返回 HTTP ${createRes.status}`);
+      throw new PlatformDriverError(
+        "API_ERROR",
+        t("drv.juejin.draftHttp", { status: createRes.status }),
+      );
     }
 
     const createJson = (await createRes.json()) as {
@@ -138,17 +150,17 @@ export const juejinDriver: PlatformDriver = {
     if (createJson.err_no !== 0 || !createJson.data?.id) {
       throw new PlatformDriverError(
         createJson.err_no === 403 ? "NOT_LOGGED_IN" : "API_ERROR",
-        createJson.err_msg || "掘金未返回草稿 ID",
+        createJson.err_msg || t("drv.juejin.noDraftId"),
       );
     }
 
     const draftId = createJson.data.id;
-    context.reportProgress("已写入掘金草稿箱", 100);
+    context.reportProgress(t("drv.juejin.done"), 100);
     return {
       externalId: draftId,
       url: `https://juejin.cn/editor/drafts/${draftId}`,
       stage: "draft",
-      message: "已写入掘金草稿箱，可在编辑器中核对分类与标签后发布",
+      message: t("drv.juejin.result"),
     };
   },
 };

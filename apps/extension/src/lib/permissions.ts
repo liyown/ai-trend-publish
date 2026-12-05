@@ -1,10 +1,12 @@
+import { t } from "../i18n/index.ts";
+
 export interface OriginPermissionResult {
   ok: boolean;
   originPattern?: string;
   error?: string;
 }
 
-export function getExtensionVersion(fallback = "1.1.0"): string {
+export function getExtensionVersion(fallback = "1.2.0"): string {
   try {
     const version = chrome.runtime?.getManifest?.()?.version?.trim();
     return version || fallback;
@@ -35,7 +37,7 @@ export async function ensureOriginPermissionForUrl(
   if (!originPattern) {
     return {
       ok: false,
-      error: "仅支持剪藏 http:// 或 https:// 网页，请先切换到目标网页标签页",
+      error: t("lib.onlyHttpClip"),
     };
   }
   if (!permissionsApi?.contains || !permissionsApi?.request) {
@@ -51,7 +53,7 @@ export async function ensureOriginPermissionForUrl(
       return {
         ok: false,
         originPattern,
-        error: "未授予当前网页访问权限，已取消剪藏（点击剪藏并允许权限后即可提取正文）",
+        error: t("lib.permissionDenied"),
       };
     }
     return { ok: true, originPattern };
@@ -59,7 +61,9 @@ export async function ensureOriginPermissionForUrl(
     return {
       ok: false,
       originPattern,
-      error: `申请网页访问权限失败：${error instanceof Error ? error.message : String(error)}`,
+      error: t("lib.permissionRequestFailed", {
+        reason: error instanceof Error ? error.message : String(error),
+      }),
     };
   }
 }
@@ -91,7 +95,7 @@ export async function ensureActiveTabOriginPermission(
   if (!activeTab?.url) {
     return {
       ok: false,
-      error: "请先切换到需要剪藏的网页标签页（仅支持 http/https 页面）",
+      error: t("lib.switchToHttpTab"),
     };
   }
   return await ensureOriginPermissionForUrl(activeTab.url, permissionsApi);

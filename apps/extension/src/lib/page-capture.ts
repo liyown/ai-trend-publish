@@ -1,4 +1,5 @@
 import type { ExtensionCaptureResult, ExtensionClipResponse } from "@trendpublish/contracts";
+import { queryActiveTab } from "./permissions.ts";
 import type { TrendPublishServerClient } from "./server-client.ts";
 import { executeInTab, openAndWaitForTab } from "./tab-injector.ts";
 
@@ -67,8 +68,70 @@ export async function extractArticleFromTab(tabId: number): Promise<ExtensionCap
     )) {
       noise.remove();
     }
-    const content = (clone.innerText || clone.textContent || "")
+
+    // Detached clones lose CSS layout so `clone.innerText` falls back to `textContent`
+    // (gluing minified paragraphs together and preserving raw HTML indentation).
+    // Walk semantic block boundaries directly to produce clean paragraph breaks everywhere.
+    const BLOCK_TAGS = new Set([
+      "ADDRESS",
+      "ARTICLE",
+      "ASIDE",
+      "BLOCKQUOTE",
+      "DD",
+      "DETAILS",
+      "DIV",
+      "DL",
+      "DT",
+      "FIGCAPTION",
+      "FIGURE",
+      "H1",
+      "H2",
+      "H3",
+      "H4",
+      "H5",
+      "H6",
+      "HR",
+      "LI",
+      "MAIN",
+      "OL",
+      "P",
+      "PRE",
+      "SECTION",
+      "TABLE",
+      "TR",
+      "UL",
+    ]);
+    const chunks: string[] = [];
+    const walk = (node: Node, insidePre: boolean): void => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const raw = node.nodeValue ?? "";
+        if (!raw) return;
+        chunks.push(insidePre ? raw : raw.replace(/\s+/g, " "));
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      const el = node as HTMLElement;
+      const tag = el.tagName;
+      if (tag === "BR") {
+        chunks.push("\n");
+        return;
+      }
+      const isBlock = BLOCK_TAGS.has(tag);
+      const isPre = insidePre || tag === "PRE";
+      if (isBlock) chunks.push("\n\n");
+      for (const child of el.childNodes) {
+        walk(child, isPre);
+      }
+      if (isBlock) chunks.push("\n\n");
+    };
+    walk(clone, false);
+
+    const content = chunks
+      .join("")
       .replace(/\r\n/g, "\n")
+      .split("\n")
+      .map((line) => line.trim())
+      .join("\n")
       .replace(/\n{3,}/g, "\n\n")
       .trim()
       .slice(0, 150_000);
@@ -115,7 +178,7 @@ export async function clipActiveTabToServer(
     knowledgeBaseId?: string;
   } = {},
 ): Promise<ExtensionClipResponse & { title: string }> {
-  const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const activeTab = await queryActiveTab();
   if (!activeTab?.id || !activeTab.url || !/^https?:\/\//i.test(activeTab.url)) {
     throw new Error("请先切换到需要剪藏的网页标签页（仅支持 http/https 页面）");
   }

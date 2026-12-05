@@ -1,4 +1,6 @@
 import type {
+  ExtensionAutoBindResponse,
+  ExtensionAutoBindSlotInput,
   ExtensionCaptureRecord,
   ExtensionCaptureResultPayload,
   ExtensionClipPayload,
@@ -7,10 +9,51 @@ import type {
   ExtensionDeliveryRecord,
   ExtensionHeartbeatPayload,
   ExtensionNodeStatus,
+  ExtensionPairExchangeResponse,
   ExtensionPingResponse,
   ExtensionReceiptPayload,
 } from "@trendpublish/contracts";
 import { normalizeServerUrl } from "./storage.ts";
+
+export async function exchangePairingTicket(
+  serverUrl: string,
+  ticket: string,
+  fetcher: typeof fetch = fetch,
+  signal?: AbortSignal,
+): Promise<ExtensionPairExchangeResponse> {
+  const baseUrl = normalizeServerUrl(serverUrl);
+  const cleanTicket = ticket.trim();
+  if (!baseUrl) {
+    throw new ServerClientError("缺少 TrendPublish 服务地址");
+  }
+  if (!cleanTicket) {
+    throw new ServerClientError("缺少一次性配对码");
+  }
+  let response: Response;
+  try {
+    response = await fetcher(`${baseUrl}/api/executors/pair/exchange`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ticket: cleanTicket }),
+      signal,
+    });
+  } catch (error) {
+    throw new ServerClientError(
+      `无法连接到 TrendPublish 服务（${baseUrl}）：${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (!response.ok) {
+    let message = `配对换取失败（HTTP ${response.status}）`;
+    try {
+      const payload = (await response.json()) as { error?: string };
+      if (payload.error) message = payload.error;
+    } catch {
+      // Ignore non-JSON error bodies.
+    }
+    throw new ServerClientError(message, response.status);
+  }
+  return (await response.json()) as ExtensionPairExchangeResponse;
+}
 
 export class ServerClientError extends Error {
   constructor(
@@ -36,7 +79,8 @@ export class TrendPublishServerClient {
   constructor(options: ServerClientOptions) {
     this.baseUrl = normalizeServerUrl(options.serverUrl);
     this.token = options.pairingToken.trim();
-    this.fetcher = options.fetcher ?? fetch;
+    // Never invoke native fetch as a method on `this` (causes Illegal invocation in MV3 Service Workers).
+    this.fetcher = options.fetcher ?? ((input, init) => globalThis.fetch(input, init));
   }
 
   async ping(signal?: AbortSignal): Promise<ExtensionPingResponse> {
@@ -155,6 +199,17 @@ export class TrendPublishServerClient {
     });
   }
 
+  async autoBindAccounts(
+    slots: ExtensionAutoBindSlotInput[],
+    signal?: AbortSignal,
+  ): Promise<ExtensionAutoBindResponse> {
+    return await this.requestJson<ExtensionAutoBindResponse>("/api/executors/auto-bind", {
+      method: "POST",
+      body: JSON.stringify({ slots }),
+      signal,
+    });
+  }
+
   private async requestJson<T>(path: string, init: RequestInit): Promise<T> {
     const response = await this.requestRaw(path, {
       ...init,
@@ -174,8 +229,9 @@ export class TrendPublishServerClient {
       throw new ServerClientError("请先填写配对令牌（Pairing Token）");
     }
     let response: Response;
+    const fetcher = this.fetcher;
     try {
-      response = await this.fetcher(`${this.baseUrl}${path}`, {
+      response = await fetcher(`${this.baseUrl}${path}`, {
         ...init,
         headers: {
           Authorization: `Bearer ${this.token}`,

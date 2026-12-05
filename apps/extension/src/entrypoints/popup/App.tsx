@@ -1,7 +1,10 @@
-import { PanelRightOpen, RefreshCw, Settings, Wifi, WifiOff } from "lucide-react";
+import { BookOpen, PanelRightOpen, RefreshCw, Settings, Wifi, WifiOff } from "lucide-react";
 import { PLATFORM_META_LIST } from "../../drivers/index.ts";
 import { Badge, BrandMark, Button, cn } from "../../components/ui.tsx";
 import { useExtensionState } from "../../hooks/use-extension-state.ts";
+import { getExtensionVersion } from "../../lib/permissions.ts";
+
+const EXTENSION_DOCS_URL = "https://becomeopc.com/trendpublish/zh/docs/browser-extension";
 
 export function PopupApp() {
   const state = useExtensionState();
@@ -29,9 +32,14 @@ export function PopupApp() {
         <div className="flex items-center gap-2">
           <BrandMark />
           <div>
-            <strong className="block text-xs font-semibold">TrendPublish Companion</strong>
+            <strong className="block text-xs font-semibold">
+              TrendPublish Companion{" "}
+              <span className="font-mono text-[10px] font-normal text-[var(--muted)]">
+                v{getExtensionVersion()}
+              </span>
+            </strong>
             <span className="text-[11px] text-[var(--muted)]">
-              {state.runtime.nodeName ?? "官方浏览器发布伴侣"}
+              {state.runtime.nodeName ?? "本地工作台点「一键配对」即可自动连接"}
             </span>
           </div>
         </div>
@@ -41,19 +49,23 @@ export function PopupApp() {
         </Badge>
       </div>
 
-      <div className="grid grid-cols-3 gap-2 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-2.5 text-center">
+      <div className="grid grid-cols-3 gap-2 rounded-[12px] border border-[rgba(17,24,39,0.08)] bg-[var(--surface)] p-2.5 text-center shadow-[0_1px_2px_rgba(17,24,39,0.04)]">
         <div>
-          <span className="block text-base font-semibold text-[var(--ink)]">{pendingCount}</span>
+          <span className="block text-base font-semibold tabular-nums text-[var(--ink)]">
+            {pendingCount}
+          </span>
           <span className="text-[10px] text-[var(--muted)]">待同步草稿</span>
         </div>
-        <div className="border-l border-[var(--border)]">
-          <span className="block text-base font-semibold text-[var(--ink)]">
+        <div className="border-l border-[rgba(17,24,39,0.08)]">
+          <span className="block text-base font-semibold tabular-nums text-[var(--ink)]">
             {readyCount}/{PLATFORM_META_LIST.length}
           </span>
           <span className="text-[10px] text-[var(--muted)]">已就绪平台</span>
         </div>
-        <div className="border-l border-[var(--border)]">
-          <span className="block text-base font-semibold text-[var(--ink)]">{vaultSlotCount}</span>
+        <div className="border-l border-[rgba(17,24,39,0.08)]">
+          <span className="block text-base font-semibold tabular-nums text-[var(--ink)]">
+            {vaultSlotCount}
+          </span>
           <span className="text-[10px] text-[var(--muted)]">隔离账号</span>
         </div>
       </div>
@@ -82,6 +94,14 @@ export function PopupApp() {
             配对设置
           </Button>
         </div>
+        <button
+          type="button"
+          onClick={() => void chrome.tabs.create({ url: EXTENSION_DOCS_URL })}
+          className="flex items-center justify-center gap-1 pt-0.5 text-[11px] text-[var(--muted)] hover:text-[var(--ink)]"
+        >
+          <BookOpen className="size-3" />
+          使用文档与多账号隔离教程
+        </button>
       </div>
     </div>
   );

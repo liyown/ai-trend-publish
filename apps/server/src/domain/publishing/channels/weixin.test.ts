@@ -1,12 +1,40 @@
+import { randomBytes } from "node:crypto";
+import sharp from "sharp";
 import { expect, test } from "vitest";
-import type { ContentPackage } from "#article";
-import { ConnectorError, type ChatClient, type WeixinClient } from "#connectors";
-import { MemoryTaskStore, TaskNeedsAttentionError, TaskRunner } from "#runtime";
+import { WorkspaceKind } from "@trendpublish/contracts";
+import {
+  computeContentAssetChecksum,
+  computeContentPackageChecksum,
+  type ContentPackage,
+} from "#article";
+import {
+  ConnectorError,
+  HttpResponse,
+  createStandaloneConnectorClients,
+  weixinOfficialAccountConnector,
+  weixinRelayConnector,
+  type ChatClient,
+  type HttpTransport,
+  type WeixinClient,
+} from "#connectors";
+import { MemoryJobStore, MemoryTaskStore, TaskNeedsAttentionError, TaskRunner } from "#runtime";
+import { createWorkspaceEntity, MemoryWorkspaceRepository } from "#workspace";
 import type { ChannelAccount, PreparedPublication, PublicationDestination } from "../domain.ts";
+import { ChannelRegistry } from "../profile.ts";
+import { PublicationRunner } from "../publication-runner.ts";
+import { PublishingApplication } from "../publishing-application.ts";
 import { FetchPublicationAssetLoader, WeixinChannelAdapter } from "./weixin.ts";
 import { WeixinArticlePreparationAgent } from "./weixin-preparation-agent.ts";
 import { WEIXIN_LAYOUT_SPEC_EXAMPLE } from "./weixin-layout/index.ts";
 import { MemoryObjectStorage, parseObjectStorageUri } from "#storage";
+import { WEIXIN_ARTICLE_PROFILE, WEIXIN_CHANNEL_DEFINITION } from "./weixin-profile.ts";
+
+const sampleImage = await sharp({
+  create: { width: 40, height: 20, channels: 3, background: "orange" },
+})
+  .jpeg()
+  .toBuffer();
+const sampleImageChecksum = await computeContentAssetChecksum(sampleImage);
 
 test("weixin preparation agent exposes only mode-specific tools", () => {
   const agent = new WeixinArticlePreparationAgent({
@@ -63,6 +91,226 @@ test("weixin adapter checkpoints uploads and draft creation independently", asyn
   expect(calls.content).toBe(1);
   expect(calls.draft).toBe(1);
 });
+
+test.each(["direct", "relay"] as const)(
+  "weixin %s uploads optimized AI and collected images, creates a draft, and reuses AI assets on retry",
+  async (mode) => {
+    const raw = { width: 900, height: 600, channels: 3 as const };
+    const noise = randomBytes(raw.width * raw.height * raw.channels);
+    const aiCover = await sharp(noise, { raw }).webp({ lossless: true }).toBuffer();
+    const collectedBody = await sharp(noise, { raw }).png().toBuffer();
+    expect(aiCover.byteLength).toBeGreaterThan(500 * 1024);
+    expect(collectedBody.byteLength).toBeGreaterThan(1024 * 1024);
+    const coverChecksum = await computeContentAssetChecksum(aiCover);
+    const bodyChecksum = await computeContentAssetChecksum(collectedBody);
+    const bodyUrl = "https://cdn.example.com/collected.png";
+    const uploadedUrl = "https://mmbiz.qpic.cn/content.jpg";
+    let bodyFetches = 0;
+    let imageCalls = 0;
+    let coverUploads = 0;
+    let bodyUploads = 0;
+    let drafts = 0;
+
+    const transport: HttpTransport = {
+      async send(request) {
+        const path = new URL(request.url).pathname;
+        if (path === "/cgi-bin/token") {
+          return jsonResponse({ access_token: "mock-token", expires_in: 7200 });
+        }
+        if (path === "/cgi-bin/draft/add" || path === "/api/weixin/publish") {
+          drafts += 1;
+          const body = JSON.parse(request.body as string);
+          const article = mode === "direct" ? body.articles[0] : body.payload;
+          expect(article.content).toContain(uploadedUrl);
+          expect(article.content).not.toContain("asset://");
+          expect(mode === "direct" ? article.thumb_media_id : article.coverMediaId).toBe(
+            "cover-media",
+          );
+          return mode === "direct"
+            ? jsonResponse({ media_id: "draft-media" })
+            : jsonResponse({
+                success: true,
+                data: { mediaId: "draft-media", coverMediaId: "cover-media" },
+              });
+        }
+
+        const cover =
+          path === "/cgi-bin/material/add_material" || path === "/api/weixin/upload-image";
+        if (cover) coverUploads += 1;
+        else {
+          expect(path).toBe(
+            mode === "direct" ? "/cgi-bin/media/uploadimg" : "/api/weixin/upload-content-image",
+          );
+          bodyUploads += 1;
+        }
+        const limit = (cover ? 500 : 800) * 1024;
+        if (mode === "direct") {
+          const file = (request.body as FormData).get("media");
+          expect(file).toBeInstanceOf(File);
+          const image = file as File;
+          expect(image.name).toMatch(/\.jpg$/);
+          expect(image.type).toBe("image/jpeg");
+          expect(image.size).toBeLessThanOrEqual(limit);
+          expect(await sharp(await image.bytes()).metadata()).toMatchObject({ format: "jpeg" });
+          return jsonResponse(cover ? { media_id: "cover-media" } : { url: uploadedUrl });
+        }
+
+        const { payload } = JSON.parse(request.body as string);
+        const bytes = Buffer.from(payload.imageBufferBase64, "base64");
+        const receivedChecksum = await computeContentAssetChecksum(bytes);
+        expect(payload).toMatchObject({ mimeType: "image/jpeg", checksum: receivedChecksum });
+        expect(payload.filename).toMatch(/\.jpg$/);
+        expect(payload.imageUrl).toBeUndefined();
+        expect(receivedChecksum).not.toBe(cover ? coverChecksum : bodyChecksum);
+        expect(bytes.byteLength).toBeLessThanOrEqual(limit);
+        expect(await sharp(bytes).metadata()).toMatchObject({ format: "jpeg" });
+        return jsonResponse({
+          success: true,
+          data: {
+            ...(cover ? { mediaId: "cover-media" } : { url: uploadedUrl }),
+            receivedChecksum,
+          },
+        });
+      },
+    };
+    const credentials = { appId: "wx-app", appSecret: "wx-secret" };
+    const weixin =
+      mode === "direct"
+        ? createStandaloneConnectorClients(weixinOfficialAccountConnector, {
+            id: "direct",
+            settings: {},
+            credentials,
+            transport,
+          }).weixin!
+        : createStandaloneConnectorClients(weixinRelayConnector, {
+            id: "relay",
+            settings: { relayUrl: "https://relay.example.com" },
+            credentials: { ...credentials, relayToken: "mock-relay-token" },
+            transport,
+          }).weixin!;
+    const objects = new MemoryObjectStorage();
+    const workspace = new MemoryWorkspaceRepository();
+    const tasks = new MemoryTaskStore();
+    const jobs = new MemoryJobStore();
+    const adapter = new WeixinChannelAdapter({
+      resolveClient: async () => weixin,
+      objectStorage: objects,
+      assetLoader: new FetchPublicationAssetLoader({
+        objects,
+        fetcher: async (input) => {
+          expect(input).toBe(bodyUrl);
+          bodyFetches += 1;
+          if (bodyFetches === 1) return new Response(null, { status: 503 });
+          return new Response(new Uint8Array(collectedBody), {
+            headers: { "content-type": "application/octet-stream" },
+          });
+        },
+      }),
+    });
+    const channels = new ChannelRegistry([
+      {
+        definition: WEIXIN_CHANNEL_DEFINITION,
+        profiles: [WEIXIN_ARTICLE_PROFILE],
+        adapters: [adapter],
+      },
+    ]);
+    const { checksum: _checksum, ...templatePackage } = contentPackage();
+    const articlePayload: Omit<ContentPackage, "checksum"> = {
+      ...templatePackage,
+      document: { ...templatePackage.document, coverAssetId: undefined },
+      assets: [
+        {
+          ...templatePackage.assets[1]!,
+          source: { uri: bodyUrl },
+          mimeType: "image/png",
+          checksum: bodyChecksum,
+        },
+      ],
+    };
+    const article = {
+      ...articlePayload,
+      checksum: await computeContentPackageChecksum(articlePayload),
+    };
+    await workspace.save(
+      WorkspaceKind.ContentPackage,
+      createWorkspaceEntity({
+        id: article.id,
+        jobId: article.origin.jobId,
+        planId: article.origin.planId,
+        contentPackage: article,
+      }),
+    );
+    const account = channelAccount();
+    await workspace.save(
+      WorkspaceKind.ChannelAccount,
+      createWorkspaceEntity({
+        ...account,
+        connectorId: WEIXIN_CHANNEL_DEFINITION.id,
+        enabled: true,
+        settings: {},
+      }),
+    );
+    const app = new PublishingApplication({
+      workspace,
+      jobs,
+      tasks,
+      publishing: new PublicationRunner(channels, {
+        now: fixedNow,
+        resolveModel: async () => channelModel(true),
+        resolveImage: async () => ({
+          async generate() {
+            imageCalls += 1;
+            return { images: [{ base64: aiCover.toString("base64"), mimeType: "image/webp" }] };
+          },
+        }),
+      }),
+      now: fixedNow,
+    });
+    const input = {
+      packageId: article.id,
+      destinations: [{ accountId: account.id, publicationType: "article" }],
+    };
+    const firstJob = await app.publish(input);
+    expect(firstJob.status).toBe("failed");
+    expect(drafts).toBe(0);
+    expect(coverUploads).toBe(1);
+    expect(bodyUploads).toBe(0);
+    expect(imageCalls).toBe(1);
+
+    const retryJob = await app.createPublishJob(input, { parentJobId: firstJob.id });
+    const completed = await app.resume(retryJob.id);
+    const publication = await workspace.get(
+      WorkspaceKind.Publication,
+      completed.output!.publicationId,
+    );
+    expect(publication?.batch.destinations[0]).toMatchObject({
+      status: "succeeded",
+      receipt: { externalId: "draft-media", metadata: { stage: "draft" } },
+    });
+    expect(completed.status).toBe("succeeded");
+    expect({ drafts, coverUploads, bodyUploads, imageCalls }).toEqual({
+      drafts: 1,
+      coverUploads: 2,
+      bodyUploads: 1,
+      imageCalls: 1,
+    });
+    const original = await objects.get(`assets/${coverChecksum}.webp`);
+    expect(original?.contentType).toBe("image/webp");
+    expect(await computeContentAssetChecksum(original!.body)).toBe(coverChecksum);
+    expect(
+      (await workspace.get(WorkspaceKind.ContentPackage, article.id))?.contentPackage.assets[0],
+    ).toMatchObject({ checksum: bodyChecksum, source: { uri: bodyUrl } });
+  },
+  30_000,
+);
+
+function jsonResponse(body: unknown): HttpResponse {
+  return new HttpResponse(
+    200,
+    new Headers({ "content-type": "application/json" }),
+    new TextEncoder().encode(JSON.stringify(body)),
+  );
+}
 
 test("weixin ReAct creates its required cover inside the publication session", async () => {
   let modelCalls = 0;
@@ -280,7 +528,7 @@ function adapterWithClient(weixin: WeixinClient): WeixinChannelAdapter {
     assetLoader: {
       async load(asset) {
         return {
-          bytes: new TextEncoder().encode(asset.id),
+          bytes: sampleImage,
           mimeType: "image/jpeg",
           filename: `${asset.id}.jpg`,
         };
@@ -290,9 +538,24 @@ function adapterWithClient(weixin: WeixinClient): WeixinChannelAdapter {
   });
 }
 
-function channelModel(): ChatClient {
+function channelModel(generateCover = false): ChatClient {
   return {
     async complete(input) {
+      const coverObservation = input.messages.find(
+        (message) => message.role === "tool" && message.toolCallId === "create-cover",
+      );
+      if (generateCover && !coverObservation) {
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: "create-cover",
+              name: "create_cover_asset",
+              arguments: JSON.stringify({ prompt: "文章封面", alt: "封面" }),
+            },
+          ],
+        };
+      }
       const renderObservation = input.messages.find(
         (message) => message.role === "tool" && message.toolCallId === "checkpoint-html",
       );
@@ -324,7 +587,9 @@ function channelModel(): ChatClient {
               title: "标题",
               digest: "摘要",
               renderId: renderResult.result?.renderId,
-              coverAssetId: "cover",
+              coverAssetId: coverObservation
+                ? JSON.parse(coverObservation.content ?? "{}").result.assetId
+                : "cover",
             }),
           },
         ],
@@ -412,13 +677,13 @@ function contentPackage(): ContentPackage {
         id: "cover",
         mediaType: "image",
         source: { uri: "memory://cover" },
-        checksum: "3fa405a8301ace34d11cf44a816080b8f0e49a48fbd048b8aef1543a8c58bdb6",
+        checksum: sampleImageChecksum,
       },
       {
         id: "body-image",
         mediaType: "image",
         source: { uri: "memory://body-image" },
-        checksum: "2e9fbfd6839f18eb205674e5ed7573f63bd1f8ee6f2ece807a2651e048c02d6b",
+        checksum: sampleImageChecksum,
       },
     ],
     materials: [],

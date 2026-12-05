@@ -241,6 +241,9 @@ export class PublishingApplication {
           return await toPublishingDestination(selection, account);
         }),
       );
+      const parent = job.parentJobId ? await this.options.jobs.get(job.parentJobId) : null;
+      // Automation also has parent jobs. Only an explicit publication retry can reuse preparation.
+      const retryOfJobId = parent?.type === JobType.PublishContent ? parent.id : undefined;
       const batch = await this.options.publishing.publish(
         {
           contentPackage: storedPackage.contentPackage,
@@ -248,6 +251,7 @@ export class PublishingApplication {
           accounts: resolvedAccounts.map(toPublishingAccount),
         },
         this.taskRunner.forJob(job.id),
+        retryOfJobId,
       );
       const publication = await savePublicationRecord(
         this.options.workspace,

@@ -1,4 +1,5 @@
 import {
+  ChannelId,
   PublicationBatchStatus,
   PublicationTargetStatus,
   type WritingStyle,
@@ -56,7 +57,11 @@ export class PublicationRunner {
     );
   }
 
-  async publish(request: PublicationRequest, task: TaskContext): Promise<PublicationBatchResult> {
+  async publish(
+    request: PublicationRequest,
+    task: TaskContext,
+    retryOfJobId?: string,
+  ): Promise<PublicationBatchResult> {
     if (!(await verifyContentPackageChecksum(request.contentPackage))) {
       throw new Error(`内容包 ${request.contentPackage.id} 完整性校验失败`);
     }
@@ -117,6 +122,7 @@ export class PublicationRunner {
           model,
           image,
           task.scope(`destination:${destination.id}`),
+          retryOfJobId,
         );
       },
     );
@@ -137,6 +143,7 @@ export class PublicationRunner {
     model: ChatClient | undefined,
     image: ImageClient | undefined,
     task: TaskContext,
+    retryOfJobId?: string,
   ): Promise<DestinationPublicationResult> {
     // 台账中已有成功回执（含人工核销补录）时直接复用，杜绝跨请求重复发布同一目的地。
     const existingReceipt = await this.options.lookupReceipt?.(
@@ -195,6 +202,8 @@ export class PublicationRunner {
         {
           id: "prepare",
           version: adapter.version,
+          reuseFromJobId:
+            adapter.channel === ChannelId.WeixinOfficialAccount ? retryOfJobId : undefined,
           input: {
             packageChecksum: request.contentPackage.checksum,
             ...(resolvedStyle

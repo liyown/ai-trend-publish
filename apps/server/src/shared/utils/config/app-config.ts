@@ -37,6 +37,11 @@ function boolEnv(name: string): boolean | undefined {
   return v === undefined || v === "" ? undefined : v === "true";
 }
 
+function numberEnv(name: string): number | undefined {
+  const value = process.env[name]?.trim();
+  return value ? Number(value) : undefined;
+}
+
 function readEnvConfig(): TrendPublishConfig {
   return {
     server: {
@@ -46,6 +51,11 @@ function readEnvConfig(): TrendPublishConfig {
     },
     database: {
       sqlitePath: process.env.TRENDPUBLISH_SQLITE_PATH || undefined,
+    },
+    weixinImages: {
+      contentTargetKb: numberEnv("TRENDPUBLISH_WEIXIN_CONTENT_IMAGE_TARGET_KB"),
+      coverTargetKb: numberEnv("TRENDPUBLISH_WEIXIN_COVER_IMAGE_TARGET_KB"),
+      quality: numberEnv("TRENDPUBLISH_WEIXIN_IMAGE_QUALITY"),
     },
     objectStorage: {
       mode: (process.env.TRENDPUBLISH_OBJECT_STORAGE as "local" | "s3") || undefined,

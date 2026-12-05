@@ -228,7 +228,7 @@ const retryDestination = factory.createHandlers(
       throw new HttpError("该目的地存在未确认外部副作用，不能自动重试", 409);
     }
     const sourceJobs = await Promise.all(session.jobIds.map((id) => runtime.jobs.get(id)));
-    const source = sourceJobs.find((job) => job?.type === JobType.PublishContent) as
+    const source = sourceJobs.findLast((job) => job?.type === JobType.PublishContent) as
       | JobRecord<PublishContentInput>
       | undefined;
     const selection = source?.input.destinations.find(
@@ -273,7 +273,7 @@ const reconcileDestination = factory.createHandlers(
       throw new HttpError("只有需要人工确认的目的地才能核销", 409);
     }
     const sourceJobs = await Promise.all(session.jobIds.map((id) => runtime.jobs.get(id)));
-    const source = sourceJobs.find((job) => job?.type === JobType.PublishContent);
+    const source = sourceJobs.findLast((job) => job?.type === JobType.PublishContent);
     if (!source || !detail.run.packageId || !session.destination) {
       throw new HttpError("无法恢复该发布目的地的输入", 409);
     }

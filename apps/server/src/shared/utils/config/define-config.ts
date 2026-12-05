@@ -57,11 +57,49 @@ export interface TrendPublishConfig {
   database?: DatabaseConfig;
   objectStorage?: ObjectStorageConfig;
   observability?: ObservabilityConfig;
+  weixinImages?: WeixinImageConfig;
+}
+
+export interface WeixinImageConfig {
+  contentTargetKb?: number;
+  coverTargetKb?: number;
+  quality?: number;
+}
+
+export const WEIXIN_CONTENT_IMAGE_LIMIT = 1024 * 1024;
+export const WEIXIN_COVER_IMAGE_LIMIT = 10 * 1024 * 1024;
+const WEIXIN_CONTENT_IMAGE_TARGET_KB = 800;
+
+export function resolveWeixinImageConfig(config: WeixinImageConfig = {}) {
+  return {
+    contentTargetKb: imageSetting(
+      config.contentTargetKb,
+      WEIXIN_CONTENT_IMAGE_TARGET_KB,
+      WEIXIN_CONTENT_IMAGE_TARGET_KB,
+      "TRENDPUBLISH_WEIXIN_CONTENT_IMAGE_TARGET_KB",
+    ),
+    coverTargetKb: imageSetting(
+      config.coverTargetKb,
+      500,
+      WEIXIN_COVER_IMAGE_LIMIT / 1024,
+      "TRENDPUBLISH_WEIXIN_COVER_IMAGE_TARGET_KB",
+    ),
+    quality: imageSetting(config.quality, 85, 100, "TRENDPUBLISH_WEIXIN_IMAGE_QUALITY"),
+  };
+}
+
+function imageSetting(value: number | undefined, fallback: number, max: number, name: string) {
+  const resolved = value ?? fallback;
+  if (!Number.isInteger(resolved) || resolved < 1 || resolved > max) {
+    throw new Error(`${name} 必须为 1 到 ${max} 之间的整数`);
+  }
+  return resolved;
 }
 
 export interface ResolvedTrendPublishConfig {
   server: { apiKey: string; port: number; previewReceiptSecret: string };
   database: { sqlitePath: string };
+  weixinImages: Required<WeixinImageConfig>;
   objectStorage: {
     mode: "local" | "s3";
     local: { path: string };
@@ -150,6 +188,7 @@ export function resolveTrendPublishConfig(config: TrendPublishConfig): ResolvedT
       previewReceiptSecret: config.server?.previewReceiptSecret ?? "",
     },
     database: { sqlitePath: config.database?.sqlitePath ?? "data/trendpublish.sqlite3" },
+    weixinImages: resolveWeixinImageConfig(config.weixinImages),
     objectStorage: {
       mode: storageMode,
       local: { path: storage.local?.path?.trim() || "data/objects" },

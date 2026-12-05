@@ -23,6 +23,16 @@ test("resolveTrendPublishConfig provides infrastructure defaults", () => {
   assertEquals(config.database.sqlitePath, "data/trendpublish.sqlite3");
   assertEquals(config.objectStorage.local.path, "data/objects");
   assertEquals(config.observability.serviceName, "trendpublish");
+  assertEquals(config.weixinImages, { contentTargetKb: 800, coverTargetKb: 500, quality: 85 });
+});
+
+test.each([
+  { contentTargetKb: 801 },
+  { coverTargetKb: 10_241 },
+  { quality: 101 },
+  { quality: Number.NaN },
+])("rejects invalid Weixin image settings %o", (weixinImages) => {
+  expect(() => resolveTrendPublishConfig({ weixinImages })).toThrow(/TRENDPUBLISH_WEIXIN/);
 });
 
 test("resolveTrendPublishConfig resolves a generic S3 deployment", () => {

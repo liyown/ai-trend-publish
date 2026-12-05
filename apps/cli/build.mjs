@@ -22,7 +22,7 @@ await build({
   platform: "node",
   target: "node20",
   format: "esm",
-  external: ["better-sqlite3", "pm2", "undici", "@aws-sdk/client-s3"],
+  external: ["better-sqlite3", "pm2", "sharp", "undici", "@aws-sdk/client-s3"],
   // The bundle has no package.json next to it at runtime, so bake the version in.
   define: { __TRENDPUBLISH_VERSION__: JSON.stringify(cliPackage.version) },
   sourcemap: false,

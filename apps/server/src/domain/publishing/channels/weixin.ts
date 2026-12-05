@@ -17,7 +17,8 @@ import {
   PublicationTargetStatus,
   type ChannelPublicationTemplate,
 } from "@trendpublish/contracts";
-import { fingerprint, TaskEffect, UnknownTaskOutcomeError } from "#runtime";
+import { describeUnknown, fingerprint, TaskEffect, UnknownTaskOutcomeError } from "#runtime";
+import { Logger } from "#shared/logging";
 import { parseObjectStorageUri, type ObjectStorage, type ObjectStorageReader } from "#storage";
 import type { ChannelAdapter } from "../adapter.ts";
 import type {
@@ -33,6 +34,32 @@ import { resolvePublicationLayout } from "../layout-policy.ts";
 import { WeixinArticlePreparationAgent } from "./weixin-preparation-agent.ts";
 import type { WeixinLayoutRender } from "./weixin-layout/index.ts";
 import { WEIXIN_ARTICLE_PROFILE, type WeixinArticleVariantPayload } from "./weixin-profile.ts";
+import { prepareImageForDelivery, type ImageDeliverySpec } from "../image-delivery.ts";
+
+const logger = new Logger("weixin");
+
+/**
+ * WeChat Official Account media delivery specs:
+ * - Cover (`material/add_material?type=image`): <= 10 MiB, target 500 KiB, opaque JPEG preferred.
+ * - Body (`media/uploadimg`): strictly < 1 MiB, JPG/PNG only, target 800 KiB, preserve true alpha.
+ */
+export const WEIXIN_COVER_IMAGE_SPEC: ImageDeliverySpec = {
+  maxBytes: 10 * 1024 * 1024,
+  targetBytes: 500 * 1024,
+  allowedFormats: ["jpeg", "png"],
+  allowTransparency: false,
+  maxDimension: 2048,
+  minDimension: 320,
+};
+
+export const WEIXIN_CONTENT_IMAGE_SPEC: ImageDeliverySpec = {
+  maxBytes: 1024 * 1024 - 1,
+  targetBytes: 800 * 1024,
+  allowedFormats: ["jpeg", "png"],
+  allowTransparency: true,
+  maxDimension: 2048,
+  minDimension: 320,
+};
 
 export interface LoadedAsset {
   bytes: Uint8Array;
@@ -59,7 +86,24 @@ export class WeixinChannelAdapter implements ChannelAdapter {
   readonly version = "4";
   readonly channel = ChannelId.WeixinOfficialAccount;
   readonly publicationType = WEIXIN_ARTICLE_PROFILE.definition.type;
+
   constructor(private readonly options: WeixinChannelAdapterOptions) {}
+
+  async prepareFingerprint(
+    destination: PublicationDestination,
+    account: ChannelAccount,
+  ): Promise<Record<string, unknown>> {
+    const layout = await resolvePublicationLayout({
+      destination,
+      account,
+      options: { getTemplate: this.options.resolveTemplate ?? (async () => null) },
+    });
+    return {
+      outputMode: layout.outputMode,
+      templateChecksum: layout.templateChecksum,
+      prompt: layout.prompt,
+    };
+  }
 
   async prepare(
     contentPackage: ContentPackage,
@@ -250,16 +294,34 @@ export class WeixinChannelAdapter implements ChannelAdapter {
     if (!(await verifyContentAssetChecksum(loaded.bytes, asset.checksum))) {
       throw new Error(`资源 ${asset.id} 的 SHA-256 校验失败，已拒绝上传`);
     }
-    const maxBytes = role === "cover" ? 10 * 1024 * 1024 : 1024 * 1024;
-    if (loaded.bytes.byteLength > maxBytes) {
+    const spec = role === "cover" ? WEIXIN_COVER_IMAGE_SPEC : WEIXIN_CONTENT_IMAGE_SPEC;
+    try {
+      const prepared = await prepareImageForDelivery(loaded, spec, signal);
+      logger.info("微信图片预处理完成", {
+        assetId: asset.id,
+        role,
+        result: prepared.transformed ? "reencoded" : "unchanged",
+        originalBytes: prepared.originalBytes,
+        uploadBytes: prepared.uploadBytes,
+        width: prepared.width,
+        height: prepared.height,
+        mimeType: prepared.asset.mimeType,
+      });
+      // Omit sourceUrl so Relay always uploads the verified & normalized bytes.
+      return prepared.asset;
+    } catch (error) {
+      const reason = describeUnknown(error);
+      logger.warn("微信图片预处理失败", {
+        assetId: asset.id,
+        role,
+        originalBytes: loaded.bytes.byteLength,
+        reason,
+      });
       throw new Error(
-        role === "cover" ? "封面图片超过微信素材大小限制" : "正文图片超过微信图文图片大小限制",
+        `微信${role === "cover" ? "封面" : "正文"}图片 ${asset.id} 预处理失败：${reason}`,
+        { cause: error },
       );
     }
-    return {
-      ...loaded,
-      sourceUrl: /^https?:\/\//i.test(asset.source.uri) ? asset.source.uri : undefined,
-    };
   }
 }
 

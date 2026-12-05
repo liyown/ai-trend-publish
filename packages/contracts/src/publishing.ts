@@ -183,6 +183,8 @@ export interface PreparedPublicationInput {
 export interface PreparedPublication extends PreparedPublicationInput {
   id: string;
   checksum: string;
+  /** Semantic fingerprint of preparation inputs (package, style, template, destination, account, adapter). */
+  preparationKey?: string;
   packageId: string;
   packageChecksum: string;
   destinationId: string;

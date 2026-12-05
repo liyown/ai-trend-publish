@@ -4,9 +4,10 @@ import {
   PublicationTargetStatus,
   WorkspaceKind,
 } from "@trendpublish/contracts";
-import { PublicationRunner } from "./publication-runner.ts";
+import { PublicationRunner, type PreparedPublicationLookupQuery } from "./publication-runner.ts";
 import type {
   ChannelAccount as PublishingChannelAccount,
+  PreparedPublication,
   PublicationDestination as PublishingDestination,
   PublishReceipt,
 } from "./domain.ts";
@@ -241,6 +242,9 @@ export class PublishingApplication {
           return await toPublishingDestination(selection, account);
         }),
       );
+      const parent = job.parentJobId ? await this.options.jobs.get(job.parentJobId) : null;
+      // Automation also has parent jobs. Only an explicit publication retry reuses frozen preparation.
+      const isRetry = parent?.type === JobType.PublishContent;
       const batch = await this.options.publishing.publish(
         {
           contentPackage: storedPackage.contentPackage,
@@ -248,6 +252,11 @@ export class PublishingApplication {
           accounts: resolvedAccounts.map(toPublishingAccount),
         },
         this.taskRunner.forJob(job.id),
+        isRetry
+          ? {
+              lookupPrepared: (query) => lookupPreparedPublication(this.options.workspace, query),
+            }
+          : undefined,
       );
       const publication = await savePublicationRecord(
         this.options.workspace,
@@ -341,18 +350,47 @@ async function savePublicationRecord(
       createWorkspaceEntity(payload, now),
     );
   }
+  const mergedBatch = {
+    ...payload.batch,
+    destinations: payload.batch.destinations.map((dest) => {
+      if (dest.prepared) return dest;
+      const prior = existing.batch.destinations.find(
+        (item) => item.destinationId === dest.destinationId,
+      );
+      return prior?.prepared ? { ...dest, prepared: prior.prepared } : dest;
+    }),
+  };
+  const mergedPayload = { ...payload, batch: mergedBatch };
   const existingPayload = {
     id: existing.id,
     jobId: existing.jobId,
     packageId: existing.packageId,
     batch: existing.batch,
   };
-  if (stableStringify(existingPayload) === stableStringify(payload)) {
+  if (stableStringify(existingPayload) === stableStringify(mergedPayload)) {
     return existing;
   }
-  const { id: _id, ...patch } = payload;
+  const { id: _id, ...patch } = mergedPayload;
   return await workspace.save(
     WorkspaceKind.Publication,
     reviseWorkspaceEntity(existing, patch, now),
   );
+}
+
+async function lookupPreparedPublication(
+  workspace: WorkspaceRepository,
+  query: PreparedPublicationLookupQuery,
+): Promise<PreparedPublication | undefined> {
+  const publications = (await workspace.list(WorkspaceKind.Publication))
+    .filter((publication) => publication.packageId === query.packageId)
+    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  for (const publication of publications) {
+    const match = publication.batch.destinations.find(
+      (item) =>
+        item.destinationId === query.destinationId &&
+        item.prepared?.preparationKey === query.preparationKey,
+    );
+    if (match?.prepared) return match.prepared;
+  }
+  return undefined;
 }

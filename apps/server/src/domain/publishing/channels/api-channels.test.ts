@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+import sharp from "sharp";
 import { expect, test } from "vitest";
 import {
   computeContentAssetChecksum,
@@ -61,7 +63,11 @@ import {
   type PublicationAssetLoader,
 } from "#publishing";
 
-const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+const PNG_BYTES = await sharp({
+  create: { width: 16, height: 16, channels: 3, background: "orange" },
+})
+  .png()
+  .toBuffer();
 
 async function createSamplePackage(): Promise<ContentPackage> {
   const coverChecksum = await computeContentAssetChecksum(PNG_BYTES);
@@ -869,4 +875,128 @@ test("Global official API channels (Bluesky, Mastodon, Dev.to, Hashnode) publish
   expect(result.destinations[1]?.receipt?.externalId).toBe("toot-99");
   expect(result.destinations[2]?.receipt?.externalId).toBe("4201");
   expect(result.destinations[3]?.receipt?.externalId).toBe("hn-draft-1");
+});
+
+test("Bluesky channel automatically optimizes an oversized cover image to fit its 950 KiB blob limit", async () => {
+  const width = 900;
+  const height = 600;
+  const oversizedCover = await sharp(randomBytes(width * height * 3), {
+    raw: { width, height, channels: 3 },
+  })
+    .png()
+    .toBuffer();
+  expect(oversizedCover.byteLength).toBeGreaterThan(950 * 1024);
+
+  let uploadedBlobBytes = 0;
+  const bskyMock = makeTransport((req) => {
+    if (req.url.includes("createSession")) {
+      return {
+        status: 200,
+        body: {
+          did: "did:plc:oversized",
+          accessJwt: "jwt-1",
+          handle: "trend.bsky.social",
+        },
+      };
+    }
+    if (req.url.includes("uploadBlob")) {
+      uploadedBlobBytes =
+        req.body instanceof Uint8Array
+          ? req.body.byteLength
+          : typeof req.body === "string"
+            ? Buffer.byteLength(req.body)
+            : 0;
+      return {
+        status: 200,
+        body: {
+          blob: {
+            $type: "blob",
+            ref: { $link: "bafkrei-compressed" },
+            mimeType: "image/jpeg",
+            size: uploadedBlobBytes,
+          },
+        },
+      };
+    }
+    if (req.url.includes("createRecord")) {
+      return {
+        status: 200,
+        body: {
+          uri: "at://did:plc:oversized/app.bsky.feed.post/3kbig",
+          cid: "cid-big",
+        },
+      };
+    }
+    return { status: 404, body: {} };
+  });
+
+  const bskyClient = instantiateConnector<BlueskyPublishClient>(
+    blueskyPublishConnector,
+    "bluesky-publish",
+    { serviceUrl: "https://bsky.social", identifier: "trend.bsky.social" },
+    { appPassword: "xxxx-xxxx-xxxx-xxxx" },
+    bskyMock.transport,
+  );
+  const sample = await createSamplePackage();
+  const coverChecksum = await computeContentAssetChecksum(oversizedCover);
+  const { checksum: _old, ...rest } = sample;
+  const pkgBase: Omit<ContentPackage, "checksum"> = {
+    ...rest,
+    assets: sample.assets.map((asset) =>
+      asset.id === "cover-1" ? { ...asset, checksum: coverChecksum } : asset,
+    ),
+  };
+  const pkg: ContentPackage = {
+    ...pkgBase,
+    checksum: await computeContentPackageChecksum(pkgBase),
+  };
+  const registry = new ChannelRegistry(
+    createGlobalChannelRegistrations({
+      resolveBlueskyClient: async () => bskyClient,
+      resolveMastodonClient: async () => {
+        throw new Error("unused");
+      },
+      resolveDevtoClient: async () => {
+        throw new Error("unused");
+      },
+      resolveHashnodeClient: async () => {
+        throw new Error("unused");
+      },
+      assetLoader: {
+        async load() {
+          return { bytes: oversizedCover, mimeType: "image/png", filename: "big-cover.png" };
+        },
+      },
+    }),
+  );
+  const runner = new PublicationRunner(registry, {
+    now: () => new Date("2026-12-04T09:00:00.000Z"),
+  });
+  const result = await runner.publish(
+    {
+      contentPackage: pkg,
+      destinations: [
+        {
+          id: "d-bsky-big",
+          channel: ChannelId.Bluesky,
+          accountId: "a-bsky",
+          publicationType: "post",
+        },
+      ],
+      accounts: [
+        {
+          id: "a-bsky",
+          channel: ChannelId.Bluesky,
+          name: "Bluesky",
+          connectionId: "g1",
+          revision: 1,
+        },
+      ],
+    },
+    new TaskRunner(new MemoryTaskStore()).forJob("job-bsky-oversized"),
+  );
+
+  expect(result.status, JSON.stringify(result.destinations)).toBe("succeeded");
+  expect(uploadedBlobBytes).toBeGreaterThan(0);
+  expect(uploadedBlobBytes).toBeLessThanOrEqual(950 * 1024);
 });

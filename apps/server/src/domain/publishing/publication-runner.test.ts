@@ -553,3 +553,113 @@ function increment(calls: Map<string, number>, key: string): number {
 function fixedNow(): Date {
   return new Date("2026-07-14T00:00:00.000Z");
 }
+
+test("lookupPrepared reuses frozen preparation (including writingStyle adaptation) across retries and invalidates on semantic change", async () => {
+  let adaptCalls = 0;
+  let prepareCalls = 0;
+  let publishCalls = 0;
+  let templateVersion = "v1";
+  const adapter: ChannelAdapter = {
+    id: "test",
+    version: "1",
+    channel: "test",
+    publicationType: "article",
+    prepareFingerprint() {
+      return { templateVersion };
+    },
+    async prepare(pkg) {
+      prepareCalls += 1;
+      return {
+        title: `${pkg.document.title}:${templateVersion}`,
+        digest: pkg.document.digest,
+        body: {
+          format: "html",
+          content: `<p>${pkg.document.title}:${templateVersion}:${prepareCalls}</p>`,
+        },
+        assets: pkg.assets,
+      };
+    },
+    async publish() {
+      publishCalls += 1;
+      if (publishCalls === 1) throw new Error("transient upload failure");
+      return {
+        status: "succeeded",
+        externalId: `ext-${publishCalls}`,
+        publishedAt: fixedNow().toISOString(),
+      };
+    },
+  };
+  const service = new PublicationRunner(testRegistry(adapter), {
+    now: fixedNow,
+    resolveModel: async () => ({
+      async complete() {
+        adaptCalls += 1;
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: "adapt-call",
+              name: "submit_adapted_content",
+              arguments: JSON.stringify({
+                title: `改写标题-${adaptCalls}`,
+                digest: "改写摘要",
+                bodyMarkdown: "改写正文。",
+              }),
+            },
+          ],
+        };
+      },
+    }),
+  });
+  const baseRequest = await publicationRequest();
+  const singleRequest: PublicationRequest = {
+    ...baseRequest,
+    destinations: [
+      {
+        ...baseRequest.destinations[0]!,
+        writingStyle: { mode: "style", styleId: "preset:xiaohongshu-card" },
+      },
+    ],
+    accounts: [baseRequest.accounts[0]!],
+  };
+
+  const first = await service.publish(
+    singleRequest,
+    new TaskRunner(new MemoryTaskStore()).forJob("prep-reuse-1"),
+  );
+  expect(first.status).toBe("failed");
+  const frozen = first.destinations[0]?.prepared;
+  expect(frozen?.preparationKey).toBeTruthy();
+  expect(frozen?.adaptation?.title).toBe("改写标题-1");
+  expect(adaptCalls).toBe(1);
+  expect(prepareCalls).toBe(1);
+
+  const retry = await service.publish(
+    singleRequest,
+    new TaskRunner(new MemoryTaskStore()).forJob("prep-reuse-2"),
+    {
+      lookupPrepared: async (query) =>
+        query.preparationKey === frozen?.preparationKey ? frozen : undefined,
+    },
+  );
+  expect(retry.status).toBe("succeeded");
+  expect(adaptCalls).toBe(1);
+  expect(prepareCalls).toBe(1);
+  expect(retry.destinations[0]?.prepared?.checksum).toBe(frozen?.checksum);
+  expect(retry.destinations[0]?.prepared?.adaptation?.title).toBe("改写标题-1");
+
+  // Changing the active template fingerprint invalidates the cached preparation.
+  templateVersion = "v2";
+  const afterTemplateChange = await service.publish(
+    singleRequest,
+    new TaskRunner(new MemoryTaskStore()).forJob("prep-reuse-3"),
+    {
+      lookupPrepared: async (query) =>
+        query.preparationKey === frozen?.preparationKey ? frozen : undefined,
+    },
+  );
+  expect(afterTemplateChange.status).toBe("succeeded");
+  expect(adaptCalls).toBe(2);
+  expect(prepareCalls).toBe(2);
+  expect(afterTemplateChange.destinations[0]?.prepared?.title).toBe("改写标题-2:v2");
+});

@@ -13,6 +13,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { ExternalLink } from "lucide-react";
 import { Button } from "#components/ui/button.tsx";
 import { NativeSelect } from "#components/ui/select.tsx";
+import { Switch } from "#components/ui/switch.tsx";
 import { cn } from "#lib/utils.ts";
 
 export function PublicationDestinationPicker({
@@ -67,13 +68,14 @@ export function PublicationDestinationPicker({
                     key={account.id}
                     className="grid gap-3 px-1 py-3 sm:grid-cols-[minmax(180px,0.7fr)_minmax(0,1.3fr)]"
                   >
-                    <label className="flex cursor-pointer items-center gap-3">
-                      <input
-                        type="checkbox"
+                    <div className="flex items-center gap-3">
+                      <Switch
+                        id={`dest-account-${account.id}`}
                         checked={checked}
-                        onChange={() =>
+                        ariaLabel={account.name}
+                        onCheckedChange={(nextChecked) =>
                           onChange(
-                            checked
+                            !nextChecked
                               ? value.filter((item) => item.accountId !== account.id)
                               : [
                                   ...value,
@@ -85,40 +87,49 @@ export function PublicationDestinationPicker({
                           )
                         }
                       />
-                      <span>
+                      <label htmlFor={`dest-account-${account.id}`} className="cursor-pointer">
                         <strong className="block text-sm font-medium">{account.name}</strong>
                         <span className="mt-0.5 block text-xs text-[var(--muted)]">
                           {account.connectorId ?? "渠道连接"}
                         </span>
-                      </span>
-                    </label>
+                      </label>
+                    </div>
                     {checked ? (
                       <div className="grid gap-3">
                         {channelProfiles.map((profile) => {
                           const profileChecked = selected.some(
                             (item) => item.publicationType === profile.type,
                           );
+                          const profileSwitchId = `dest-profile-${account.id}-${profile.type}`;
                           return (
                             <div key={profile.type} className="grid gap-2">
-                              <label
+                              <div
                                 className={cn(
-                                  "flex cursor-pointer items-center gap-2 rounded border px-2.5 py-1.5 text-xs",
+                                  "flex items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-xs",
                                   profileChecked
-                                    ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+                                    ? "border-[var(--accent)] bg-[var(--accent-bg)]"
                                     : "border-[var(--border)]",
                                 )}
                               >
-                                <input
-                                  type="checkbox"
+                                <label
+                                  htmlFor={profileSwitchId}
+                                  className="flex-1 cursor-pointer select-none font-medium text-[var(--ink)]"
+                                >
+                                  {profile.name}
+                                </label>
+                                <Switch
+                                  id={profileSwitchId}
+                                  size="sm"
                                   checked={profileChecked}
-                                  onChange={() => {
+                                  ariaLabel={profile.name}
+                                  onCheckedChange={(nextChecked) => {
                                     const other = value.filter(
                                       (item) =>
                                         item.accountId !== account.id ||
                                         item.publicationType !== profile.type,
                                     );
                                     onChange(
-                                      profileChecked
+                                      !nextChecked
                                         ? selected.length === 1
                                           ? value
                                           : other
@@ -132,8 +143,7 @@ export function PublicationDestinationPicker({
                                     );
                                   }}
                                 />
-                                {profile.name}
-                              </label>
+                              </div>
                               {profileChecked ? (
                                 <DestinationPresentationEditor
                                   account={account}

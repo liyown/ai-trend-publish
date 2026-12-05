@@ -1,15 +1,25 @@
 import { Hono } from "hono";
+import { z } from "zod";
 import {
   ConnectorCategory,
   objectIdParam,
   saveConnectionSchema,
   WorkspaceKind,
+  type ExtensionPairTicketResponse,
 } from "@trendpublish/contracts";
 import { zValidator } from "@hono/zod-validator";
 import type { SaveConnectionInput } from "#connectors";
 import { factory, type AppVariables } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
 import { paginate, parsePage } from "./helpers.ts";
+import { defaultPairingTicketStore, generatePairingToken } from "./pairing-tickets.ts";
+
+const pairTicketRequestSchema = z
+  .object({
+    connectionId: z.string().trim().min(1).max(200).optional(),
+    nodeName: z.string().trim().min(1).max(120).optional(),
+  })
+  .optional();
 
 const list = factory.createHandlers(async (c) => {
   const runtime = await c.var.deps.getRuntime();
@@ -134,9 +144,72 @@ const test = factory.createHandlers(
   },
 );
 
+const issueExtensionPairTicket = factory.createHandlers(
+  zValidator("json", pairTicketRequestSchema, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const body = c.req.valid("json") ?? {};
+    const existingList = await runtime.connectionManager.listByCapability("browser-extension");
+    let target = body.connectionId
+      ? existingList.find((item) => item.id === body.connectionId)
+      : existingList.find((item) => item.enabled);
+
+    let pairingToken: string | null = null;
+    let createdConnection = false;
+
+    if (target) {
+      pairingToken = await runtime.connectionManager.readBrowserExtensionPairingToken(target.id);
+    }
+
+    if (!target || !pairingToken) {
+      const nextToken = generatePairingToken();
+      const nodeName = body.nodeName || target?.name || "本机浏览器扩展";
+      const saved = await runtime.connectionManager.save({
+        id: target?.id ?? `connection-${crypto.randomUUID()}`,
+        revision: target?.revision,
+        connectorId: "browser-extension",
+        name: nodeName,
+        enabled: true,
+        settings: {
+          nodeName,
+          autoDispatch: target?.settings?.["autoDispatch"] !== false,
+          draftOnly: target?.settings?.["draftOnly"] !== false,
+        },
+        credentials: {
+          pairingToken: nextToken,
+        },
+      } as SaveConnectionInput);
+      target = saved;
+      pairingToken = nextToken;
+      createdConnection = !body.connectionId;
+    }
+
+    const nodeName =
+      typeof target.settings?.["nodeName"] === "string" && target.settings["nodeName"].trim()
+        ? target.settings["nodeName"].trim()
+        : target.name;
+
+    const issued = defaultPairingTicketStore.issue({
+      connectionId: target.id,
+      nodeName,
+      pairingToken,
+    });
+
+    const response: ExtensionPairTicketResponse = {
+      ticket: issued.ticket,
+      expiresAt: issued.expiresAt,
+      connectionId: issued.connectionId,
+      nodeName: issued.nodeName,
+      createdConnection,
+    };
+    return c.json(response, 201);
+  },
+);
+
 export const connectionRoutes = new Hono<{ Variables: AppVariables }>()
   .get("/api/connections", ...list)
   .post("/api/connections", ...create)
+  .post("/api/connections/browser-extension/pair-ticket", ...issueExtensionPairTicket)
   .patch("/api/connections/:id", ...update)
   .delete("/api/connections/:id", ...remove)
   .post("/api/connections/test", ...test);

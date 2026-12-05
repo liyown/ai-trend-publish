@@ -326,6 +326,20 @@ export class ConnectorManager {
     return typeof value === "string" && value.trim().length > 0 && matcher(value.trim());
   }
 
+  /**
+   * Reads the pairingToken of an enabled browser-extension connector strictly for
+   * minting short-lived one-time pairing tickets in the authenticated Dashboard flow.
+   */
+  async readBrowserExtensionPairingToken(id: string): Promise<string | null> {
+    const connection = await this.connections.get(id);
+    if (!connection || !connection.enabled || connection.connectorId !== "browser-extension") {
+      return null;
+    }
+    const stored = await this.credentials.get(connection.credentialRef);
+    const value = stored?.["pairingToken"];
+    return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+  }
+
   async save(input: SaveConnectionInput): Promise<PublicConnection> {
     const definition = this.registry.get(input.connectorId);
     const settings = definition.settingsSchema.parse(input.settings) as JsonObject;

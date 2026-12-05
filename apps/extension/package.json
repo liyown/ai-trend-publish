@@ -1,6 +1,6 @@
 {
   "name": "@trendpublish/extension",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "TrendPublish 官方浏览器发布伴侣（Chrome / Edge / Firefox，Manifest V3）",
   "type": "module",

@@ -21,9 +21,11 @@ export function useSheetHost(): SheetHostContextValue | null {
  */
 export function SheetHost({
   children,
+  ariaLabel,
   outletClassName,
 }: {
   children: ReactNode;
+  ariaLabel?: string;
   outletClassName?: string;
 }) {
   const [host, setHost] = useState<HTMLDivElement | null>(null);
@@ -46,17 +48,20 @@ export function SheetHost({
 
   return (
     <SheetHostContext.Provider value={value}>
-      <div
-        className={cn(
-          "sheet-surface-outlet min-h-0 flex-1 overflow-y-auto overscroll-contain",
-          hasLayers && "sheet-surface-receded",
-          outletClassName,
-        )}
-        aria-hidden={hasLayers || undefined}
-      >
-        {children}
+      <div className="sheet-host-stage">
+        <section
+          aria-label={ariaLabel}
+          className={cn(
+            "sheet-surface-outlet min-h-0 flex-1 overflow-y-auto overscroll-contain",
+            hasLayers && "sheet-surface-receded",
+            outletClassName,
+          )}
+          aria-hidden={hasLayers || undefined}
+        >
+          {children}
+        </section>
+        <div ref={setHost} className="sheet-host-portal" />
       </div>
-      <div ref={setHost} className="sheet-host-portal" />
     </SheetHostContext.Provider>
   );
 }

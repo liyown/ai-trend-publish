@@ -106,6 +106,18 @@ export function useExtensionState() {
     });
   }, []);
 
+  const exchangePairingTicket = useCallback(
+    (serverUrl: string, ticket: string) =>
+      runAction("pair-ticket", { type: "EXCHANGE_PAIRING_TICKET", serverUrl, ticket }),
+    [runAction],
+  );
+
+  const scanAndImportLoggedIn = useCallback(
+    (platforms?: ExtensionPlatformId[]) =>
+      runAction("scan-import", { type: "SCAN_AND_IMPORT_LOGGED_IN", platforms, autoBind: true }),
+    [runAction],
+  );
+
   const captureCurrentAccount = useCallback(
     (platform: ExtensionPlatformId, label?: string) =>
       runAction(`capture:${platform}`, { type: "CAPTURE_CURRENT_ACCOUNT", platform, label }),
@@ -172,6 +184,8 @@ export function useExtensionState() {
     clearHistory,
     saveConfig,
     testConnection,
+    exchangePairingTicket,
+    scanAndImportLoggedIn,
     captureCurrentAccount,
     startAddAccount,
     startReloginAccount,

@@ -1,4 +1,8 @@
-import type { ExtensionAccountSlot, ExtensionPlatformId } from "@trendpublish/contracts";
+import type {
+  ExtensionAccountSlot,
+  ExtensionPlatformId,
+  ExtensionPlatformSession,
+} from "@trendpublish/contracts";
 import { PlatformDriverError, type PlatformDriver } from "../drivers/types.ts";
 import {
   captureCookiesForDomains,
@@ -60,6 +64,118 @@ export async function captureCurrentBrowserAccount(
     });
     return toPublicAccountSlot(saved);
   });
+}
+
+export async function hasLocalCookiesForDomains(
+  domains: readonly string[],
+  cookiesApi: Pick<typeof chrome.cookies, "getAll"> | undefined = globalThis.chrome?.cookies,
+): Promise<boolean> {
+  if (!cookiesApi?.getAll) return true;
+  for (const domain of domains) {
+    try {
+      const list = await cookiesApi.getAll({ domain });
+      if (list.length > 0) return true;
+    } catch {
+      // Ignore individual domain permission/lookup errors and fall through safely.
+    }
+  }
+  return false;
+}
+
+/**
+ * Checks platform login sessions with a zero-network local Cookie pre-screen and
+ * bounded concurrency so scanning all 20 platforms stays fast and rate-limit safe.
+ */
+export async function checkPlatformsWithCookiePreScreen(
+  drivers: readonly PlatformDriver[],
+  options: {
+    concurrency?: number;
+    cookiesApi?: Pick<typeof chrome.cookies, "getAll">;
+  } = {},
+): Promise<ExtensionPlatformSession[]> {
+  const concurrency = Math.max(1, options.concurrency ?? 4);
+  const cookiesApi = options.cookiesApi ?? globalThis.chrome?.cookies;
+  const results = Array.from<ExtensionPlatformSession>({ length: drivers.length });
+  const toProbe: Array<{ index: number; driver: PlatformDriver }> = [];
+  const now = new Date().toISOString();
+
+  await Promise.all(
+    drivers.map(async (driver, index) => {
+      const hasCookies = await hasLocalCookiesForDomains(driver.meta.cookieDomains, cookiesApi);
+      if (!hasCookies) {
+        results[index] = {
+          platform: driver.meta.id,
+          loggedIn: false,
+          checkedAt: now,
+        };
+      } else {
+        toProbe.push({ index, driver });
+      }
+    }),
+  );
+
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < toProbe.length) {
+      const next = toProbe[cursor++];
+      if (!next) return;
+      try {
+        results[next.index] = await next.driver.checkSession();
+      } catch (error) {
+        results[next.index] = {
+          platform: next.driver.meta.id,
+          loggedIn: false,
+          checkedAt: new Date().toISOString(),
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, toProbe.length) }, () => worker()));
+
+  return results;
+}
+
+export async function batchImportLoggedInAccounts(
+  drivers: readonly PlatformDriver[],
+  existingSlots: readonly ExtensionAccountSlot[],
+): Promise<{
+  sessions: ExtensionPlatformSession[];
+  imported: ExtensionAccountSlot[];
+  skipped: number;
+  failed: Array<{ platform: ExtensionPlatformId; message: string }>;
+}> {
+  const sessions = await checkPlatformsWithCookiePreScreen(drivers);
+  const existingKeys = new Set(
+    existingSlots.map((slot) => `${slot.platform}:${slot.platformUserId}`),
+  );
+  const imported: ExtensionAccountSlot[] = [];
+  const failed: Array<{ platform: ExtensionPlatformId; message: string }> = [];
+  let skipped = 0;
+
+  for (let i = 0; i < drivers.length; i += 1) {
+    const driver = drivers[i];
+    const session = sessions[i];
+    if (!driver || !session?.loggedIn) continue;
+    const identityKey = `${driver.meta.id}:${session.platformUserId || session.username || ""}`;
+    if (existingKeys.has(identityKey)) {
+      skipped += 1;
+      continue;
+    }
+    try {
+      const slot = await captureCurrentBrowserAccount(driver);
+      imported.push(slot);
+      existingKeys.add(`${slot.platform}:${slot.platformUserId}`);
+    } catch (error) {
+      failed.push({
+        platform: driver.meta.id,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  return { sessions, imported, skipped, failed };
 }
 
 export async function verifyVaultAccountSlot(

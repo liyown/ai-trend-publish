@@ -32,8 +32,8 @@ export function ProductSidebar({
     <aside
       aria-label="工作台导航"
       className={cn(
-        "fixed inset-y-0 left-0 z-40 flex w-[268px] max-w-[calc(100vw-20px)] flex-none -translate-x-full flex-col overflow-hidden border-r border-[var(--border)] bg-[var(--surface-chrome)] shadow-xl transition-[transform,width] duration-[var(--duration-base)] ease-[var(--ease-out)]",
-        "lg:static lg:z-auto lg:h-full lg:translate-x-0 lg:rounded-[var(--radius-lg)] lg:border lg:border-[var(--border)] lg:shadow-[var(--shadow-sm)]",
+        "fixed inset-y-0 left-0 z-40 flex w-[268px] max-w-[calc(100vw-20px)] flex-none -translate-x-full flex-col overflow-hidden border-r border-[rgba(17,24,39,0.085)] bg-[var(--surface)] shadow-xl transition-[transform,width] duration-[var(--duration-base)] ease-[var(--ease-out)]",
+        "lg:static lg:z-auto lg:h-full lg:translate-x-0 lg:rounded-[var(--radius-lg)] lg:border lg:border-[rgba(17,24,39,0.085)] lg:shadow-[0_1px_2px_rgba(17,24,39,0.045),0_3px_10px_-2px_rgba(17,24,39,0.04)]",
         collapsed ? "lg:w-[72px]" : "lg:w-[228px]",
         open && "translate-x-0",
       )}
@@ -105,7 +105,7 @@ export function ProductSidebar({
                       aria-current={active ? "page" : undefined}
                       title={collapsed ? item.label : undefined}
                       className={cn(
-                        "relative flex h-[34px] items-center gap-2.5 rounded-[var(--radius-sm)] px-2 text-sm transition-colors duration-[var(--duration-fast)] ease-[var(--ease-out)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]",
+                        "relative flex h-[34px] items-center gap-2.5 rounded-[8px] px-2.5 text-sm transition-[color,background-color,transform] duration-[var(--duration-fast)] ease-[var(--ease-out)] active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]",
                         collapsed && "lg:mx-auto lg:size-9 lg:justify-center lg:px-0",
                         active
                           ? "font-medium text-[var(--ink)]"
@@ -116,12 +116,12 @@ export function ProductSidebar({
                         <motion.span
                           layoutId="nav-active-bg"
                           aria-hidden
-                          className="absolute inset-0 rounded-[var(--radius-sm)] bg-[var(--surface-3)]"
-                          transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                          className="absolute inset-0 rounded-[8px] bg-[rgba(17,24,39,0.06)] shadow-[inset_0_0_0_0.5px_rgba(17,24,39,0.05)]"
+                          transition={{ type: "spring", stiffness: 440, damping: 36 }}
                         />
                       )}
                       {active && collapsed && (
-                        <span className="absolute inset-0 rounded-[var(--radius-sm)] bg-[var(--surface-3)]" />
+                        <span className="absolute inset-0 rounded-[8px] bg-[rgba(17,24,39,0.06)] shadow-[inset_0_0_0_0.5px_rgba(17,24,39,0.05)]" />
                       )}
                       <Icon className="relative z-[1] size-4 shrink-0" />
                       <span className={cn("relative z-[1] truncate", collapsed && "lg:hidden")}>

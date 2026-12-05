@@ -15,7 +15,7 @@
   <a href="#5-分钟快速上手">快速开始</a> ·
   <a href="#官方浏览器插件安装与接入">浏览器插件</a> ·
   <a href="#微信公众号-ip-白名单方案">微信方案</a> ·
-  <a href="https://liyown.github.io/ai-trend-publish/">在线产品文档</a>
+  <a href="https://becomeopc.com/trendpublish/zh/docs">在线产品文档</a>
 </p>
 
 <p align="center">
@@ -67,7 +67,7 @@ TrendPublish 采用 **「官方 API 优先 + 官方浏览器插件补齐」** �
 | **国内技术社区（6 个）** | 稀土掘金、简书、博客园（Web API 直写）；CSDN、思否 SegmentFault、开源中国（Markdown 注入）                                       | 自动转存配图、原生写入 Markdown 草稿箱                                           |
 | **垂类与海外（5 个）**   | 豆瓣日记、雪球专栏、微信视频号图文、Medium、Substack                                                                             | Medium 绕过已停发的 Integration Token，Substack 直接同步富文本草稿               |
 
-> 完整 34 渠道能力对比与场景推荐见：[34 个发布渠道与分发矩阵](apps/docs/content/docs/channels.mdx)。
+> 完整 34 渠道能力对比与场景推荐见：[34 个发布渠道与分发矩阵](https://becomeopc.com/trendpublish/zh/docs/channels)。
 
 ---
 
@@ -75,7 +75,21 @@ TrendPublish 采用 **「官方 API 优先 + 官方浏览器插件补齐」** �
 
 ### 第一步：启动 TrendPublish 工作台
 
-#### 方式一：npm CLI（最推荐，3 条命令直接运行）
+#### 方式一：一行命令安装（最推荐，自动处理 Node 22 与国内镜像）
+
+无需手动安装 Node.js 或配置镜像，自动安装到隔离目录 `~/.trendpublish/app`（无需 `sudo`），自动避开 `better-sqlite3` 编译坑、配置开机自启并打开工作台：
+
+```bash
+# macOS / Linux
+curl -fsSL https://becomeopc.com/trendpublish/install.sh | sh
+```
+
+```powershell
+# Windows PowerShell
+irm https://becomeopc.com/trendpublish/install.ps1 | iex
+```
+
+#### 方式二：npm CLI（已有 Node.js 20.11+ 环境）
 
 仅需 **Node.js 20.11+**，无需克隆仓库或手写 `.env`：
 
@@ -90,7 +104,7 @@ trendpublish open
 - 需要使用 BecomeOPC 托管微信公众号 Relay：运行 `trendpublish login`；
 - 需要开机自启：运行 `trendpublish service install`（用户级，无需 sudo；macOS 写入 `launchd` LaunchAgent，Linux 写入 `systemd` 用户单元）。
 
-#### 方式二：Docker 单容器（服务器 / NAS 24/7 运行）
+#### 方式三：Docker 单容器（服务器 / NAS 24/7 运行）
 
 ```bash
 mkdir -p config data && cp .env.example config/.env
@@ -100,7 +114,7 @@ docker compose up -d
 
 打开 `http://localhost:8000/dashboard/` 即可进入工作台。官方多架构镜像（`linux/amd64`、`linux/arm64`）同步发布于 `ghcr.io/liyown/ai-trend-publish:latest` 与 `docker.io/liuyaowen0925/ai-trend-publish:latest`。
 
-#### 方式三：源码开发
+#### 方式四：源码开发
 
 需要 **Node.js 24+** 与 **pnpm 10**：
 
@@ -122,12 +136,12 @@ pnpm run doctor && pnpm run dev
 
 想同步知乎、稀土掘金、小红书、B 站、抖音、微信公众号网页版、Medium 等 20 个平台，**不需要开发环境**，4 步即可接好：
 
-1. **下载并加载扩展**：从 [GitHub Releases 最新版本](https://github.com/liyown/ai-trend-publish/releases/latest) 下载 `trendpublish-extension-*-chrome.zip`，解压到一个不会被误删的固定目录 → 打开 Chrome `chrome://extensions/`（或 Edge `edge://extensions/`）→ 开启右上角「开发者模式」→ 点「加载已解压的扩展程序」选中解压目录，并把图标固定到工具栏。
+1. **下载并加载扩展**：从 [官方国内直连备份包](https://becomeopc.com/trendpublish/downloads/extension.zip)（或 [GitHub Releases 最新版本](https://github.com/liyown/ai-trend-publish/releases/latest)）下载扩展压缩包，解压到一个不会被误删的固定目录 → 打开 Chrome `chrome://extensions/`（或 Edge `edge://extensions/`、Ego Browser 扩展管理）→ 开启右上角「开发者模式」→ 点「加载已解压的扩展程序」选中解压目录，并把图标固定到工具栏。
 2. **在 Dashboard 创建配对节点**：进入 **设置 → 连接 → 发布扩展与网关** → 新建 **官方浏览器扩展（Chrome / Edge）** → 填写节点名并自定义 16 位以上 `Pairing Token`（配对令牌）。
 3. **侧边栏配对与多账号加密入库**：点击浏览器工具栏的 TrendPublish 图标打开侧边栏 → 在 **设置** 页填入服务地址（npm CLI 默认 `http://127.0.0.1:53683`，Docker/源码默认 `http://127.0.0.1:8000`）与同一个配对令牌 → 测试连接并保存 → 切到 **平台** 页，点 **导入当前**（一键加密导入当前登录态）或 **+ 添加账号**（自动隔离主会话并打开官方登录页扫码，成功后自动入库并还原主会话）。
 4. **一键绑定隔离账号**：回到 Dashboard **发布 → 发布账号 → 新增发布账号**，选择任意扩展平台后，在顶部的「快速绑定浏览器扩展隔离账号」下拉框中直接选中槽位即可绑定。
 
-> **安全机制与双向采集**：Cookie 仅以 WebCrypto AES-GCM-256 加密保存在你的本机 `chrome.storage.local`，绝不上传服务端；每次同步前强制校验实时 `platformUserId` 防串号并在结束后自动还原主会话。高风控平台（小红书 / 抖音 / 视频号 / 头条号）矩阵运营还支持多 Chrome Profile + 多配对节点物理隔离。同时扩展侧边栏内置 **一键网页剪藏（存入「浏览器剪藏」知识库）** 与 **登录态网页反向采集**，轻松打通公众号、知乎等反爬/需登录内容源。完整图文与排错见 [浏览器插件完整教程](apps/docs/content/docs/browser-extension.mdx)。
+> **安全机制、Ego Browser 推荐与双向采集**：Cookie 仅以 WebCrypto AES-GCM-256 加密保存在你的本机 `chrome.storage.local`，绝不上传服务端；每次同步前强制校验实时 `platformUserId` 防串号并在结束后自动还原主会话。高风控平台（小红书 / 抖音 / 视频号 / 头条号）矩阵运营推荐配合 **[Ego Browser](https://lite.ego.app/)**（独立工作区与指纹环境隔离，天然契合 AI 内容工作流）或多 Chrome Profile + 多配对节点使用。同时扩展侧边栏内置 **一键网页剪藏（存入数据源或知识库）** 与 **登录态网页反向采集**。完整图文与排错见 [浏览器插件完整教程](https://becomeopc.com/trendpublish/zh/docs/browser-extension)。
 
 ---
 
@@ -242,14 +256,15 @@ TrendPublish v4.0 彻底移除 Cloudflare Workers / D1 / R2 与 `vite-plus`，�
 
 ## 完整产品文档
 
-- [产品介绍与核心优势](apps/docs/content/docs/index.mdx)
-- [34 个发布渠道与分发矩阵](apps/docs/content/docs/channels.mdx)
-- [5 分钟快速上手使用教程](apps/docs/content/docs/getting-started.mdx)
-- [官方浏览器发布伴侣安装与多账号隔离教程](apps/docs/content/docs/browser-extension.mdx)
-- [工作台配置与写作风格 / 排版模板](apps/docs/content/docs/configuration.mdx)
-- [服务器 Docker 部署与微信固定 IP 方案](apps/docs/content/docs/deployment.mdx)
-- [常见问题与排错手册](apps/docs/content/docs/help.mdx)
-- [开发者：架构设计](apps/docs/content/docs/architecture.mdx) · [Connector 扩展](apps/docs/content/docs/connectors.mdx) · [REST API 与 SSE 流](apps/docs/content/docs/api/rest-api.mdx) · [更新日志](CHANGELOG.md)
+- [产品介绍与核心优势](https://becomeopc.com/trendpublish/zh/docs)
+- [34 个发布渠道与分发矩阵](https://becomeopc.com/trendpublish/zh/docs/channels)
+- [3 分钟快速上手使用教程](https://becomeopc.com/trendpublish/zh/docs/getting-started)
+- [官方浏览器发布伴侣安装与多账号隔离教程](https://becomeopc.com/trendpublish/zh/docs/browser-extension)
+- [工作台配置与写作风格 / 排版模板](https://becomeopc.com/trendpublish/zh/docs/configuration)
+- [服务器 Docker 部署与微信固定 IP 方案](https://becomeopc.com/trendpublish/zh/docs/deployment)
+- [常见问题与排错手册](https://becomeopc.com/trendpublish/zh/docs/troubleshooting)
+- [系统架构与核心机制](https://becomeopc.com/trendpublish/zh/docs/architecture)
+- 开发者参考：[Connector 扩展](apps/docs/content/docs/connectors.mdx) · [REST API 与 SSE 流](apps/docs/content/docs/api/rest-api.mdx) · [更新日志](CHANGELOG.md)
 
 ## Star History
 

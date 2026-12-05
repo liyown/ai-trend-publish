@@ -19,10 +19,7 @@ function TableHeader({ className, ...props }: React.ComponentProps<"thead">) {
   return (
     <thead
       data-slot="table-header"
-      className={cn(
-        "[&_tr]:border-b [&_tr]:border-[color-mix(in_srgb,var(--border)_72%,transparent)]",
-        className,
-      )}
+      className={cn("[&_tr]:border-b [&_tr]:border-[rgba(17,24,39,0.075)]", className)}
       {...props}
     />
   );
@@ -53,7 +50,7 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
     <tr
       data-slot="table-row"
       className={cn(
-        "border-b border-[color-mix(in_srgb,var(--border)_58%,transparent)] transition-colors hover:bg-[color-mix(in_srgb,var(--surface-2)_58%,transparent)] has-aria-expanded:bg-[var(--surface-2)] data-[state=selected]:bg-[var(--surface-2)]",
+        "border-b border-[rgba(17,24,39,0.06)] transition-colors duration-150 hover:bg-[rgba(17,24,39,0.024)] has-aria-expanded:bg-[var(--surface-2)] data-[state=selected]:bg-[var(--surface-2)]",
         className,
       )}
       {...props}
@@ -121,7 +118,7 @@ function TableCell({ className, children, ref, ...props }: React.ComponentProps<
           ref={composedRef}
           data-slot="table-cell"
           className={cn(
-            "p-2 align-middle whitespace-nowrap text-[var(--ink)] [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
+            "p-2 align-middle whitespace-nowrap tabular-nums text-[var(--ink)] [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
             className,
           )}
           {...props}

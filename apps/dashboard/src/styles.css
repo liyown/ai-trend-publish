@@ -80,10 +80,33 @@ html {
   background: var(--paper);
   scrollbar-gutter: stable;
   scroll-behavior: smooth;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 .scrollbar-stable {
   scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(17, 24, 39, 0.16) transparent;
+}
+
+.scrollbar-stable::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.scrollbar-stable::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.scrollbar-stable::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(17, 24, 39, 0.14);
+}
+
+.scrollbar-stable::-webkit-scrollbar-thumb:hover {
+  background: rgba(17, 24, 39, 0.26);
 }
 
 .publication-flow-canvas {
@@ -863,7 +886,16 @@ input[type="radio"] {
   -webkit-box-orient: vertical;
 }
 
-/* ---------- Apple / iOS 层叠面板（RiseSheet + SheetHost） ---------- */
+/* ---------- Apple / iOS 层叠面板（RiseSheet + SheetHost，对齐 db-release） ---------- */
+/* 透明舞台容器：自身无边框无底色，内容岛本体直接在其内部后退缩放，不留残留外框 */
+.sheet-host-stage {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
 .sheet-host-portal {
   position: absolute;
   inset: 0;
@@ -871,21 +903,53 @@ input[type="radio"] {
   pointer-events: none;
 }
 
+/* 内容岛本体：平时是标准白底浮岛；打开面板时整座岛直接向后缩放压暗 */
 .sheet-surface-outlet {
+  position: relative;
+  border: 1px solid rgba(17, 24, 39, 0.085);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow:
+    0 1px 2px rgba(17, 24, 39, 0.045),
+    0 3px 10px -2px rgba(17, 24, 39, 0.04);
   transform-origin: 50% 0;
   transition:
     transform var(--duration-exit) var(--ease-sheet-restore),
-    opacity var(--duration-exit) var(--ease-sheet-restore);
+    box-shadow var(--duration-exit) var(--ease-sheet-restore),
+    border-color var(--duration-exit) var(--ease-sheet-restore);
+}
+
+.sheet-surface-outlet::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  border-radius: inherit;
+  background: rgba(15, 23, 42, 0.11);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-exit) var(--ease-sheet-restore);
 }
 
 .sheet-surface-receded {
-  transform: translateY(14px) scale(0.992);
-  opacity: 0.48;
+  transform: translateY(0) scale(0.958);
+  border-color: rgba(17, 24, 39, 0.11);
+  box-shadow:
+    0 2px 8px rgba(17, 24, 39, 0.06),
+    0 0 0 0.5px rgba(17, 24, 39, 0.03);
   pointer-events: none;
-  will-change: transform, opacity;
+  will-change: transform;
   transition:
     transform var(--duration-sheet) var(--ease-sheet),
-    opacity var(--duration-sheet) var(--ease-sheet);
+    box-shadow var(--duration-sheet) var(--ease-sheet),
+    border-color var(--duration-sheet) var(--ease-sheet);
+}
+
+.sheet-surface-receded::after {
+  opacity: 1;
+  transition-duration: var(--duration-sheet);
+  transition-timing-function: var(--ease-sheet);
 }
 
 .rise-sheet-layer {
@@ -906,6 +970,7 @@ input[type="radio"] {
   position: fixed;
   border-radius: 0;
   background: rgba(15, 23, 42, 0.24);
+  backdrop-filter: blur(2px);
 }
 
 .rise-sheet-dismiss {
@@ -914,25 +979,31 @@ input[type="radio"] {
   pointer-events: auto;
 }
 
+/* 与内容岛 100% 同宽（对齐 db-release RiseSheet），四边完整圆角 + Apple 顶部镜面高光与柔和多层投影 */
 .rise-sheet-panel {
   position: relative;
   z-index: 1;
   width: 100%;
-  height: 92%;
+  height: 92.5%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-bottom: 0;
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  border: 1px solid rgba(17, 24, 39, 0.09);
+  border-radius: var(--radius-lg);
   background: var(--surface);
-  box-shadow: 0 -18px 44px rgba(17, 24, 39, 0.16);
+  box-shadow:
+    0 -1px 0 rgba(17, 24, 39, 0.035),
+    0 -14px 40px -10px rgba(17, 24, 39, 0.14),
+    0 4px 16px -4px rgba(17, 24, 39, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
   outline: none;
   pointer-events: auto;
   transform-origin: 50% 0;
   will-change: transform;
   animation: rise-sheet-in var(--duration-sheet) var(--ease-sheet) backwards;
-  transition: transform var(--sheet-exit, var(--duration-exit)) var(--ease-sheet-restore);
+  transition:
+    transform var(--sheet-exit, var(--duration-exit)) var(--ease-sheet-restore),
+    box-shadow var(--sheet-exit, var(--duration-exit)) var(--ease-sheet-restore);
 }
 
 .rise-sheet-panel::after {
@@ -941,30 +1012,31 @@ input[type="radio"] {
   inset: 0;
   z-index: 2;
   border-radius: inherit;
-  background: rgba(15, 23, 42, 0.3);
+  background: rgba(15, 23, 42, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--sheet-exit, var(--duration-exit)) var(--ease-sheet-restore);
 }
 
 .rise-sheet-sm {
-  height: 86%;
-  max-width: min(760px, 100%);
+  height: 94%;
 }
 
 .rise-sheet-md {
-  height: 91%;
-  max-width: min(920px, 100%);
+  height: 95.5%;
 }
 
 .rise-sheet-lg {
-  height: 94%;
-  max-width: 100%;
+  height: 96.5%;
 }
 
 .rise-sheet-behind {
-  transform: translateY(calc(var(--sheet-depth, 1) * -6%))
-    scale(calc(1 - var(--sheet-depth, 1) * 0.06));
+  transform: translateY(calc(var(--sheet-depth, 1) * -4.2%))
+    scale(calc(1 - var(--sheet-depth, 1) * 0.046));
+  box-shadow:
+    0 -4px 18px -6px rgba(17, 24, 39, 0.1),
+    0 2px 8px rgba(17, 24, 39, 0.06);
 }
 
 .rise-sheet-behind,
@@ -982,12 +1054,25 @@ input[type="radio"] {
 }
 
 .rise-sheet-grip {
-  flex: none;
+  display: block;
   width: 36px;
   height: 4px;
-  margin: 8px auto 0;
   border-radius: 999px;
-  background: var(--border-strong);
+  background: rgba(17, 24, 39, 0.16);
+  transition:
+    width 180ms var(--ease-out),
+    background-color 180ms var(--ease-out),
+    transform 140ms var(--ease-out);
+}
+
+.rise-sheet-grip-hit:hover .rise-sheet-grip {
+  width: 46px;
+  background: rgba(17, 24, 39, 0.28);
+}
+
+.rise-sheet-grip-hit:active .rise-sheet-grip {
+  transform: scaleX(0.92);
+  background: rgba(17, 24, 39, 0.36);
 }
 
 @keyframes rise-sheet-in {

@@ -1,5 +1,9 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { EXTENSION_PLATFORM_IDS, ExtensionPlatformId } from "@trendpublish/contracts";
+import extensionPkg from "../package.json" with { type: "json" };
+import wxtConfig from "../wxt.config.ts";
 import {
   getPlatformDriver,
   juejinDriver,
@@ -9,7 +13,19 @@ import {
   type PlatformDriver,
 } from "./drivers/index.ts";
 import { buildPlatformDnrRules, PLATFORM_DNR_SPECS } from "./lib/dnr.ts";
-import { ServerClientError, TrendPublishServerClient } from "./lib/server-client.ts";
+import { checkPlatformsWithCookiePreScreen } from "./lib/login-manager.ts";
+import {
+  ensureActiveTabOriginPermission,
+  ensureOriginPermissionForUrl,
+  getExtensionVersion,
+  toOriginPattern,
+} from "./lib/permissions.ts";
+import {
+  exchangePairingTicket,
+  ServerClientError,
+  TrendPublishServerClient,
+} from "./lib/server-client.ts";
+import { parseQuickPairCode } from "./components/settings-panel.tsx";
 import {
   decryptJson,
   encryptJson,
@@ -407,5 +423,267 @@ describe("TrendPublish Companion Extension", () => {
         fetcher,
       }),
     ).rejects.toMatchObject({ code: "NOT_LOGGED_IN" } satisfies Partial<PlatformDriverError>);
+  });
+
+  test("manifest declares activeTab, deduplicated host_permissions, and synced package version", async () => {
+    const manifest = await (typeof wxtConfig.manifest === "function"
+      ? wxtConfig.manifest({
+          browser: "chrome",
+          manifestVersion: 3,
+          mode: "production",
+          command: "build",
+        })
+      : wxtConfig.manifest);
+    expect(extensionPkg.version).toBe("1.1.0");
+    expect(wxtConfig.publicDir).toBe("src/public");
+    const publicDirAbs = path.resolve(import.meta.dirname, "..", wxtConfig.publicDir ?? "public");
+    for (const iconPath of Object.values(manifest?.icons ?? {})) {
+      expect(existsSync(path.join(publicDirAbs, String(iconPath)))).toBe(true);
+    }
+    expect(manifest?.permissions).toContain("activeTab");
+    const hostPermissions = manifest?.host_permissions ?? [];
+    expect(new Set(hostPermissions).size).toBe(hostPermissions.length);
+    // Redundant apex/subdomain duplicates covered by *.domain patterns must stay removed.
+    expect(hostPermissions).not.toContain("https://baijiahao.baidu.com/*");
+    expect(hostPermissions).not.toContain("https://mp.sohu.com/*");
+    expect(hostPermissions).not.toContain("https://segmentfault.com/*");
+    expect(hostPermissions).not.toContain("https://xueqiu.com/*");
+    expect(hostPermissions).not.toContain("https://medium.com/*");
+    expect(hostPermissions).toContain("https://*.baidu.com/*");
+    expect(manifest?.optional_host_permissions).toEqual(["https://*/*", "http://*/*"]);
+  });
+
+  test("permission helpers format origin patterns and request dynamic clip permissions cleanly", async () => {
+    expect(toOriginPattern("https://example.com/posts/1?a=2")).toBe("https://example.com/*");
+    // Chromium match patterns forbid port numbers; ports must be stripped.
+    expect(toOriginPattern("https://my-server.example.com:53683/dashboard")).toBe(
+      "https://my-server.example.com/*",
+    );
+    expect(toOriginPattern("http://127.0.0.1:53698/article.html")).toBe("http://127.0.0.1/*");
+    expect(toOriginPattern("chrome://extensions")).toBeNull();
+    expect(getExtensionVersion("1.1.0")).toBe("1.1.0");
+
+    // Falls back to lastFocusedWindow when currentWindow only contains a chrome-extension:// tab.
+    const fallbackResult = await ensureActiveTabOriginPermission(
+      {
+        async query(queryInfo) {
+          if (queryInfo.currentWindow) {
+            return [{ url: "chrome-extension://abc/sidepanel.html" } as chrome.tabs.Tab];
+          }
+          return [{ url: "https://docs.example.com:8443/guide" } as chrome.tabs.Tab];
+        },
+      },
+      {
+        async contains() {
+          return true;
+        },
+        async request() {
+          return true;
+        },
+      },
+    );
+    expect(fallbackResult).toEqual({
+      ok: true,
+      originPattern: "https://docs.example.com/*",
+    });
+
+    let requestedOrigins: string[] = [];
+    const grantedResult = await ensureOriginPermissionForUrl("https://news.ycombinator.com/item", {
+      async contains() {
+        return false;
+      },
+      async request(perms) {
+        requestedOrigins = perms.origins ?? [];
+        return true;
+      },
+    });
+    expect(grantedResult).toEqual({
+      ok: true,
+      originPattern: "https://news.ycombinator.com/*",
+    });
+    expect(requestedOrigins).toEqual(["https://news.ycombinator.com/*"]);
+
+    const deniedResult = await ensureActiveTabOriginPermission(
+      {
+        async query() {
+          return [{ url: "https://sub.example.org/article" } as chrome.tabs.Tab];
+        },
+      },
+      {
+        async contains() {
+          return false;
+        },
+        async request() {
+          return false;
+        },
+      },
+    );
+    expect(deniedResult.ok).toBe(false);
+    expect(deniedResult.error).toContain("未授予当前网页访问权限");
+
+    const invalidTabResult = await ensureActiveTabOriginPermission(
+      {
+        async query() {
+          return [{ url: "chrome://settings" } as chrome.tabs.Tab];
+        },
+      },
+      {
+        async contains() {
+          return true;
+        },
+        async request() {
+          return true;
+        },
+      },
+    );
+    expect(invalidTabResult.ok).toBe(false);
+  });
+
+  test("Cookie pre-screen skips network session probes for platforms with zero local cookies", async () => {
+    const probed: string[] = [];
+    const fakeDrivers: PlatformDriver[] = [
+      {
+        meta: zhihuDriver.meta,
+        async checkSession() {
+          probed.push("zhihu");
+          return {
+            platform: ExtensionPlatformId.Zhihu,
+            loggedIn: true,
+            platformUserId: "u1",
+            username: "知乎作者",
+            checkedAt: new Date().toISOString(),
+          };
+        },
+        async publish() {
+          throw new Error("unused");
+        },
+      },
+      {
+        meta: juejinDriver.meta,
+        async checkSession() {
+          probed.push("juejin");
+          return {
+            platform: ExtensionPlatformId.Juejin,
+            loggedIn: false,
+            checkedAt: new Date().toISOString(),
+          };
+        },
+        async publish() {
+          throw new Error("unused");
+        },
+      },
+    ];
+
+    const sessions = await checkPlatformsWithCookiePreScreen(fakeDrivers, {
+      cookiesApi: {
+        async getAll({ domain }) {
+          if (domain?.includes("zhihu")) {
+            return [{ name: "z_c0", value: "token" } as chrome.cookies.Cookie];
+          }
+          return [];
+        },
+      },
+    });
+
+    expect(probed).toEqual(["zhihu"]);
+    expect(sessions[0]?.loggedIn).toBe(true);
+    expect(sessions[1]?.loggedIn).toBe(false);
+  });
+
+  test("exchangePairingTicket, autoBindAccounts, and parseQuickPairCode handle 1-click pairing", async () => {
+    expect(parseQuickPairCode("https://tp.example.com/|tp_pair_12345678")).toEqual({
+      serverUrl: "https://tp.example.com",
+      ticket: "tp_pair_12345678",
+    });
+    expect(parseQuickPairCode("invalid-code")).toBeNull();
+
+    const exchanged = await exchangePairingTicket(
+      "http://127.0.0.1:53683",
+      "tp_pair_abcdef12",
+      async (input, init) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        expect(url).toBe("http://127.0.0.1:53683/api/executors/pair/exchange");
+        expect(init?.method).toBe("POST");
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            connectionId: "conn-1",
+            nodeName: "Ego Browser",
+            pairingToken: "tp_ext_secret_token",
+            serverVersion: "4.0.0",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    );
+    expect(exchanged.pairingToken).toBe("tp_ext_secret_token");
+
+    const client = new TrendPublishServerClient({
+      serverUrl: "http://127.0.0.1:53683",
+      pairingToken: exchanged.pairingToken,
+      fetcher: async (input) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        expect(url).toBe("http://127.0.0.1:53683/api/executors/auto-bind");
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            created: [
+              {
+                id: "account-1",
+                name: "知乎 · 作者",
+                channel: ExtensionPlatformId.Zhihu,
+                slotId: "slot-1",
+              },
+            ],
+            skipped: 0,
+          }),
+          { status: 201, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    });
+    const bound = await client.autoBindAccounts([
+      {
+        slotId: "slot-1",
+        platform: ExtensionPlatformId.Zhihu,
+        platformUserId: "u-1",
+        username: "作者",
+      },
+    ]);
+    expect(bound.created).toHaveLength(1);
+  });
+
+  test("TrendPublishServerClient never binds default globalThis.fetch to the client instance (MV3 SW safe)", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = function (this: unknown) {
+      if (this !== globalThis) {
+        throw new TypeError("Failed to execute 'fetch' on 'WorkerGlobalScope': Illegal invocation");
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            connectionId: "c1",
+            nodeName: "SW Node",
+            serverVersion: "4.0.0",
+            pendingCount: 0,
+            draftOnlyDefault: true,
+            autoDispatchDefault: true,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    } as typeof fetch;
+    try {
+      const client = new TrendPublishServerClient({
+        serverUrl: "http://127.0.0.1:53683",
+        pairingToken: "tp_ext_token",
+      });
+      const ping = await client.ping();
+      expect(ping.nodeName).toBe("SW Node");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

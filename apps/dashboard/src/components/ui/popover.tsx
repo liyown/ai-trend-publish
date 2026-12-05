@@ -24,7 +24,7 @@ function PopoverContent({
         align={align}
         sideOffset={sideOffset}
         className={cn(
-          "dropdown-content-motion z-50 w-72 origin-[var(--radix-popover-content-transform-origin)] rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] p-3 text-[var(--ink)] shadow-[var(--shadow-raised)] outline-none",
+          "dropdown-content-motion z-50 w-72 origin-[var(--radix-popover-content-transform-origin)] rounded-[12px] border border-[rgba(17,24,39,0.09)] bg-[rgba(255,255,255,0.96)] p-3 text-[var(--ink)] shadow-[0_14px_36px_-6px_rgba(17,24,39,0.16),0_2px_6px_rgba(17,24,39,0.06)] backdrop-blur-xl outline-none",
           className,
         )}
         {...props}

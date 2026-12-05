@@ -2,17 +2,28 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createConnection,
   deleteConnection,
+  issueExtensionPairTicket,
   listConnections,
   testConnection,
   updateConnection,
 } from "#platform/api/connections.ts";
 import { useEffect, useMemo, useState } from "react";
-import { FlaskConical, Plus, Search } from "lucide-react";
+import {
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  FlaskConical,
+  Link2,
+  Plus,
+  Search,
+} from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 
 import { Button } from "#components/ui/button.tsx";
 import { Input } from "#components/ui/input.tsx";
 import { NativeSelect } from "#components/ui/select.tsx";
+import { SwitchLabel } from "#components/ui/switch.tsx";
 import { Textarea } from "#components/ui/textarea.tsx";
 import { AppDialog, AppDialogFooter } from "#components/product/app-dialog.tsx";
 import { BecomeOpcSubscriptionCard } from "#components/product/becomeopc-subscription-card.tsx";
@@ -25,6 +36,15 @@ import { PageGrid } from "#components/product/page-grid.tsx";
 import { Pagination } from "#components/ui/pagination.tsx";
 import { suggestConnectionName } from "./-connection-naming.ts";
 export { suggestConnectionName } from "./-connection-naming.ts";
+import {
+  EGO_BROWSER_OFFICIAL_URL,
+  EXTENSION_DIRECT_ZIP_URL,
+  formatQuickPairCode,
+  pairCompanionExtension,
+  pingCompanionExtension,
+  type ExtensionBridgeStatus,
+} from "#platform/extension-bridge.ts";
+import { MODEL_PROVIDER_PRESETS } from "#platform/model-presets.ts";
 import { cn } from "#lib/utils.ts";
 import { ConnectorCategory } from "#platform/api/types.ts";
 import type {
@@ -131,7 +151,55 @@ export function ConnectionsPage({
   const [choose, setChoose] = useState(false);
   const [pickerCategory, setPickerCategory] = useState<ConnectionCategoryTab>(category);
   const [pickerQuery, setPickerQuery] = useState("");
+  const [extBridge, setExtBridge] = useState<ExtensionBridgeStatus | null>(null);
+  const [pairBusy, setPairBusy] = useState(false);
+  const [quickPairCode, setQuickPairCode] = useState<string | null>(null);
+  const [copiedPairCode, setCopiedPairCode] = useState(false);
+  const qc = useQueryClient();
   const reduceMotion = useReducedMotion();
+
+  useEffect(() => {
+    if (category === ConnectorCategory.Delivery || category === "all") {
+      void pingCompanionExtension().then(setExtBridge);
+    }
+  }, [category]);
+
+  const handleOneClickPairExtension = async () => {
+    setPairBusy(true);
+    try {
+      const ticketRes = await issueExtensionPairTicket();
+      const origin = window.location.origin;
+      const code = formatQuickPairCode(origin, ticketRes.ticket);
+      setQuickPairCode(code);
+      const liveBridge = extBridge?.detected ? extBridge : await pingCompanionExtension(500);
+      if (liveBridge?.detected) {
+        const bridgeRes = await pairCompanionExtension(origin, ticketRes.ticket);
+        if (bridgeRes.ok) {
+          notifications.success(
+            "浏览器扩展一键配对成功",
+            bridgeRes.message ?? `已自动连接到节点「${ticketRes.nodeName}」`,
+          );
+          await qc.invalidateQueries({ queryKey: connectionsKey() });
+          void pingCompanionExtension().then(setExtBridge);
+          return;
+        }
+        notifications.info(
+          "已生成 60 秒配对码",
+          bridgeRes.error ?? "请复制下方配对码粘贴到扩展「设置」页完成连接。",
+        );
+        return;
+      }
+      await qc.invalidateQueries({ queryKey: connectionsKey() });
+      notifications.success(
+        "已生成 60 秒配对码",
+        "复制下方配对码粘贴到浏览器扩展「设置 → 60 秒配对码快速连接」即可立即连接。",
+      );
+    } catch (error) {
+      notifications.error("扩展一键配对失败", error);
+    } finally {
+      setPairBusy(false);
+    }
+  };
   const remove = useDeleteConnection();
   const definitions = data?.definitions ?? [];
   const connections = data?.items ?? [];
@@ -222,6 +290,70 @@ export function ConnectionsPage({
           })}
         </div>
       </div>
+      {category === ConnectorCategory.Delivery ? (
+        <section className="grid gap-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--ink)]">
+                TrendPublish Companion 浏览器扩展 · 零令牌一键配对
+              </h3>
+              <p className="mt-0.5 text-xs leading-5 text-[var(--muted-strong)]">
+                {extBridge?.detected
+                  ? `已检测到浏览器扩展 v${extBridge.version}${extBridge.connected && extBridge.nodeName ? `（当前在线：${extBridge.nodeName}）` : ""}，点击下方按钮即可免填令牌自动配对。`
+                  : "安装官方扩展后即可免 API 同步知乎、掘金、小红书、B 站、抖音、公众号网页版等 20 个平台草稿箱；推荐配合 Ego 浏览器隔离多账号。"}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="primary"
+                size="sm"
+                loading={pairBusy}
+                onClick={() => void handleOneClickPairExtension()}
+              >
+                {!pairBusy && <Link2 className="size-3.5" />}
+                {extBridge?.detected ? "一键配对浏览器扩展" : "生成 60 秒配对码"}
+              </Button>
+              <a
+                href={EXTENSION_DIRECT_ZIP_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface)]"
+              >
+                <Download className="size-3.5" />
+                下载扩展 ZIP
+              </a>
+              <a
+                href={EGO_BROWSER_OFFICIAL_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface)]"
+              >
+                <ExternalLink className="size-3.5" />
+                Ego 浏览器官网
+              </a>
+            </div>
+          </div>
+          {quickPairCode ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-xs">
+              <code className="truncate font-mono text-[11px] text-[var(--ink)]">
+                {quickPairCode}
+              </code>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(quickPairCode);
+                  setCopiedPairCode(true);
+                  window.setTimeout(() => setCopiedPairCode(false), 1800);
+                }}
+              >
+                {copiedPairCode ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                {copiedPairCode ? "已复制" : "复制 60 秒配对码"}
+              </Button>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
       <EntityList
         title={category === "all" ? "连接列表" : `${activeTab.label}连接`}
         description={
@@ -483,6 +615,40 @@ function ConnectionDialog({
       size="medium"
     >
       <div className="grid gap-4">
+        {!editor.connection &&
+        (editor.definition.id === "openai-compatible" || editor.definition.id === "gemini") ? (
+          <div className="grid gap-2 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] p-3">
+            <span className="text-xs font-medium text-[var(--ink)]">
+              快捷填充主流服务商预设（选完后只需粘贴 API Key）
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {MODEL_PROVIDER_PRESETS.filter(
+                (preset) => preset.connectorId === editor.definition.id,
+              ).map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    setName(preset.connectionName);
+                    setValues((current) => ({
+                      ...current,
+                      ...(preset.connectorId === "gemini"
+                        ? { apiHost: preset.endpointUrl, model: preset.defaultModel }
+                        : { baseUrl: preset.endpointUrl, model: preset.defaultModel }),
+                    }));
+                    setResult(undefined);
+                  }}
+                  className="rounded border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] transition-colors hover:border-[var(--ink)]"
+                >
+                  {preset.label}
+                  <span className="ml-1.5 text-[10px] font-normal text-[var(--muted)]">
+                    {preset.badge}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
         <div className="grid gap-4">
           {primaryFields.map((field) => (
             <ConnectionField
@@ -517,14 +683,12 @@ function ConnectionDialog({
                 <Input value={name} onChange={(e) => setName(e.target.value)} />
               </FormField>
               <FormField label="状态">
-                <label className="flex min-h-11 items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={enabled}
-                    onChange={(e) => setEnabled(e.target.checked)}
-                  />
-                  启用
-                </label>
+                <SwitchLabel
+                  className="min-h-11"
+                  checked={enabled}
+                  onCheckedChange={setEnabled}
+                  label="启用"
+                />
               </FormField>
             </div>
             {defaultFields.length ? (
@@ -675,14 +839,12 @@ function ConnectionField({
   return (
     <FormField label={field.label} required={field.required} helper={field.description}>
       {field.input === "boolean" ? (
-        <label className="flex min-h-11 items-center gap-2">
-          <input
-            type="checkbox"
-            checked={Boolean(value)}
-            onChange={(event) => onChange(event.target.checked)}
-          />
-          启用
-        </label>
+        <SwitchLabel
+          className="min-h-11"
+          checked={Boolean(value)}
+          onCheckedChange={(checked) => onChange(checked)}
+          label="启用"
+        />
       ) : field.input === "select" ? (
         <NativeSelect
           value={connectionFieldValue(value)}

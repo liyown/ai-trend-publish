@@ -8,6 +8,7 @@ import {
 import { Button } from "#components/ui/button.tsx";
 import { Input } from "#components/ui/input.tsx";
 import { NativeSelect } from "#components/ui/select.tsx";
+import { SwitchLabel } from "#components/ui/switch.tsx";
 import { EmptyState } from "#components/product/empty-state.tsx";
 import { FormField } from "#components/product/form-field.tsx";
 import { cn } from "#lib/utils.ts";
@@ -253,19 +254,17 @@ function SectionContent({
                 与浏览器扩展会自动参与路由和降级兜底，无需逐个授权。
               </p>
             </div>
-            <label className="flex shrink-0 items-center gap-2 text-sm font-medium">
-              <input
-                type="checkbox"
-                checked={agent.allowAdHocSearch !== false}
-                onChange={(event) =>
-                  update({
-                    ...form,
-                    agent: { ...agent, allowAdHocSearch: event.target.checked },
-                  })
-                }
-              />
-              允许写稿时自主联网补证
-            </label>
+            <SwitchLabel
+              className="shrink-0 font-medium"
+              checked={agent.allowAdHocSearch !== false}
+              onCheckedChange={(checked) =>
+                update({
+                  ...form,
+                  agent: { ...agent, allowAdHocSearch: checked },
+                })
+              }
+              label="允许写稿时自主联网补证"
+            />
           </div>
           {toolConnections.length > 0 ? (
             <details className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] p-3">

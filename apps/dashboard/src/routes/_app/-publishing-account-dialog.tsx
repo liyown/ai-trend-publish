@@ -15,9 +15,11 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { formatBecomeOpcPlan, useBecomeOpcStatus } from "#platform/api/becomeopc.ts";
 import { testChannelAccount } from "#platform/api/channel-accounts.ts";
 import { listConnections } from "#platform/api/connections.ts";
+import { EGO_BROWSER_OFFICIAL_URL, EXTENSION_DIRECT_ZIP_URL } from "#platform/extension-bridge.ts";
 import { Button, buttonVariants } from "#components/ui/button.tsx";
 import { Input } from "#components/ui/input.tsx";
 import { NativeSelect } from "#components/ui/select.tsx";
+import { SwitchLabel } from "#components/ui/switch.tsx";
 import { AppDialog, AppDialogFooter } from "#components/product/app-dialog.tsx";
 import { FormField } from "#components/product/form-field.tsx";
 import { FormError } from "#components/product/form-error.tsx";
@@ -378,14 +380,12 @@ export function AccountDialog({
                   </NativeSelect>
                 </FormField>
                 <FormField label="状态">
-                  <label className="flex min-h-10 items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={form.enabled}
-                      onChange={(event) => updateForm({ ...form, enabled: event.target.checked })}
-                    />
-                    启用此账号
-                  </label>
+                  <SwitchLabel
+                    className="min-h-10"
+                    checked={form.enabled}
+                    onCheckedChange={(checked) => updateForm({ ...form, enabled: checked })}
+                    label="启用此账号"
+                  />
                 </FormField>
               </>
             ) : null}
@@ -543,10 +543,35 @@ export function AccountDialog({
                         ))}
                       </NativeSelect>
                     ) : (
-                      <p className="leading-5 text-[var(--muted-strong)]">
-                        暂未检测到该平台的本机隔离账号槽位。可直接留空复用浏览器主会话，或在扩展侧边栏「平台」页点击「导入当前
-                        / 添加账号」后重新打开此弹窗即可一键绑定。
-                      </p>
+                      <div className="grid gap-1.5 leading-5 text-[var(--muted-strong)]">
+                        <p>
+                          暂未检测到该平台的本机隔离账号槽位。可直接留空复用浏览器主会话，或在扩展侧边栏「平台」页点击「一键导入全部已登录平台」（会自动创建并绑定发布账号）。
+                        </p>
+                        <div className="flex flex-wrap items-center gap-3 text-xs">
+                          <a
+                            href="/dashboard/connections?category=delivery"
+                            className="font-medium text-[var(--accent)] hover:underline"
+                          >
+                            前往一键配对扩展
+                          </a>
+                          <a
+                            href={EXTENSION_DIRECT_ZIP_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="hover:text-[var(--ink)] hover:underline"
+                          >
+                            下载扩展 ZIP
+                          </a>
+                          <a
+                            href={EGO_BROWSER_OFFICIAL_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="hover:text-[var(--ink)] hover:underline"
+                          >
+                            推荐：Ego 浏览器
+                          </a>
+                        </div>
+                      </div>
                     )}
                   </div>
                 ) : null}
@@ -907,14 +932,12 @@ function AccountConnectionField({
   return (
     <FormField label={field.label} required={field.required} helper={field.description}>
       {field.input === "boolean" ? (
-        <label className="flex min-h-10 items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={Boolean(value)}
-            onChange={(event) => onChange(event.target.checked)}
-          />
-          启用
-        </label>
+        <SwitchLabel
+          className="min-h-10"
+          checked={Boolean(value)}
+          onCheckedChange={(checked) => onChange(checked)}
+          label="启用"
+        />
       ) : field.input === "select" ? (
         <NativeSelect value={scalarValue(value)} onChange={(event) => onChange(event.target.value)}>
           {field.options?.map((option) => (

@@ -28,7 +28,10 @@ function DialogOverlay({
   return (
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
-      className={cn("dialog-overlay-motion fixed inset-0 z-50 bg-black/42", className)}
+      className={cn(
+        "dialog-overlay-motion fixed inset-0 z-50 bg-[rgba(15,23,42,0.34)] backdrop-blur-[3px]",
+        className,
+      )}
       {...props}
     />
   );
@@ -58,7 +61,7 @@ function DialogContent({
           {showCloseButton && (
             <DialogPrimitive.Close
               data-slot="dialog-close"
-              className="absolute right-4 top-3.5 grid size-8 place-items-center rounded-[var(--radius-sm)] text-[var(--muted)] transition-colors hover:bg-[var(--surface-2)] hover:text-[var(--ink)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:size-4"
+              className="absolute right-4 top-3.5 grid size-7 cursor-pointer place-items-center rounded-full bg-[rgba(17,24,39,0.055)] text-[var(--muted-strong)] transition-[background-color,color,transform] duration-[var(--duration-fast)] hover:bg-[rgba(17,24,39,0.10)] hover:text-[var(--ink)] active:scale-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:size-3.5"
             >
               <XIcon />
               <span className="sr-only">关闭</span>

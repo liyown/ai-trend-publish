@@ -1,3 +1,4 @@
+import { AlertCircle, CheckCircle2, X } from "lucide-react";
 import { SettingsPanel } from "../../components/settings-panel.tsx";
 import { Badge, BrandMark } from "../../components/ui.tsx";
 import { useExtensionState } from "../../hooks/use-extension-state.ts";
@@ -20,6 +21,42 @@ export function OptionsApp() {
           </Badge>
         </header>
 
+        {state.bannerError ? (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-[var(--radius-sm)] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger)]"
+          >
+            <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+            <span className="flex-1 leading-5">{state.bannerError}</span>
+            <button
+              type="button"
+              aria-label="关闭错误提示"
+              onClick={() => state.setBannerError(null)}
+              className="shrink-0 opacity-70 hover:opacity-100"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        ) : null}
+
+        {state.bannerNotice ? (
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-[var(--radius-sm)] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-xs text-[var(--success)]"
+          >
+            <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" />
+            <span className="flex-1 leading-5">{state.bannerNotice}</span>
+            <button
+              type="button"
+              aria-label="关闭通知"
+              onClick={() => state.setBannerNotice(null)}
+              className="shrink-0 opacity-70 hover:opacity-100"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        ) : null}
+
         <SettingsPanel
           settings={state.settings}
           runtime={state.runtime}
@@ -27,6 +64,7 @@ export function OptionsApp() {
           busyAction={state.busyAction}
           onSave={state.saveConfig}
           onTest={state.testConnection}
+          onPairWithTicket={state.exchangePairingTicket}
         />
       </div>
     </div>

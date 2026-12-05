@@ -4,22 +4,25 @@ import { Loader2 } from "lucide-react";
 import { cn } from "#lib/utils.ts";
 
 export const buttonVariants = cva(
-  "inline-flex min-h-9 items-center justify-center gap-2 whitespace-nowrap rounded-[var(--radius-sm)] px-3 text-sm font-medium transition-[background-color,border-color,color,transform,box-shadow] duration-[var(--duration-fast)] ease-[var(--ease-out)] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50",
+  "inline-flex min-h-9 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-[var(--radius-sm)] px-3 text-sm font-medium transition-[background-color,border-color,color,transform,box-shadow] duration-[var(--duration-fast)] ease-[var(--ease-out)] active:scale-[0.975] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[rgba(17,24,39,0.12)] focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-45",
   {
     variants: {
       variant: {
         default:
-          "border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-xs)] hover:bg-[var(--surface-2)]",
+          "border border-[rgba(17,24,39,0.11)] bg-[var(--surface)] text-[var(--ink)] shadow-[0_1px_1.5px_rgba(17,24,39,0.04),inset_0_1px_0_rgba(255,255,255,0.85)] hover:border-[rgba(17,24,39,0.18)] hover:bg-[var(--surface-2)]",
         destructive:
-          "bg-[var(--danger)] text-white hover:bg-[var(--danger-strong)] focus-visible:ring-[color-mix(in_srgb,var(--danger)_24%,transparent)]",
+          "bg-[var(--danger)] text-white shadow-[0_1px_2px_rgba(197,48,48,0.22),inset_0_1px_0_rgba(255,255,255,0.16)] hover:bg-[var(--danger-strong)] focus-visible:ring-[color-mix(in_srgb,var(--danger)_24%,transparent)]",
         outline:
-          "border border-[var(--border)] bg-transparent text-[var(--ink)] hover:bg-[var(--overlay)]",
-        primary: "bg-[var(--ink)] text-white shadow-[var(--shadow-xs)] hover:bg-[var(--ink-2)]",
+          "border border-[rgba(17,24,39,0.11)] bg-transparent text-[var(--ink)] hover:border-[rgba(17,24,39,0.18)] hover:bg-[var(--overlay)]",
+        primary:
+          "bg-[var(--ink)] text-white shadow-[0_1px_2px_rgba(17,24,39,0.20),inset_0_1px_0_rgba(255,255,255,0.14)] hover:bg-[var(--ink-2)]",
         secondary:
-          "border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-xs)] hover:bg-[var(--surface-2)]",
+          "border border-[rgba(17,24,39,0.11)] bg-[var(--surface)] text-[var(--ink)] shadow-[0_1px_1.5px_rgba(17,24,39,0.04),inset_0_1px_0_rgba(255,255,255,0.85)] hover:border-[rgba(17,24,39,0.18)] hover:bg-[var(--surface-2)]",
         ghost: "text-[var(--muted-strong)] hover:bg-[var(--overlay)] hover:text-[var(--ink)]",
-        danger: "bg-[var(--danger)] text-white hover:bg-[var(--danger-strong)]",
-        accent: "bg-[var(--accent)] text-[var(--accent-ink)] hover:bg-[var(--accent-strong)]",
+        danger:
+          "bg-[var(--danger)] text-white shadow-[0_1px_2px_rgba(197,48,48,0.22),inset_0_1px_0_rgba(255,255,255,0.16)] hover:bg-[var(--danger-strong)]",
+        accent:
+          "bg-[var(--accent)] text-[var(--accent-ink)] shadow-[0_1px_2px_rgba(232,95,53,0.28),inset_0_1px_0_rgba(255,255,255,0.22)] hover:bg-[var(--accent-strong)] focus-visible:ring-[rgba(232,95,53,0.28)]",
         link: "text-[var(--ink)] underline-offset-4 hover:underline",
       },
       size: {

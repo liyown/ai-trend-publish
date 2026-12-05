@@ -9,9 +9,12 @@ import {
   PublicationTargetStatus,
   SourceKind,
   WorkspaceKind,
+  type ChannelAccount,
+  type ExtensionAutoBindResponse,
   type ExtensionClipResponse,
   type ExtensionClipSourceOption,
   type ExtensionDeliveryRecord,
+  type ExtensionPairExchangeResponse,
   type ExtensionPingResponse,
   type ExtensionPlatformId,
   type KnowledgeBase,
@@ -24,6 +27,8 @@ import { createWorkspaceEntity, reviseWorkspaceEntity } from "#workspace";
 import { factory, type AppVariables } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
 import { safeEqual } from "../middleware/auth.ts";
+import { defaultPairingTicketStore } from "./pairing-tickets.ts";
+import { SERVER_VERSION } from "../../shared/utils/server-version.ts";
 
 const platformIdSchema = z.enum(
   EXTENSION_PLATFORM_IDS as [ExtensionPlatformId, ...ExtensionPlatformId[]],
@@ -100,6 +105,25 @@ const clipSchema = z.object({
   knowledgeBaseId: z.string().trim().min(1).max(200).optional(),
   sourceId: z.string().trim().min(1).max(200).optional(),
   tags: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+});
+
+const pairExchangeSchema = z.object({
+  ticket: z.string().trim().min(8).max(200),
+});
+
+const autoBindSchema = z.object({
+  slots: z
+    .array(
+      z.object({
+        slotId: z.string().trim().min(1).max(120),
+        platform: platformIdSchema,
+        label: z.string().trim().max(120).optional(),
+        platformUserId: z.string().trim().min(1).max(200),
+        username: z.string().trim().min(1).max(120),
+      }),
+    )
+    .min(1)
+    .max(40),
 });
 
 interface AuthenticatedExecutor {
@@ -199,7 +223,7 @@ const ping = factory.createHandlers(async (c) => {
     ok: true,
     connectionId: executor.connectionId,
     nodeName: executor.nodeName,
-    serverVersion: "4.0.0",
+    serverVersion: SERVER_VERSION,
     pendingCount,
     draftOnlyDefault: executor.draftOnly,
     autoDispatchDefault: executor.autoDispatch,
@@ -577,9 +601,117 @@ const clipPage = factory.createHandlers(
   },
 );
 
+const exchangePairTicket = factory.createHandlers(
+  zValidator("json", pairExchangeSchema, jsonValidator),
+  async (c) => {
+    const { ticket } = c.req.valid("json");
+    const consumed = defaultPairingTicketStore.consume(ticket);
+    if (!consumed) {
+      throw new HttpError("配对码无效、已过期或已被使用，请在工作台重新点击一键配对", 401);
+    }
+    const response: ExtensionPairExchangeResponse = {
+      ok: true,
+      connectionId: consumed.connectionId,
+      nodeName: consumed.nodeName,
+      pairingToken: consumed.pairingToken,
+      serverVersion: SERVER_VERSION,
+    };
+    return c.json(response);
+  },
+);
+
+const autoBindAccounts = factory.createHandlers(
+  zValidator("json", autoBindSchema, jsonValidator),
+  async (c) => {
+    await authenticateExecutor(c);
+    const { slots } = c.req.valid("json");
+    const runtime = await c.var.deps.getRuntime();
+    const existingAccounts = await runtime.workspace.list(WorkspaceKind.ChannelAccount);
+    const channelDefs = new Map(runtime.channels.definitions().map((def) => [def.id, def]));
+
+    const created: ExtensionAutoBindResponse["created"] = [];
+    let skipped = 0;
+
+    for (const slot of slots) {
+      const channelDef = channelDefs.get(slot.platform);
+      if (!channelDef || !channelDef.connectorIds.includes(slot.platform)) {
+        skipped += 1;
+        continue;
+      }
+      const alreadyExists = existingAccounts.some((account) => {
+        if (account.channel !== slot.platform) return false;
+        const s = account.settings ?? {};
+        return (
+          s["targetAccountSlotId"] === slot.slotId ||
+          (slot.platformUserId && s["targetPlatformUserId"] === slot.platformUserId)
+        );
+      });
+      if (alreadyExists) {
+        skipped += 1;
+        continue;
+      }
+
+      const accountId = `account-${crypto.randomUUID()}`;
+      const connectionId = `channel-${accountId}`;
+      const displayName = slot.label?.trim() || `${channelDef.name} · ${slot.username}`;
+      const settings = {
+        draftOnly: true,
+        defaultTags: "",
+        targetAccountSlotId: slot.slotId,
+        targetPlatformUserId: slot.platformUserId,
+        targetUsername: slot.username,
+      };
+      const connection = await runtime.connectionManager.save({
+        id: connectionId,
+        connectorId: slot.platform,
+        name: displayName,
+        enabled: true,
+        settings,
+        credentials: {},
+        metadata: { managedBy: "channel-account", accountId },
+      });
+      try {
+        const channelAccount = createWorkspaceEntity({
+          id: accountId,
+          name: displayName,
+          enabled: true,
+          channel: slot.platform,
+          connectionId,
+          settings,
+          connectorId: connection.connectorId,
+          credentialState: connection.credentialState,
+          publisher: {
+            toolConnectionIds: [],
+          },
+        }) as ChannelAccount;
+        await runtime.workspace.save(WorkspaceKind.ChannelAccount, channelAccount);
+        existingAccounts.push(channelAccount);
+        created.push({
+          id: accountId,
+          name: displayName,
+          channel: slot.platform,
+          slotId: slot.slotId,
+        });
+      } catch (error) {
+        await runtime.connectionManager.remove(connectionId);
+        throw error;
+      }
+    }
+
+    const response: ExtensionAutoBindResponse = {
+      ok: true,
+      created,
+      skipped,
+    };
+    return c.json(response, created.length > 0 ? 201 : 200);
+  },
+);
+
 export const executorRoutes = new Hono<{ Variables: AppVariables }>()
   .use("/api/executors/*", extensionCors)
   .options("/api/executors/*", (c) => c.body(null, 204))
+  .post("/api/executors/pair/exchange", ...exchangePairTicket)
+  .post("/api/executors/auto-bind", ...autoBindAccounts)
   .post("/api/executors/ping", ...ping)
   .post("/api/executors/heartbeat", ...heartbeat)
   .get("/api/executors/deliveries", ...listDeliveries)

@@ -235,3 +235,38 @@ export interface ExtensionClipSourceOption {
   name: string;
   tags: string[];
 }
+
+export interface ExtensionPairTicketResponse {
+  ticket: string;
+  expiresAt: string;
+  connectionId: string;
+  nodeName: string;
+  createdConnection: boolean;
+}
+
+export interface ExtensionPairExchangeResponse {
+  ok: true;
+  connectionId: string;
+  nodeName: string;
+  pairingToken: string;
+  serverVersion: string;
+}
+
+export interface ExtensionAutoBindSlotInput {
+  slotId: string;
+  platform: ExtensionPlatformId;
+  label?: string;
+  platformUserId: string;
+  username: string;
+}
+
+export interface ExtensionAutoBindResponse {
+  ok: true;
+  created: Array<{
+    id: string;
+    name: string;
+    channel: ExtensionPlatformId;
+    slotId: string;
+  }>;
+  skipped: number;
+}

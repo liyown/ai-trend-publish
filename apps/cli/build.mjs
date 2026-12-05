@@ -1,12 +1,13 @@
 import { build } from "esbuild";
 import { execSync } from "node:child_process";
-import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "../..");
 const serverRoot = resolve(repoRoot, "apps/server");
+const cliPackage = JSON.parse(readFileSync(resolve(here, "package.json"), "utf8"));
 
 // 1. Dashboard static assets (served by the bundled server).
 execSync("pnpm --filter @trendpublish/dashboard build", { cwd: repoRoot, stdio: "inherit" });
@@ -22,6 +23,8 @@ await build({
   target: "node20",
   format: "esm",
   external: ["better-sqlite3", "pm2", "undici", "@aws-sdk/client-s3"],
+  // The bundle has no package.json next to it at runtime, so bake the version in.
+  define: { __TRENDPUBLISH_VERSION__: JSON.stringify(cliPackage.version) },
   sourcemap: false,
   logLevel: "info",
   banner: {

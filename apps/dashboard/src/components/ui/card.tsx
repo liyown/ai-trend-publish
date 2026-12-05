@@ -13,7 +13,7 @@ export function Card({
   return (
     <Comp
       className={cn(
-        "rounded-[var(--radius)] border border-[color-mix(in_srgb,var(--border)_82%,transparent)] bg-[var(--surface)] shadow-[var(--shadow-soft)] transition duration-200 ease-[var(--ease-standard)]",
+        "rounded-[var(--radius)] border border-[rgba(17,24,39,0.085)] bg-[var(--surface)] shadow-[0_1px_2px_rgba(17,24,39,0.04),0_3px_10px_-2px_rgba(17,24,39,0.035)] transition-[border-color,box-shadow] duration-200 ease-[var(--ease-standard)]",
         className,
       )}
     >

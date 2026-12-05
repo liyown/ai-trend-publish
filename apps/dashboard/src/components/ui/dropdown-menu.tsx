@@ -48,7 +48,7 @@ function DropdownMenuContent({
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
         className={cn(
-          "dropdown-content-motion z-50 max-h-[min(18rem,var(--radix-dropdown-menu-content-available-height))] min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] p-1 text-[var(--ink)] shadow-[var(--shadow-raised)]",
+          "dropdown-content-motion z-50 max-h-[min(18rem,var(--radix-dropdown-menu-content-available-height))] min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-[10px] border border-[rgba(17,24,39,0.09)] bg-[rgba(255,255,255,0.96)] p-1 text-[var(--ink)] shadow-[0_12px_32px_-4px_rgba(17,24,39,0.15),0_2px_6px_rgba(17,24,39,0.06)] backdrop-blur-xl",
           className,
         )}
         {...props}
@@ -73,7 +73,7 @@ function DropdownMenuItem({
       data-inset={inset}
       data-variant={variant}
       className={cn(
-        "relative flex cursor-default items-center gap-2 rounded-[var(--radius-xs)] px-2 py-1.5 text-sm text-[var(--ink)] outline-hidden select-none focus:bg-[var(--surface-3)] focus:text-[var(--ink)] data-[disabled]:pointer-events-none data-[disabled]:text-[var(--muted)] data-[disabled]:opacity-55 data-[inset]:pl-8 data-[variant=destructive]:text-[var(--danger)] data-[variant=destructive]:focus:bg-[var(--danger-bg)] data-[variant=destructive]:focus:text-[var(--danger-strong)] [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-[var(--muted)] data-[variant=destructive]:*:[svg]:text-[var(--danger)]!",
+        "relative flex cursor-pointer items-center gap-2 rounded-[6px] px-2 py-1.5 text-sm text-[var(--ink)] outline-hidden select-none transition-colors duration-100 focus:bg-[rgba(17,24,39,0.06)] focus:text-[var(--ink)] data-[disabled]:pointer-events-none data-[disabled]:text-[var(--muted)] data-[disabled]:opacity-55 data-[inset]:pl-8 data-[variant=destructive]:text-[var(--danger)] data-[variant=destructive]:focus:bg-[var(--danger-bg)] data-[variant=destructive]:focus:text-[var(--danger-strong)] [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-[var(--muted)] data-[variant=destructive]:*:[svg]:text-[var(--danger)]!",
         className,
       )}
       {...props}

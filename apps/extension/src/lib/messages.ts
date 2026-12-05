@@ -4,9 +4,11 @@ import type { ExtensionRuntimeState, ExtensionSettings, SyncHistoryEntry } from 
 export type BackgroundCommand =
   | { type: "GET_SNAPSHOT" }
   | { type: "TEST_CONNECTION"; serverUrl: string; pairingToken: string }
+  | { type: "EXCHANGE_PAIRING_TICKET"; serverUrl: string; ticket: string }
   | { type: "SAVE_SETTINGS"; patch: Partial<ExtensionSettings> }
   | { type: "SYNC_NOW" }
   | { type: "CHECK_PLATFORMS"; platform?: ExtensionPlatformId }
+  | { type: "SCAN_AND_IMPORT_LOGGED_IN"; platforms?: ExtensionPlatformId[]; autoBind?: boolean }
   | { type: "RUN_DELIVERY"; deliveryId: string }
   | { type: "RUN_ALL_PENDING" }
   | { type: "CLEAR_HISTORY" }
@@ -30,6 +32,9 @@ export type BackgroundResponse =
       runtime?: ExtensionRuntimeState;
       history?: SyncHistoryEntry[];
       account?: ExtensionAccountSlot;
+      importedCount?: number;
+      boundCount?: number;
+      extensionVersion?: string;
       message?: string;
     }
   | { ok: false; error: string };

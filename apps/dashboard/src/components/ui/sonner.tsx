@@ -27,16 +27,17 @@ export function Toaster(props: ToasterProps) {
       }}
       style={
         {
-          "--normal-bg": "var(--surface)",
+          "--normal-bg": "rgba(255, 255, 255, 0.94)",
           "--normal-text": "var(--ink)",
-          "--normal-border": "var(--border)",
-          "--border-radius": "var(--radius-sm)",
+          "--normal-border": "rgba(17, 24, 39, 0.09)",
+          "--border-radius": "12px",
         } as CSSProperties
       }
       toastOptions={{
         classNames: {
-          toast: "font-sans shadow-[var(--shadow-raised)]",
-          title: "text-sm font-semibold",
+          toast:
+            "font-sans backdrop-blur-xl shadow-[0_12px_32px_-4px_rgba(17,24,39,0.15),0_2px_6px_rgba(17,24,39,0.06)]",
+          title: "text-sm font-semibold tracking-[-0.01em]",
           description: "text-xs leading-5 text-[var(--muted-strong)]",
         },
       }}

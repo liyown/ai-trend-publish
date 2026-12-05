@@ -8,14 +8,17 @@ import {
 import { getPlatformDriver, PLATFORM_DRIVERS, PlatformDriverError } from "../drivers/index.ts";
 import { installPlatformDnrRules } from "../lib/dnr.ts";
 import {
+  batchImportLoggedInAccounts,
   cancelGuidedLogin,
   captureCurrentBrowserAccount,
+  checkPlatformsWithCookiePreScreen,
   startGuidedLogin,
   verifyVaultAccountSlot,
 } from "../lib/login-manager.ts";
 import type { BackgroundCommand, BackgroundResponse } from "../lib/messages.ts";
 import { captureUrlInBackgroundTab, clipActiveTabToServer } from "../lib/page-capture.ts";
-import { TrendPublishServerClient } from "../lib/server-client.ts";
+import { getExtensionVersion } from "../lib/permissions.ts";
+import { exchangePairingTicket, TrendPublishServerClient } from "../lib/server-client.ts";
 import {
   deleteVaultSlot,
   listPublicAccountSlots,
@@ -33,7 +36,6 @@ import {
 } from "../lib/storage.ts";
 
 const POLL_ALARM_NAME = "trendpublish-poll";
-const EXTENSION_VERSION = "1.1.0";
 
 let executionInFlight = false;
 
@@ -115,7 +117,30 @@ async function handleCommand(command: BackgroundCommand): Promise<BackgroundResp
         getRuntimeState(),
         getSyncHistory(),
       ]);
-      return { ok: true, settings, runtime, history };
+      return {
+        ok: true,
+        settings,
+        runtime,
+        history,
+        extensionVersion: getExtensionVersion(),
+      };
+    }
+
+    case "EXCHANGE_PAIRING_TICKET": {
+      const exchanged = await exchangePairingTicket(command.serverUrl, command.ticket);
+      const settings = await saveSettings({
+        serverUrl: command.serverUrl,
+        pairingToken: exchanged.pairingToken,
+      });
+      await reschedulePollAlarm(settings);
+      await syncWithServer({ allowAutoRun: false });
+      const runtime = await getRuntimeState();
+      return {
+        ok: true,
+        settings,
+        runtime,
+        message: `已完成一键配对：${exchanged.nodeName}（服务端 v${exchanged.serverVersion}）`,
+      };
     }
 
     case "TEST_CONNECTION": {
@@ -162,6 +187,62 @@ async function handleCommand(command: BackgroundCommand): Promise<BackgroundResp
       }
       const runtime = await getRuntimeState();
       return { ok: true, runtime };
+    }
+
+    case "SCAN_AND_IMPORT_LOGGED_IN": {
+      const targetDrivers = command.platforms?.length
+        ? PLATFORM_DRIVERS.filter((driver) => command.platforms!.includes(driver.meta.id))
+        : PLATFORM_DRIVERS;
+      const existingSlots = await listPublicAccountSlots();
+      const batch = await batchImportLoggedInAccounts(targetDrivers, existingSlots);
+      await updateRuntimeState((current) => {
+        const nextPlatforms = { ...current.platforms };
+        for (const session of batch.sessions) {
+          nextPlatforms[session.platform] = session;
+        }
+        return { ...current, platforms: nextPlatforms };
+      });
+      const allSlots = await refreshVaultSlotsInRuntime();
+      const settings = await getSettings();
+      let boundCount = 0;
+      if (settings.serverUrl && settings.pairingToken) {
+        await syncWithServer({ allowAutoRun: false });
+        if (command.autoBind !== false && allSlots.length > 0) {
+          const client = new TrendPublishServerClient({
+            serverUrl: settings.serverUrl,
+            pairingToken: settings.pairingToken,
+          });
+          const bindSlots = (batch.imported.length > 0 ? batch.imported : allSlots).map((slot) => ({
+            slotId: slot.slotId,
+            platform: slot.platform,
+            ...(slot.label ? { label: slot.label } : {}),
+            platformUserId: slot.platformUserId,
+            username: slot.username,
+          }));
+          try {
+            const bindRes = await client.autoBindAccounts(bindSlots);
+            boundCount = bindRes.created.length;
+          } catch {
+            // Auto-bind is best-effort; vault import still succeeded locally.
+          }
+        }
+      }
+      const runtime = await getRuntimeState();
+      const summary =
+        batch.imported.length > 0
+          ? `已加密导入 ${batch.imported.length} 个已登录平台至本机保险库${boundCount > 0 ? `，并在工作台自动绑定 ${boundCount} 个发布账号` : ""}`
+          : boundCount > 0
+            ? `保险库已有 ${allSlots.length} 个账号，已在工作台自动补全绑定 ${boundCount} 个发布账号`
+            : batch.skipped > 0
+              ? `扫描完成：已登录的 ${batch.skipped} 个平台均已在保险库中`
+              : "扫描完成：当前浏览器未检测到已登录的创作者平台，请先登录目标平台或点击「+ 添加账号」";
+      return {
+        ok: true,
+        runtime,
+        importedCount: batch.imported.length,
+        boundCount,
+        message: summary,
+      };
     }
 
     case "RUN_DELIVERY": {
@@ -294,7 +375,9 @@ async function checkPlatforms(
   const drivers = targetPlatform
     ? PLATFORM_DRIVERS.filter((driver) => driver.meta.id === targetPlatform)
     : PLATFORM_DRIVERS;
-  const results = await Promise.all(drivers.map((driver) => driver.checkSession()));
+  const results = targetPlatform
+    ? await Promise.all(drivers.map((driver) => driver.checkSession()))
+    : await checkPlatformsWithCookiePreScreen(drivers);
   await updateRuntimeState((current) => {
     const nextPlatforms = { ...current.platforms };
     for (const session of results) {
@@ -324,7 +407,7 @@ async function syncWithServer(options: { allowAutoRun: boolean }): Promise<void>
     }
     const accountSlots = await listPublicAccountSlots();
     await client.heartbeat({
-      extensionVersion: EXTENSION_VERSION,
+      extensionVersion: getExtensionVersion(),
       platforms: platformList,
       accounts: accountSlots,
     });

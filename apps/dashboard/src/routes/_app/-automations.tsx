@@ -14,6 +14,7 @@ import { Button } from "#components/ui/button.tsx";
 import { Input } from "#components/ui/input.tsx";
 import { Textarea } from "#components/ui/textarea.tsx";
 import { NativeSelect } from "#components/ui/select.tsx";
+import { SwitchLabel } from "#components/ui/switch.tsx";
 import { AppDialog, AppDialogFooter } from "#components/product/app-dialog.tsx";
 import { FormField } from "#components/product/form-field.tsx";
 import { Badge } from "#components/ui/badge.tsx";
@@ -222,14 +223,12 @@ function AutomationDialog({
             />
           </FormField>
           <FormField label="状态">
-            <label className="flex min-h-11 items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={form.enabled}
-                onChange={(event) => setForm({ ...form, enabled: event.target.checked })}
-              />
-              启用任务
-            </label>
+            <SwitchLabel
+              className="min-h-11"
+              checked={form.enabled}
+              onCheckedChange={(checked) => setForm({ ...form, enabled: checked })}
+              label="启用任务"
+            />
           </FormField>
         </section>
 

@@ -28,6 +28,7 @@ import { factory, type AppVariables } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
 import { safeEqual } from "../middleware/auth.ts";
 import { defaultPairingTicketStore } from "./pairing-tickets.ts";
+import { SERVER_VERSION } from "../../shared/utils/server-version.ts";
 
 const platformIdSchema = z.enum(
   EXTENSION_PLATFORM_IDS as [ExtensionPlatformId, ...ExtensionPlatformId[]],
@@ -222,7 +223,7 @@ const ping = factory.createHandlers(async (c) => {
     ok: true,
     connectionId: executor.connectionId,
     nodeName: executor.nodeName,
-    serverVersion: "4.0.0",
+    serverVersion: SERVER_VERSION,
     pendingCount,
     draftOnlyDefault: executor.draftOnly,
     autoDispatchDefault: executor.autoDispatch,
@@ -613,7 +614,7 @@ const exchangePairTicket = factory.createHandlers(
       connectionId: consumed.connectionId,
       nodeName: consumed.nodeName,
       pairingToken: consumed.pairingToken,
-      serverVersion: "4.0.0",
+      serverVersion: SERVER_VERSION,
     };
     return c.json(response);
   },

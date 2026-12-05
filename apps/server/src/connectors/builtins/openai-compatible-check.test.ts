@@ -36,6 +36,44 @@ describe("openAICompatibleConnector.check Tool Calling probe", () => {
     expect(message).toContain("deepseek-chat");
   });
 
+  test.each([
+    ["https://api.deepseek.com/v1", "https://api.deepseek.com/v1/chat/completions"],
+    ["https://api.deepseek.com/v1/", "https://api.deepseek.com/v1/chat/completions"],
+    [
+      "https://api.deepseek.com/v1/chat/completions",
+      "https://api.deepseek.com/v1/chat/completions",
+    ],
+    [
+      "https://api.deepseek.com/v1/chat/completions/",
+      "https://api.deepseek.com/v1/chat/completions",
+    ],
+    ["https://relay.example.com/v1/embeddings", "https://relay.example.com/v1/chat/completions"],
+    [
+      "https://open.bigmodel.cn/api/paas/v4",
+      "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+    ],
+    ["http://127.0.0.1:11434/v1/models", "http://127.0.0.1:11434/v1/chat/completions"],
+  ])("a pasted endpoint is not doubled: %s", async (baseUrl, expected) => {
+    let capturedUrl = "";
+    await openAICompatibleConnector.check({
+      settings: { baseUrl, model: "m" },
+      credentials: { apiKey: "sk-test-key" },
+      async execute(_op, req) {
+        capturedUrl = req.url;
+        return {
+          status: 200,
+          headers: new Headers({ "content-type": "application/json" }),
+          text: () => "",
+          json: () => ({
+            model: "m",
+            choices: [{ message: { role: "assistant", content: "OK" } }],
+          }),
+        };
+      },
+    } as never);
+    expect(capturedUrl).toBe(expected);
+  });
+
   test("returns actionable Chinese guidance when provider rejects tools parameter", async () => {
     await expect(
       openAICompatibleConnector.check({

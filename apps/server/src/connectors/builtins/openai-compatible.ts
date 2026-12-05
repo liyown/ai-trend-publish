@@ -554,8 +554,19 @@ function normalizeToolCalls(value: OpenAIToolCall[] | undefined): ChatToolCall[]
   });
 }
 
+/** Endpoint paths people paste in place of the base URL (the API root they were told to use). */
+const PASTED_ENDPOINT_SUFFIX = /\/(?:chat\/completions|completions|embeddings|models)$/;
+
+/**
+ * Joins the API root and an endpoint. A user who pastes a full endpoint such as
+ * `https://host/v1/chat/completions` into "Base URL" would otherwise get
+ * `.../chat/completions/chat/completions`, which every provider answers with 404.
+ * Only a trailing known endpoint segment is removed, so a root that merely contains
+ * one of these words earlier in its path is left alone.
+ */
 function joinUrl(baseUrl: string, path: string): string {
-  return `${baseUrl.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
+  const root = baseUrl.trim().replace(/\/+$/, "").replace(PASTED_ENDPOINT_SUFFIX, "");
+  return `${root}/${path.replace(/^\/+/, "")}`;
 }
 
 function providerStreamError(payload: unknown, eventName: string): ConnectorError | undefined {

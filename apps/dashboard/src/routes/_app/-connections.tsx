@@ -27,6 +27,12 @@ import { SwitchLabel } from "#components/ui/switch.tsx";
 import { Textarea } from "#components/ui/textarea.tsx";
 import { AppDialog, AppDialogFooter } from "#components/product/app-dialog.tsx";
 import { BecomeOpcSubscriptionCard } from "#components/product/becomeopc-subscription-card.tsx";
+import {
+  TWITTER_API_IO_APP_REFERRAL_URL,
+  TWITTER_API_IO_BENEFITS,
+  TwitterApiSponsorBadge,
+  TwitterApiSponsorCard,
+} from "#components/product/twitterapi-sponsor.tsx";
 import { FormField } from "#components/product/form-field.tsx";
 import { notifications } from "#components/product/notifications.ts";
 import { Badge } from "#components/ui/badge.tsx";
@@ -210,6 +216,7 @@ export function ConnectionsPage({
     [data?.executorStatuses],
   );
   const byId = useMemo(() => new Map(definitions.map((item) => [item.id, item])), [definitions]);
+  const twitterDefinition = byId.get("twitter");
   const activeTab =
     CONNECTION_CATEGORY_TABS.find((tab) => tab.id === category) ?? CONNECTION_CATEGORY_TABS[0]!;
 
@@ -290,6 +297,22 @@ export function ConnectionsPage({
           })}
         </div>
       </div>
+      {category === ConnectorCategory.Source ? (
+        <TwitterApiSponsorCard
+          onConfigure={
+            twitterDefinition
+              ? () =>
+                  setEditor({
+                    definition: twitterDefinition,
+                    suggestedName: suggestConnectionName(
+                      twitterDefinition.displayName,
+                      connections.map((connection) => connection.name),
+                    ),
+                  })
+              : undefined
+          }
+        />
+      ) : null}
       {category === ConnectorCategory.Delivery ? (
         <section className="grid gap-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4">
           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -392,7 +415,21 @@ export function ConnectionsPage({
               description={`${definition?.displayName ?? connection.connectorId} · ${definition?.description ?? ""}`}
               status={connection.enabled ? "ready" : "disabled"}
               meta={
-                <span className="flex flex-wrap gap-1">
+                <span className="flex flex-wrap items-center gap-1">
+                  {connection.connectorId === "twitter" ? (
+                    <>
+                      <TwitterApiSponsorBadge />
+                      <a
+                        href={TWITTER_API_IO_APP_REFERRAL_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--ink)] hover:border-[var(--ink)]"
+                      >
+                        twitterapi.io
+                        <ExternalLink className="size-3" aria-hidden />
+                      </a>
+                    </>
+                  ) : null}
                   {connection.connectorId === "browser-extension" ? (
                     <Badge tone={executorStatus?.online ? "success" : "neutral"}>
                       {executorStatus?.online
@@ -469,34 +506,62 @@ export function ConnectionsPage({
                 <section key={groupLabel} className="grid gap-1">
                   <h4 className="px-2 text-[11px] font-medium text-[var(--muted)]">{groupLabel}</h4>
                   <div className="divide-y divide-[var(--border)]">
-                    {items.map((definition) => (
-                      <button
-                        key={definition.id}
-                        type="button"
-                        className="grid w-full gap-1 rounded-[var(--radius-sm)] px-2 py-3 text-left transition-colors duration-[var(--duration-fast)] hover:bg-[var(--overlay)]"
-                        onClick={() => {
-                          setEditor({
-                            definition,
-                            suggestedName: suggestConnectionName(
-                              definition.displayName,
-                              connections.map((connection) => connection.name),
-                            ),
-                          });
-                        }}
-                      >
-                        <span className="flex flex-wrap items-center gap-2 text-sm font-semibold">
-                          {definition.displayName}
-                          <span className="flex flex-wrap gap-1">
-                            {definition.capabilities.map((item) => (
-                              <Badge key={item}>{item}</Badge>
-                            ))}
-                          </span>
-                        </span>
-                        <span className="text-xs leading-5 text-[var(--muted-strong)]">
-                          {definition.description}
-                        </span>
-                      </button>
-                    ))}
+                    {items.map((definition) => {
+                      const isTwitter = definition.id === "twitter";
+                      return (
+                        <div
+                          key={definition.id}
+                          className="grid gap-1.5 rounded-[var(--radius-sm)] px-2 py-3 transition-colors duration-[var(--duration-fast)] hover:bg-[var(--overlay)]"
+                        >
+                          <button
+                            type="button"
+                            className="grid w-full gap-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+                            onClick={() => {
+                              setEditor({
+                                definition,
+                                suggestedName: suggestConnectionName(
+                                  definition.displayName,
+                                  connections.map((connection) => connection.name),
+                                ),
+                              });
+                            }}
+                          >
+                            <span className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                              {definition.displayName}
+                              {isTwitter ? <TwitterApiSponsorBadge /> : null}
+                              <span className="flex flex-wrap gap-1">
+                                {definition.capabilities.map((item) => (
+                                  <Badge key={item}>{item}</Badge>
+                                ))}
+                              </span>
+                            </span>
+                            <span className="text-xs leading-5 text-[var(--muted-strong)]">
+                              {definition.description}
+                            </span>
+                          </button>
+                          {isTwitter ? (
+                            <div className="grid gap-1 rounded-[var(--radius-sm)] border border-[var(--warning-border)] bg-[var(--warning-bg)]/55 px-2.5 py-2 text-xs leading-5 text-[var(--ink-2)]">
+                              <ul className="grid gap-0.5 pl-4 list-disc">
+                                {TWITTER_API_IO_BENEFITS.map((benefit) => (
+                                  <li key={benefit}>{benefit}</li>
+                                ))}
+                              </ul>
+                              <div>
+                                <a
+                                  href={TWITTER_API_IO_APP_REFERRAL_URL}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 font-medium text-[var(--warning)] underline-offset-2 hover:underline"
+                                >
+                                  前往 twitterapi.io 注册并领取福利
+                                  <ExternalLink className="size-3" aria-hidden />
+                                </a>
+                              </div>
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
                   </div>
                 </section>
               ))}
@@ -615,6 +680,7 @@ function ConnectionDialog({
       size="medium"
     >
       <div className="grid gap-4">
+        {editor.definition.id === "twitter" ? <TwitterApiSponsorCard compact /> : null}
         {!editor.connection &&
         (editor.definition.id === "openai-compatible" || editor.definition.id === "gemini") ? (
           <div className="grid gap-2 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] p-3">

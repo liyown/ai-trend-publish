@@ -54,6 +54,7 @@ import { NativeSelect } from "#components/ui/select.tsx";
 import { SwitchLabel } from "#components/ui/switch.tsx";
 import { Textarea } from "#components/ui/textarea.tsx";
 import { AppDialog, AppDialogFooter } from "#components/product/app-dialog.tsx";
+import { TwitterApiSponsorCard } from "#components/product/twitterapi-sponsor.tsx";
 import { FormField } from "#components/product/form-field.tsx";
 import { EntityList, EntityRow } from "#components/product/entity-list.tsx";
 import { Pagination } from "#components/ui/pagination.tsx";
@@ -1032,7 +1033,9 @@ function SourceEditorDialog({
                   <option value="">智能自动路由（推荐）</option>
                   {searchConnections.map((conn) => (
                     <option key={conn.id} value={conn.id}>
-                      {conn.name}
+                      {conn.connectorId === "twitter"
+                        ? `${conn.name}（Sponsor · twitterapi.io）`
+                        : conn.name}
                     </option>
                   ))}
                 </NativeSelect>
@@ -1049,6 +1052,12 @@ function SourceEditorDialog({
                   placeholder="zh-CN / en"
                 />
               </FormField>
+              {searchConnections.find((conn) => conn.id === draft.config.preferredConnectionId)
+                ?.connectorId === "twitter" ? (
+                <div className="md:col-span-2">
+                  <TwitterApiSponsorCard compact />
+                </div>
+              ) : null}
             </div>
           ) : null}
 

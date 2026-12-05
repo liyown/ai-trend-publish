@@ -24,6 +24,7 @@
   <a href="https://www.npmjs.com/package/@becomeopc/trendpublish"><img src="https://img.shields.io/npm/v/@becomeopc/trendpublish.svg?label=%40becomeopc%2Ftrendpublish" alt="npm" /></a>
   <a href="https://github.com/liyown/ai-trend-publish/releases/latest"><img src="https://img.shields.io/badge/Chrome%20%2F%20Edge-MV3%20Extension-ea580c.svg" alt="Browser Extension" /></a>
   <a href="https://github.com/liyown/ai-trend-publish/pkgs/container/ai-trend-publish"><img src="https://img.shields.io/badge/Docker-GHCR%20%7C%20Docker%20Hub-2496ED.svg" alt="Docker" /></a>
+  <a href="https://twitterapi.io/?ref=0uos0u4v&utm_source=github&utm_medium=readme_sponsor&utm_campaign=ai_trend_publish"><img src="https://img.shields.io/badge/Sponsor-twitterapi.io%20(Prism%20Data%20API)-f59e0b.svg" alt="Sponsor: twitterapi.io" /></a>
 </p>
 
 ---
@@ -125,10 +126,47 @@ pnpm run doctor && pnpm run dev
 
 ### 第二步：在工作台完成首次查证发文
 
-1. **设置 → 连接**：配好对话模型连接（支持 `OpenAI Compatible` 与 `Google Gemini`）；零配置网页/榜单/RSS/PDF/字幕能力已内置开箱即用，如需博查、Tavily、Firecrawl、Whisper 或飞书/钉钉告警可在对应 Tab 按需添加；
+1. **设置 → 连接**：配好对话模型连接（支持 `OpenAI Compatible` 与 `Google Gemini`）；零配置网页/榜单/RSS/PDF/字幕能力已内置开箱即用，如需博查、Tavily、X / Twitter（[twitterapi.io](https://twitterapi.io/?ref=0uos0u4v&utm_source=github&utm_medium=readme_sponsor&utm_campaign=ai_trend_publish)）、Firecrawl、Whisper 或飞书/钉钉告警可在对应 Tab 按需添加；
 2. **内容准备**：填写**内容身份**（定位与禁忌），在**数据源**页粘贴任意链接智能识别、导入行业预设包或 OPML（可随时一键试拉预览、查看已收信号与去重记忆），在**内容方案**中按 `#标签` 或具体源绑定；
 3. **生成母稿**：在 **工作台 → 任务** 点「立即运行」、配定时 Cron 或开启「热点触发」（命中多源共振/高热信号自动成文，无新信号静默跳过不耗写稿 Token），产出带原文出处的冻结母稿；
 4. **一键多渠道发布**：在 **发布 → 写作风格 / 发布账号** 配好目标平台，在 **记录 → 内容包** 勾选多个渠道一键分发并在草稿箱验收。
+
+---
+
+## X / Twitter 数据源配置与赞助商福利
+
+<p>
+  <a href="https://twitterapi.io/?ref=0uos0u4v&utm_source=github&utm_medium=readme_sponsor&utm_campaign=ai_trend_publish">
+    <img src="https://img.shields.io/badge/Sponsor-twitterapi.io%20(Prism%20Data%20API)-f59e0b.svg" alt="Sponsor: twitterapi.io" />
+  </a>
+</p>
+
+TrendPublish 的 X / Twitter 数据源（`twitter` Connector）由赞助商 **[Prism Data API（twitterapi.io）](https://twitterapi.io/?ref=0uos0u4v&utm_source=github&utm_medium=readme_sponsor&utm_campaign=ai_trend_publish)** 提供默认支持：当配置了 `bearerToken` 时，系统会优先调用 `twitterapi.io`（`X-API-Key` 请求头），若请求失败则自动回落至官方 X API（`https://api.x.com/2/tweets/search/recent`）。
+
+- **获取 API Key（推荐链接）**：[前往 twitterapi.io 注册并领取福利 →](https://twitterapi.io/?ref=0uos0u4v&utm_source=github&utm_medium=readme_sponsor&utm_campaign=ai_trend_publish)
+- 新用户免费 $0.10 启动额度 = 10,000 credits，约 660 条推文，免信用卡，机器人验证后即得。
+- 通过推荐链接注册的用户，首次充值额外 +10% credits，31 天内有效。
+
+### 主配置示例
+
+在 Dashboard 进入 **设置 → 连接 → 信息来源增强 → 新建连接 → X / Twitter（twitterapi.io）**，在 `bearerToken` 字段填入你的 `twitterapi.io` API Key（或官方 X API Bearer Token）并保存；也可以直接通过 REST API 创建连接：
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/connections \
+  -H "Authorization: Bearer $TRENDPUBLISH_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "connectorId": "twitter",
+    "name": "X / Twitter (twitterapi.io)",
+    "enabled": true,
+    "settings": {},
+    "credentials": {
+      "bearerToken": "<your-twitterapi-io-api-key>"
+    }
+  }'
+```
+
+更多说明见 [工作台配置文档](apps/docs/content/docs/configuration.mdx)。
 
 ---
 

@@ -119,7 +119,12 @@ const providers: ProviderDefinition[] = [
     credential: "none",
   },
   { id: "newsapi", name: "NewsAPI", description: "新闻搜索与时间排序。", credential: "apiKey" },
-  { id: "twitter", name: "X / Twitter", description: "社交趋势搜索。", credential: "bearerToken" },
+  {
+    id: "twitter",
+    name: "X / Twitter（twitterapi.io）",
+    description: "社交趋势搜索（优先使用 twitterapi.io，失败时自动回落官方 X API）。",
+    credential: "bearerToken",
+  },
   {
     id: "rss",
     name: "RSS / Atom 订阅",
@@ -170,13 +175,20 @@ const baseSourceConnectors = providers.map((provider) => {
             {
               key: provider.credential === "bearerToken" ? "bearerToken" : "apiKey",
               location: "credentials" as const,
-              label: provider.credential === "bearerToken" ? "Bearer Token" : "API Key",
+              label:
+                provider.id === "twitter"
+                  ? "API Key / Bearer Token"
+                  : provider.credential === "bearerToken"
+                    ? "Bearer Token"
+                    : "API Key",
               input: "password" as const,
               required: provider.credential !== "optionalApiKey",
               description:
-                provider.credential === "optionalApiKey"
-                  ? "可选；填写后可获得更高请求限额。"
-                  : undefined,
+                provider.id === "twitter"
+                  ? "优先使用 twitterapi.io API Key（通过 X-API-Key 请求头调用）；也可填写官方 X API Bearer Token，twitterapi.io 失败时会自动回落官方 X API。"
+                  : provider.credential === "optionalApiKey"
+                    ? "可选；填写后可获得更高请求限额。"
+                    : undefined,
             },
           ],
     requestOverrides: false,
@@ -575,12 +587,33 @@ class BuiltInSourceClient implements SourceSearchClient, SourceFetchClient, Sour
       );
     }
     if (this.provider === "twitter") {
+      const token = credentials.bearerToken?.trim();
+      if (token) {
+        try {
+          const response = await this.context.execute(
+            operation,
+            {
+              url: `https://api.twitterapi.io/twitter/tweet/advanced_search?query=${encodeURIComponent(value)}&queryType=Top`,
+              headers: { "X-API-Key": token },
+            },
+            { signal },
+          );
+          if (response.ok) {
+            const payload = response.json();
+            if (isValidTwitterApiResponse(payload)) {
+              return payload;
+            }
+          }
+        } catch (error) {
+          if (signal?.aborted) throw error;
+        }
+      }
       return await executeJson(
         this.context,
         operation,
         {
           url: `https://api.x.com/2/tweets/search/recent?query=${encodeURIComponent(value)}&max_results=${Math.max(10, limit)}`,
-          headers: { Authorization: `Bearer ${credentials.bearerToken}` },
+          headers: { Authorization: `Bearer ${token ?? credentials.bearerToken}` },
         },
         signal,
       );
@@ -715,6 +748,7 @@ function normalizeCandidates(provider: ProviderId, query: string, raw: unknown):
   const data = raw as Record<string, any>;
   const rows =
     data.data?.webPages?.value ??
+    data.tweets ??
     data.results ??
     data.web?.results ??
     data.organic ??
@@ -724,38 +758,77 @@ function normalizeCandidates(provider: ProviderId, query: string, raw: unknown):
     [];
   return (Array.isArray(rows) ? rows : [])
     .map((item: Record<string, any>, index: number): SourceCandidate | undefined => {
+      const tweetAuthorHandle =
+        provider === "twitter" && typeof item.author === "object" && item.author
+          ? (item.author.userName ?? item.author.username)
+          : undefined;
       const url =
         item.url ??
+        item.twitterUrl ??
         item.link ??
         item.story_url ??
-        (provider === "twitter" && item.id ? `https://x.com/i/status/${item.id}` : undefined);
+        (provider === "twitter" && item.id
+          ? tweetAuthorHandle
+            ? `https://x.com/${tweetAuthorHandle}/status/${item.id}`
+            : `https://x.com/i/status/${item.id}`
+          : undefined);
       if (typeof url !== "string" || !url.trim()) return undefined;
-      const snippet = String(
+      const baseSnippet = String(
         item.summary ?? item.content ?? item.description ?? item.snippet ?? item.text ?? "",
       ).trim();
+      const quotedText =
+        provider === "twitter" && typeof item.quoted_tweet?.text === "string"
+          ? item.quoted_tweet.text.trim()
+          : "";
+      const snippet = quotedText
+        ? `${baseSnippet}\n\n【QuotedContent:${quotedText}】`.trim()
+        : baseSnippet;
+      const tweetTitle =
+        provider === "twitter" && typeof item.text === "string"
+          ? item.text.split("\n")[0]?.trim() || item.text
+          : undefined;
+      const author =
+        typeof item.author === "string"
+          ? item.author.trim()
+          : typeof item.author === "object" && item.author
+            ? String(item.author.userName ?? item.author.name ?? "").trim()
+            : "";
       const score =
         typeof item.points === "number"
           ? item.points
           : typeof item.score === "number"
             ? item.score
-            : undefined;
+            : provider === "twitter" && typeof item.likeCount === "number"
+              ? item.likeCount
+              : undefined;
       return {
         id: `${provider}-${index}-${crypto.randomUUID()}`,
-        title: String(item.name ?? item.title ?? item.story_title ?? item.text ?? query),
+        title: String(
+          item.name ?? item.title ?? item.story_title ?? tweetTitle ?? item.text ?? query,
+        ),
         url: url.trim(),
         ...(snippet ? { snippet } : {}),
+        ...(author ? { author } : {}),
         ...(score !== undefined ? { score } : {}),
         publishedAt:
           item.datePublished ??
           item.dateLastCrawled ??
           item.publishedAt ??
           item.published_date ??
+          item.createdAt ??
           item.created_at ??
           item.seendate,
         sourceName: provider,
       };
     })
     .filter((item): item is SourceCandidate => Boolean(item));
+}
+
+function isValidTwitterApiResponse(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const record = raw as Record<string, unknown>;
+  if (record.status === "error") return false;
+  return Array.isArray(record.tweets);
 }
 
 function duckDuckGoHtmlCandidates(html: string): SourceCandidate[] {

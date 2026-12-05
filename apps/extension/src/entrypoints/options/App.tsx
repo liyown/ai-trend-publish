@@ -2,6 +2,7 @@ import { AlertCircle, CheckCircle2, X } from "lucide-react";
 import { SettingsPanel } from "../../components/settings-panel.tsx";
 import { Badge, BrandMark } from "../../components/ui.tsx";
 import { useExtensionState } from "../../hooks/use-extension-state.ts";
+import { t } from "../../i18n/index.ts";
 
 export function OptionsApp() {
   const state = useExtensionState();
@@ -13,11 +14,11 @@ export function OptionsApp() {
             <BrandMark />
             <div>
               <h1 className="text-base font-semibold tracking-tight">TrendPublish Companion</h1>
-              <p className="text-xs text-[var(--muted)]">官方多平台发布伴侣设置与配对中心</p>
+              <p className="text-xs text-[var(--muted)]">{t("options.subtitle")}</p>
             </div>
           </div>
           <Badge tone={state.runtime.connected ? "success" : "neutral"}>
-            {state.runtime.connected ? "已配对在线" : "未连接"}
+            {state.runtime.connected ? t("options.pairedOnline") : t("options.disconnected")}
           </Badge>
         </header>
 
@@ -30,7 +31,7 @@ export function OptionsApp() {
             <span className="flex-1 leading-5">{state.bannerError}</span>
             <button
               type="button"
-              aria-label="关闭错误提示"
+              aria-label={t("options.dismissError")}
               onClick={() => state.setBannerError(null)}
               className="shrink-0 opacity-70 hover:opacity-100"
             >
@@ -48,7 +49,7 @@ export function OptionsApp() {
             <span className="flex-1 leading-5">{state.bannerNotice}</span>
             <button
               type="button"
-              aria-label="关闭通知"
+              aria-label={t("options.dismissNotice")}
               onClick={() => state.setBannerNotice(null)}
               className="shrink-0 opacity-70 hover:opacity-100"
             >

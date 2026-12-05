@@ -1,3 +1,5 @@
+import { t } from "../i18n/index.ts";
+
 export interface SerializedFileAsset {
   filename: string;
   mimeType: string;
@@ -24,7 +26,7 @@ export async function openAndWaitForTab(
   });
   const tabId = tab.id;
   if (tabId === undefined) {
-    throw new Error("浏览器未能创建目标平台标签页");
+    throw new Error(t("lib.platformTabFailed"));
   }
   await waitForTabComplete(tabId, options.timeoutMs ?? 25_000);
   // Allow client-side SPA frameworks (React/Vue/ProseMirror) a brief settle window.
@@ -40,7 +42,7 @@ export async function waitForTabComplete(tabId: number, timeoutMs = 25_000): Pro
     const timer = setTimeout(() => {
       chrome.tabs.onUpdated.removeListener(onUpdated);
       chrome.tabs.onRemoved.removeListener(onRemoved);
-      reject(new Error("目标平台编辑器页面加载超时"));
+      reject(new Error(t("lib.editorLoadTimeout")));
     }, timeoutMs);
 
     const onUpdated = (updatedTabId: number, changeInfo: chrome.tabs.OnUpdatedInfo) => {
@@ -57,7 +59,7 @@ export async function waitForTabComplete(tabId: number, timeoutMs = 25_000): Pro
         clearTimeout(timer);
         chrome.tabs.onUpdated.removeListener(onUpdated);
         chrome.tabs.onRemoved.removeListener(onRemoved);
-        reject(new Error("目标平台标签页在同步完成前被关闭"));
+        reject(new Error(t("lib.tabClosedEarly")));
       }
     };
 
@@ -78,7 +80,7 @@ export async function executeInTab<TArgs extends unknown[], TResult>(
   });
   const first = results[0];
   if (!first) {
-    throw new Error("页面脚本未返回执行结果");
+    throw new Error(t("lib.scriptNoResult"));
   }
   return first.result as TResult;
 }

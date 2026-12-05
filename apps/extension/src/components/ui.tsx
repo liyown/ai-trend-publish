@@ -1,6 +1,7 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
+import { getIntlLocale, t } from "../i18n/index.ts";
 
 export function cn(...inputs: Array<string | false | null | undefined>): string {
   return twMerge(clsx(inputs));
@@ -142,13 +143,14 @@ export function BrandMark() {
 }
 
 export function formatRelativeTime(iso?: string): string {
-  if (!iso) return "从未";
+  if (!iso) return t("ui.time.never");
   const diffSec = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
-  if (diffSec < 10) return "刚刚";
-  if (diffSec < 60) return `${diffSec} 秒前`;
+  if (diffSec < 10) return t("ui.time.justNow");
+  const rtf = new Intl.RelativeTimeFormat(getIntlLocale(), { numeric: "always", style: "short" });
+  if (diffSec < 60) return rtf.format(-diffSec, "second");
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin} 分钟前`;
+  if (diffMin < 60) return rtf.format(-diffMin, "minute");
   const diffHour = Math.floor(diffMin / 60);
-  if (diffHour < 24) return `${diffHour} 小时前`;
-  return new Date(iso).toLocaleString();
+  if (diffHour < 24) return rtf.format(-diffHour, "hour");
+  return new Date(iso).toLocaleString(getIntlLocale());
 }

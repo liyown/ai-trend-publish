@@ -1,4 +1,5 @@
 import { ExtensionPlatformId, type ExtensionPlatformSession } from "@trendpublish/contracts";
+import { t } from "../i18n/index.ts";
 import {
   bytesToBase64,
   executeInTab,
@@ -10,17 +11,25 @@ import { PlatformDriverError, type DriverExecutionContext, type PlatformDriver }
 export const xiaohongshuDriver: PlatformDriver = {
   meta: {
     id: ExtensionPlatformId.Xiaohongshu,
-    name: "小红书",
-    shortName: "小红书",
+    get name() {
+      return t("drv.xiaohongshu.name");
+    },
+    get shortName() {
+      return t("drv.xiaohongshu.shortName");
+    },
     category: "content",
     engine: "editor-inject",
-    engineLabel: "创作者编辑器注入",
+    get engineLabel() {
+      return t("drv.engine.creatorEditor");
+    },
     loginUrl: "https://creator.xiaohongshu.com/login",
     draftBoxUrl: "https://creator.xiaohongshu.com/new/note-manager",
     editorUrl: "https://creator.xiaohongshu.com/publish/publish?from=menu&target=image",
     cookieDomains: ["xiaohongshu.com"],
     highRiskMultiAccount: true,
-    description: "自动适配 20 字短标题、分段文案与话题标签，通过创作者页面上传配图并暂存草稿。",
+    get description() {
+      return t("drv.xiaohongshu.description");
+    },
     accentColor: "#FF2442",
   },
 
@@ -64,16 +73,13 @@ export const xiaohongshuDriver: PlatformDriver = {
 
   async publish(context: DriverExecutionContext) {
     const fetcher = context.fetcher ?? fetch;
-    context.reportProgress("校验小红书创作者登录态…", 15);
+    context.reportProgress(t("drv.xiaohongshu.verify"), 15);
     const session = await this.checkSession(fetcher);
     if (!session.loggedIn) {
-      throw new PlatformDriverError(
-        "NOT_LOGGED_IN",
-        "未检测到小红书创作服务平台登录态，请先登录 creator.xiaohongshu.com",
-      );
+      throw new PlatformDriverError("NOT_LOGGED_IN", t("drv.xiaohongshu.notLoggedIn"));
     }
 
-    context.reportProgress("准备配图资产…", 30);
+    context.reportProgress(t("drv.xiaohongshu.assets"), 30);
     const files: SerializedFileAsset[] = [];
     for (const asset of context.payload.assets.slice(0, 9)) {
       const loaded = await context.loadAsset(asset.id);
@@ -84,11 +90,11 @@ export const xiaohongshuDriver: PlatformDriver = {
       });
     }
 
-    context.reportProgress("打开小红书图文发布页…", 50);
+    context.reportProgress(t("drv.xiaohongshu.openEditor"), 50);
     const tab = await openAndWaitForTab(this.meta.editorUrl, { active: false });
     const tabId = tab.id!;
 
-    context.reportProgress("注入配图、短标题与笔记正文…", 75);
+    context.reportProgress(t("drv.xiaohongshu.inject"), 75);
     const tagsSuffix = (context.payload.tags ?? [])
       .slice(0, 6)
       .map((tag) => (tag.startsWith("#") ? tag : `#${tag}`))
@@ -102,6 +108,7 @@ export const xiaohongshuDriver: PlatformDriver = {
         body: string;
         files: SerializedFileAsset[];
         draftOnly: boolean;
+        messages: { loginRedirect: string; titleNotFound: string };
       }) => {
         const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
         const waitFor = async <T extends Element>(
@@ -120,7 +127,7 @@ export const xiaohongshuDriver: PlatformDriver = {
         };
 
         if (window.location.href.includes("/login")) {
-          return { ok: false, code: "NOT_LOGGED_IN", message: "小红书页面跳转到登录页" };
+          return { ok: false, code: "NOT_LOGGED_IN", message: input.messages.loginRedirect };
         }
 
         // Switch to "上传图文" tab if currently on video tab.
@@ -168,7 +175,7 @@ export const xiaohongshuDriver: PlatformDriver = {
           return {
             ok: false,
             code: "EDITOR_NOT_FOUND",
-            message: "未找到小红书标题输入框（请确认已上传至少一张封面图或页面结构未变更）",
+            message: input.messages.titleNotFound,
           };
         }
 
@@ -221,6 +228,10 @@ export const xiaohongshuDriver: PlatformDriver = {
           body: fullBody,
           files,
           draftOnly: context.draftOnly,
+          messages: {
+            loginRedirect: t("drv.xiaohongshu.loginRedirect"),
+            titleNotFound: t("drv.xiaohongshu.titleNotFound"),
+          },
         },
       ],
     );
@@ -228,16 +239,16 @@ export const xiaohongshuDriver: PlatformDriver = {
     if (!injected.ok) {
       throw new PlatformDriverError(
         (injected.code as "NOT_LOGGED_IN" | "EDITOR_NOT_FOUND") ?? "API_ERROR",
-        injected.message ?? "小红书编辑器注入失败",
+        injected.message ?? t("drv.xiaohongshu.injectFailed"),
       );
     }
 
-    context.reportProgress("已注入小红书图文草稿", 100);
+    context.reportProgress(t("drv.xiaohongshu.done"), 100);
     return {
       externalId: `xhs-${context.deliveryId.slice(-10)}`,
       url: injected.url || this.meta.draftBoxUrl,
       stage: "draft",
-      message: "已将配图、标题与正文填入小红书创作页并触发暂存草稿",
+      message: t("drv.xiaohongshu.result"),
     };
   },
 };

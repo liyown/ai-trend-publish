@@ -1,4 +1,5 @@
 import { ExtensionPlatformId, type ExtensionPlatformSession } from "@trendpublish/contracts";
+import { t } from "../i18n/index.ts";
 import { PlatformDriverError, type DriverExecutionContext, type PlatformDriver } from "./types.ts";
 
 async function readBiliCsrf(): Promise<string> {
@@ -13,16 +14,24 @@ async function readBiliCsrf(): Promise<string> {
 export const bilibiliDriver: PlatformDriver = {
   meta: {
     id: ExtensionPlatformId.Bilibili,
-    name: "哔哩哔哩专栏",
-    shortName: "B站专栏",
+    get name() {
+      return t("drv.bilibili.name");
+    },
+    get shortName() {
+      return t("drv.bilibili.shortName");
+    },
     category: "content",
     engine: "web-api",
-    engineLabel: "Web API 直写",
+    get engineLabel() {
+      return t("drv.engine.webApi");
+    },
     loginUrl: "https://passport.bilibili.com/login",
     draftBoxUrl: "https://member.bilibili.com/platform/upload-manager/article",
     editorUrl: "https://member.bilibili.com/platform/upload/text/edit",
     cookieDomains: ["bilibili.com"],
-    description: "复用本机 B 站登录态，自动上传配图并直写哔哩哔哩专栏草稿箱。",
+    get description() {
+      return t("drv.bilibili.description");
+    },
     accentColor: "#FB7299",
   },
 
@@ -64,18 +73,15 @@ export const bilibiliDriver: PlatformDriver = {
 
   async publish(context: DriverExecutionContext) {
     const fetcher = context.fetcher ?? fetch;
-    context.reportProgress("校验 B 站登录态…", 15);
+    context.reportProgress(t("drv.bilibili.verify"), 15);
     const session = await this.checkSession(fetcher);
     if (!session.loggedIn) {
-      throw new PlatformDriverError("NOT_LOGGED_IN", "未检测到 B 站登录态，请先登录 bilibili.com");
+      throw new PlatformDriverError("NOT_LOGGED_IN", t("drv.bilibili.notLoggedIn"));
     }
 
     const csrf = await readBiliCsrf();
     if (!csrf) {
-      throw new PlatformDriverError(
-        "NOT_LOGGED_IN",
-        "未读取到 B 站 CSRF 凭证（bili_jct），请刷新 B 站页面或重新登录",
-      );
+      throw new PlatformDriverError("NOT_LOGGED_IN", t("drv.bilibili.noCsrf"));
     }
 
     let html = context.payload.html ?? context.payload.content;
@@ -83,7 +89,7 @@ export const bilibiliDriver: PlatformDriver = {
 
     for (const [index, asset] of context.payload.assets.entries()) {
       context.reportProgress(
-        `上传配图到 B 站专栏 (${index + 1}/${context.payload.assets.length})…`,
+        t("drv.bilibili.upload", { current: index + 1, total: context.payload.assets.length }),
         25 + Math.round(((index + 1) / Math.max(1, context.payload.assets.length)) * 35),
       );
       let uploadedUrl = asset.sourceUrl ?? "";
@@ -124,7 +130,7 @@ export const bilibiliDriver: PlatformDriver = {
       }
     }
 
-    context.reportProgress("写入 B 站专栏草稿…", 75);
+    context.reportProgress(t("drv.bilibili.createDraft"), 75);
     const body = new URLSearchParams({
       title: context.payload.title.slice(0, 40),
       content: html,
@@ -142,7 +148,10 @@ export const bilibiliDriver: PlatformDriver = {
       body,
     });
     if (!draftRes.ok) {
-      throw new PlatformDriverError("API_ERROR", `B 站专栏草稿接口返回 HTTP ${draftRes.status}`);
+      throw new PlatformDriverError(
+        "API_ERROR",
+        t("drv.bilibili.draftHttp", { status: draftRes.status }),
+      );
     }
     const draftJson = (await draftRes.json()) as {
       code?: number;
@@ -152,17 +161,17 @@ export const bilibiliDriver: PlatformDriver = {
     if (draftJson.code !== 0 || !draftJson.data?.aid) {
       throw new PlatformDriverError(
         draftJson.code === -101 ? "NOT_LOGGED_IN" : "API_ERROR",
-        draftJson.message || "B 站专栏未返回草稿 ID",
+        draftJson.message || t("drv.bilibili.noDraftId"),
       );
     }
 
     const aid = String(draftJson.data.aid);
-    context.reportProgress("已写入 B 站专栏草稿箱", 100);
+    context.reportProgress(t("drv.bilibili.done"), 100);
     return {
       externalId: aid,
       url: `https://member.bilibili.com/platform/upload/text/edit?aid=${aid}`,
       stage: "draft",
-      message: "已写入哔哩哔哩专栏草稿箱，可在创作中心选择分类并提交审核",
+      message: t("drv.bilibili.result"),
     };
   },
 };

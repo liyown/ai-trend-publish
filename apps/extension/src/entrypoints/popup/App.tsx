@@ -2,9 +2,14 @@ import { BookOpen, PanelRightOpen, RefreshCw, Settings, Wifi, WifiOff } from "lu
 import { PLATFORM_META_LIST } from "../../drivers/index.ts";
 import { Badge, BrandMark, Button, cn } from "../../components/ui.tsx";
 import { useExtensionState } from "../../hooks/use-extension-state.ts";
+import { getLocale, t } from "../../i18n/index.ts";
 import { getExtensionVersion } from "../../lib/permissions.ts";
 
-const EXTENSION_DOCS_URL = "https://becomeopc.com/trendpublish/zh/docs/browser-extension";
+function getExtensionDocsUrl(): string {
+  return getLocale() === "zh"
+    ? "https://becomeopc.com/trendpublish/zh/docs/browser-extension"
+    : "https://becomeopc.com/trendpublish/docs/browser-extension";
+}
 
 export function PopupApp() {
   const state = useExtensionState();
@@ -39,13 +44,13 @@ export function PopupApp() {
               </span>
             </strong>
             <span className="text-[11px] text-[var(--muted)]">
-              {state.runtime.nodeName ?? "本地工作台点「一键配对」即可自动连接"}
+              {state.runtime.nodeName ?? t("popup.pairHint")}
             </span>
           </div>
         </div>
         <Badge tone={state.runtime.connected ? "success" : "neutral"}>
           {state.runtime.connected ? <Wifi className="size-3" /> : <WifiOff className="size-3" />}
-          {state.runtime.connected ? "在线" : "未连接"}
+          {state.runtime.connected ? t("popup.online") : t("popup.disconnected")}
         </Badge>
       </div>
 
@@ -54,26 +59,26 @@ export function PopupApp() {
           <span className="block text-base font-semibold tabular-nums text-[var(--ink)]">
             {pendingCount}
           </span>
-          <span className="text-[10px] text-[var(--muted)]">待同步草稿</span>
+          <span className="text-[10px] text-[var(--muted)]">{t("popup.stat.pending")}</span>
         </div>
         <div className="border-l border-[rgba(17,24,39,0.08)]">
           <span className="block text-base font-semibold tabular-nums text-[var(--ink)]">
             {readyCount}/{PLATFORM_META_LIST.length}
           </span>
-          <span className="text-[10px] text-[var(--muted)]">已就绪平台</span>
+          <span className="text-[10px] text-[var(--muted)]">{t("popup.stat.ready")}</span>
         </div>
         <div className="border-l border-[rgba(17,24,39,0.08)]">
           <span className="block text-base font-semibold tabular-nums text-[var(--ink)]">
             {vaultSlotCount}
           </span>
-          <span className="text-[10px] text-[var(--muted)]">隔离账号</span>
+          <span className="text-[10px] text-[var(--muted)]">{t("popup.stat.accounts")}</span>
         </div>
       </div>
 
       <div className="grid gap-1.5">
         <Button variant="primary" onClick={() => void openSidepanel()}>
           <PanelRightOpen className="size-3.5" />
-          打开侧边栏工作台
+          {t("popup.openSidepanel")}
         </Button>
         <div className="grid grid-cols-2 gap-1.5">
           <Button
@@ -83,7 +88,7 @@ export function PopupApp() {
             onClick={() => void state.syncNow()}
           >
             <RefreshCw className={cn("size-3.5", state.busyAction === "sync" && "animate-spin")} />
-            立即刷新
+            {t("popup.refresh")}
           </Button>
           <Button
             variant="secondary"
@@ -91,16 +96,16 @@ export function PopupApp() {
             onClick={() => void chrome.runtime.openOptionsPage()}
           >
             <Settings className="size-3.5" />
-            配对设置
+            {t("popup.pairingSettings")}
           </Button>
         </div>
         <button
           type="button"
-          onClick={() => void chrome.tabs.create({ url: EXTENSION_DOCS_URL })}
+          onClick={() => void chrome.tabs.create({ url: getExtensionDocsUrl() })}
           className="flex items-center justify-center gap-1 pt-0.5 text-[11px] text-[var(--muted)] hover:text-[var(--ink)]"
         >
           <BookOpen className="size-3" />
-          使用文档与多账号隔离教程
+          {t("popup.docs")}
         </button>
       </div>
     </div>

@@ -1,5 +1,14 @@
 # 更新日志
 
+## [4.0.0-beta.2] - 2026-12-05
+
+> 发布在 npm 的 `next` 标签下，配套浏览器扩展 `1.2.0`。
+
+### 浏览器扩展 1.2.0（中英双语）
+
+- **完整中英双语界面与清单**：新增 `src/public/_locales/{en,zh_CN}/messages.json` 与 `default_locale: "en"`，Manifest 名称、简短描述与工具栏标题随浏览器语言自动切换；新增 `src/i18n/` 文案目录，覆盖侧边栏、设置页、弹窗、选项页、后台通知、剪藏提示及全部 20 个平台驱动的元数据与进度提示。
+- **可执行的双语一致性测试**：新增 `src/i18n/i18n.test.ts`，验证中英文键集合一致、英文文案零中文残留、占位符匹配、Chrome Web Store 132 字符描述上限及 20 个平台驱动动态本地化。
+
 ## [4.0.0-beta.1] - 2026-12-05
 
 > 发布在 npm 的 `next` 标签下。`latest` 仍指向 `4.0.0-alpha.4`，它没有下面的配对接口，新版浏览器扩展无法与它一键配对。安装：`curl -fsSL https://becomeopc.com/trendpublish/install.sh | sh`，或 `npm i -g @becomeopc/trendpublish@next`。

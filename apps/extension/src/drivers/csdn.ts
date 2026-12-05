@@ -1,4 +1,5 @@
 import { ExtensionPlatformId, type ExtensionPlatformSession } from "@trendpublish/contracts";
+import { t } from "../i18n/index.ts";
 import { executeInTab, openAndWaitForTab } from "../lib/tab-injector.ts";
 import { PlatformDriverError, type DriverExecutionContext, type PlatformDriver } from "./types.ts";
 
@@ -9,12 +10,16 @@ export const csdnDriver: PlatformDriver = {
     shortName: "CSDN",
     category: "tech",
     engine: "editor-inject",
-    engineLabel: "Markdown 编辑器注入",
+    get engineLabel() {
+      return t("drv.engine.markdownEditor");
+    },
     loginUrl: "https://passport.csdn.net/login",
     draftBoxUrl: "https://mp.csdn.net/mp_blog/manage/article?spm=1001.2014.3001.5448",
     editorUrl: "https://editor.csdn.net/md/",
     cookieDomains: ["csdn.net"],
-    description: "复用本机 CSDN 登录态，将标准 Markdown 注入 CSDN 编辑器并保存草稿。",
+    get description() {
+      return t("drv.csdn.description");
+    },
     accentColor: "#FC5531",
   },
 
@@ -56,13 +61,13 @@ export const csdnDriver: PlatformDriver = {
 
   async publish(context: DriverExecutionContext) {
     const fetcher = context.fetcher ?? fetch;
-    context.reportProgress("校验 CSDN 登录态…", 15);
+    context.reportProgress(t("drv.csdn.verify"), 15);
     const session = await this.checkSession(fetcher);
     if (!session.loggedIn) {
-      throw new PlatformDriverError("NOT_LOGGED_IN", "未检测到 CSDN 登录态，请先登录 CSDN");
+      throw new PlatformDriverError("NOT_LOGGED_IN", t("drv.csdn.notLoggedIn"));
     }
 
-    context.reportProgress("打开 CSDN Markdown 编辑器…", 45);
+    context.reportProgress(t("drv.csdn.openEditor"), 45);
     const tab = await openAndWaitForTab(this.meta.editorUrl, { active: false });
     const tabId = tab.id!;
 
@@ -73,10 +78,14 @@ export const csdnDriver: PlatformDriver = {
       }
     }
 
-    context.reportProgress("注入 Markdown 正文并保存草稿…", 75);
+    context.reportProgress(t("drv.csdn.inject"), 75);
     const injected = await executeInTab(
       tabId,
-      async (input: { title: string; markdown: string }) => {
+      async (input: {
+        title: string;
+        markdown: string;
+        messages: { loginRedirect: string; titleNotFound: string };
+      }) => {
         const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
         const waitFor = async <T extends Element>(
           selectors: string[],
@@ -94,7 +103,7 @@ export const csdnDriver: PlatformDriver = {
         };
 
         if (window.location.href.includes("passport.csdn.net")) {
-          return { ok: false, code: "NOT_LOGGED_IN", message: "CSDN 跳转到了登录页" };
+          return { ok: false, code: "NOT_LOGGED_IN", message: input.messages.loginRedirect };
         }
 
         const titleInput = await waitFor<HTMLInputElement>(
@@ -102,7 +111,7 @@ export const csdnDriver: PlatformDriver = {
           15_000,
         );
         if (!titleInput) {
-          return { ok: false, code: "EDITOR_NOT_FOUND", message: "未找到 CSDN 标题输入框" };
+          return { ok: false, code: "EDITOR_NOT_FOUND", message: input.messages.titleNotFound };
         }
 
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
@@ -132,22 +141,31 @@ export const csdnDriver: PlatformDriver = {
 
         return { ok: true, url: window.location.href };
       },
-      [{ title: context.payload.title, markdown }],
+      [
+        {
+          title: context.payload.title,
+          markdown,
+          messages: {
+            loginRedirect: t("drv.csdn.loginRedirect"),
+            titleNotFound: t("drv.csdn.titleNotFound"),
+          },
+        },
+      ],
     );
 
     if (!injected.ok) {
       throw new PlatformDriverError(
         (injected.code as "NOT_LOGGED_IN" | "EDITOR_NOT_FOUND") ?? "API_ERROR",
-        injected.message ?? "CSDN 编辑器注入失败",
+        injected.message ?? t("drv.csdn.injectFailed"),
       );
     }
 
-    context.reportProgress("已保存 CSDN Markdown 草稿", 100);
+    context.reportProgress(t("drv.csdn.done"), 100);
     return {
       externalId: `csdn-${context.deliveryId.slice(-10)}`,
       url: injected.url || this.meta.draftBoxUrl,
       stage: "draft",
-      message: "已将 Markdown 填入 CSDN 编辑器并触发保存草稿",
+      message: t("drv.csdn.result"),
     };
   },
 };

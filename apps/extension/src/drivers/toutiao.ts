@@ -1,21 +1,30 @@
 import { ExtensionPlatformId, type ExtensionPlatformSession } from "@trendpublish/contracts";
+import { t } from "../i18n/index.ts";
 import { executeInTab, openAndWaitForTab } from "../lib/tab-injector.ts";
 import { PlatformDriverError, type DriverExecutionContext, type PlatformDriver } from "./types.ts";
 
 export const toutiaoDriver: PlatformDriver = {
   meta: {
     id: ExtensionPlatformId.Toutiao,
-    name: "今日头条",
-    shortName: "头条号",
+    get name() {
+      return t("drv.toutiao.name");
+    },
+    get shortName() {
+      return t("drv.toutiao.shortName");
+    },
     category: "content",
     engine: "editor-inject",
-    engineLabel: "创作者编辑器注入",
+    get engineLabel() {
+      return t("drv.engine.creatorEditor");
+    },
     loginUrl: "https://mp.toutiao.com/auth/page/login",
     draftBoxUrl: "https://mp.toutiao.com/profile_v4/graphic/articles",
     editorUrl: "https://mp.toutiao.com/profile_v4/graphic/publish",
     cookieDomains: ["toutiao.com"],
     highRiskMultiAccount: true,
-    description: "复用本机头条号登录态，将图文填充至头条号发布编辑器并保存草稿。",
+    get description() {
+      return t("drv.toutiao.description");
+    },
     accentColor: "#F85959",
   },
 
@@ -65,16 +74,13 @@ export const toutiaoDriver: PlatformDriver = {
 
   async publish(context: DriverExecutionContext) {
     const fetcher = context.fetcher ?? fetch;
-    context.reportProgress("校验头条号登录态…", 15);
+    context.reportProgress(t("drv.toutiao.verify"), 15);
     const session = await this.checkSession(fetcher);
     if (!session.loggedIn) {
-      throw new PlatformDriverError(
-        "NOT_LOGGED_IN",
-        "未检测到头条号登录态，请先登录 mp.toutiao.com",
-      );
+      throw new PlatformDriverError("NOT_LOGGED_IN", t("drv.toutiao.notLoggedIn"));
     }
 
-    context.reportProgress("打开头条号图文编辑器…", 45);
+    context.reportProgress(t("drv.toutiao.openEditor"), 45);
     const tab = await openAndWaitForTab(this.meta.editorUrl, { active: false });
     const tabId = tab.id!;
 
@@ -85,10 +91,14 @@ export const toutiaoDriver: PlatformDriver = {
       }
     }
 
-    context.reportProgress("填充标题与图文正文并保存草稿…", 75);
+    context.reportProgress(t("drv.toutiao.inject"), 75);
     const injected = await executeInTab(
       tabId,
-      async (input: { title: string; html: string }) => {
+      async (input: {
+        title: string;
+        html: string;
+        messages: { loginRedirect: string; titleNotFound: string };
+      }) => {
         const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
         const waitFor = async <T extends Element>(
           selectors: string[],
@@ -106,7 +116,7 @@ export const toutiaoDriver: PlatformDriver = {
         };
 
         if (window.location.href.includes("/login")) {
-          return { ok: false, code: "NOT_LOGGED_IN", message: "头条号页面跳转至登录页" };
+          return { ok: false, code: "NOT_LOGGED_IN", message: input.messages.loginRedirect };
         }
 
         const titleInput = await waitFor<HTMLTextAreaElement | HTMLInputElement>(
@@ -114,7 +124,7 @@ export const toutiaoDriver: PlatformDriver = {
           15_000,
         );
         if (!titleInput) {
-          return { ok: false, code: "EDITOR_NOT_FOUND", message: "未找到头条号标题输入框" };
+          return { ok: false, code: "EDITOR_NOT_FOUND", message: input.messages.titleNotFound };
         }
 
         const proto =
@@ -153,22 +163,31 @@ export const toutiaoDriver: PlatformDriver = {
         await sleep(1500);
         return { ok: true, url: window.location.href };
       },
-      [{ title: context.payload.title, html }],
+      [
+        {
+          title: context.payload.title,
+          html,
+          messages: {
+            loginRedirect: t("drv.toutiao.loginRedirect"),
+            titleNotFound: t("drv.toutiao.titleNotFound"),
+          },
+        },
+      ],
     );
 
     if (!injected.ok) {
       throw new PlatformDriverError(
         (injected.code as "NOT_LOGGED_IN" | "EDITOR_NOT_FOUND") ?? "API_ERROR",
-        injected.message ?? "头条号编辑器注入失败",
+        injected.message ?? t("drv.toutiao.injectFailed"),
       );
     }
 
-    context.reportProgress("已填充头条号图文草稿", 100);
+    context.reportProgress(t("drv.toutiao.done"), 100);
     return {
       externalId: `toutiao-${context.deliveryId.slice(-10)}`,
       url: injected.url || this.meta.draftBoxUrl,
       stage: "draft",
-      message: "已将图文填入头条号编辑器并触发自动保存草稿",
+      message: t("drv.toutiao.result"),
     };
   },
 };

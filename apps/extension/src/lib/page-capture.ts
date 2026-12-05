@@ -1,4 +1,5 @@
 import type { ExtensionCaptureResult, ExtensionClipResponse } from "@trendpublish/contracts";
+import { t } from "../i18n/index.ts";
 import { queryActiveTab } from "./permissions.ts";
 import type { TrendPublishServerClient } from "./server-client.ts";
 import { executeInTab, openAndWaitForTab } from "./tab-injector.ts";
@@ -148,7 +149,7 @@ export async function extractArticleFromTab(tabId: number): Promise<ExtensionCap
   }, []);
 
   if (!result?.content?.trim()) {
-    throw new Error("未能从当前页面提取到有效正文内容");
+    throw new Error(t("lib.noArticleContent"));
   }
   return result;
 }
@@ -157,7 +158,7 @@ export async function captureUrlInBackgroundTab(url: string): Promise<ExtensionC
   const tab = await openAndWaitForTab(url, { active: false, timeoutMs: 20_000 });
   const tabId = tab.id;
   if (tabId === undefined) {
-    throw new Error("未能创建后台采集标签页");
+    throw new Error(t("lib.captureTabFailed"));
   }
   try {
     return await extractArticleFromTab(tabId);
@@ -180,7 +181,7 @@ export async function clipActiveTabToServer(
 ): Promise<ExtensionClipResponse & { title: string }> {
   const activeTab = await queryActiveTab();
   if (!activeTab?.id || !activeTab.url || !/^https?:\/\//i.test(activeTab.url)) {
-    throw new Error("请先切换到需要剪藏的网页标签页（仅支持 http/https 页面）");
+    throw new Error(t("lib.switchToHttpTab"));
   }
   const article = await extractArticleFromTab(activeTab.id);
   const res = await client.clipPage({

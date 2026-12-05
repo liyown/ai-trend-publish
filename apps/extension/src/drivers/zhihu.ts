@@ -1,19 +1,28 @@
 import { ExtensionPlatformId, type ExtensionPlatformSession } from "@trendpublish/contracts";
+import { t } from "../i18n/index.ts";
 import { PlatformDriverError, type DriverExecutionContext, type PlatformDriver } from "./types.ts";
 
 export const zhihuDriver: PlatformDriver = {
   meta: {
     id: ExtensionPlatformId.Zhihu,
-    name: "知乎专栏",
-    shortName: "知乎",
+    get name() {
+      return t("drv.zhihu.name");
+    },
+    get shortName() {
+      return t("drv.zhihu.shortName");
+    },
     category: "content",
     engine: "web-api",
-    engineLabel: "Web API 直写",
+    get engineLabel() {
+      return t("drv.engine.webApi");
+    },
     loginUrl: "https://www.zhihu.com/signin",
     draftBoxUrl: "https://www.zhihu.com/creator/manage/creation/draft",
     editorUrl: "https://zhuanlan.zhihu.com/write",
     cookieDomains: ["zhihu.com"],
-    description: "复用本机知乎登录态，自动转存图片并写入知乎专栏草稿箱。",
+    get description() {
+      return t("drv.zhihu.description");
+    },
     accentColor: "#0066FF",
   },
 
@@ -59,10 +68,10 @@ export const zhihuDriver: PlatformDriver = {
 
   async publish(context: DriverExecutionContext) {
     const fetcher = context.fetcher ?? fetch;
-    context.reportProgress("校验知乎登录态…", 15);
+    context.reportProgress(t("drv.zhihu.verify"), 15);
     const session = await this.checkSession(fetcher);
     if (!session.loggedIn) {
-      throw new PlatformDriverError("NOT_LOGGED_IN", "未检测到知乎登录状态，请先在浏览器登录知乎");
+      throw new PlatformDriverError("NOT_LOGGED_IN", t("drv.zhihu.notLoggedIn"));
     }
 
     let html = context.payload.html ?? context.payload.content;
@@ -71,7 +80,7 @@ export const zhihuDriver: PlatformDriver = {
     const imageAssets = context.payload.assets;
     for (const [index, asset] of imageAssets.entries()) {
       context.reportProgress(
-        `上传图片到知乎图床 (${index + 1}/${imageAssets.length})…`,
+        t("drv.zhihu.upload", { current: index + 1, total: imageAssets.length }),
         25 + Math.round(((index + 1) / Math.max(1, imageAssets.length)) * 35),
       );
       let uploadedUrl = asset.sourceUrl ?? "";
@@ -106,7 +115,7 @@ export const zhihuDriver: PlatformDriver = {
       }
     }
 
-    context.reportProgress("创建知乎专栏草稿…", 75);
+    context.reportProgress(t("drv.zhihu.createDraft"), 75);
     const draftRes = await fetcher("https://zhuanlan.zhihu.com/api/articles/drafts", {
       method: "POST",
       credentials: "include",
@@ -124,27 +133,27 @@ export const zhihuDriver: PlatformDriver = {
     });
 
     if (draftRes.status === 401 || draftRes.status === 403) {
-      throw new PlatformDriverError(
-        "NOT_LOGGED_IN",
-        "知乎登录态已失效或触发安全验证，请刷新知乎页面",
-      );
+      throw new PlatformDriverError("NOT_LOGGED_IN", t("drv.zhihu.sessionExpired"));
     }
     if (!draftRes.ok) {
-      throw new PlatformDriverError("API_ERROR", `知乎草稿接口返回 HTTP ${draftRes.status}`);
+      throw new PlatformDriverError(
+        "API_ERROR",
+        t("drv.zhihu.draftHttp", { status: draftRes.status }),
+      );
     }
 
     const draftJson = (await draftRes.json()) as { id?: string | number };
     if (!draftJson.id) {
-      throw new PlatformDriverError("API_ERROR", "知乎未返回有效的草稿 ID");
+      throw new PlatformDriverError("API_ERROR", t("drv.zhihu.noDraftId"));
     }
 
     const draftId = String(draftJson.id);
-    context.reportProgress("已写入知乎专栏草稿箱", 100);
+    context.reportProgress(t("drv.zhihu.done"), 100);
     return {
       externalId: draftId,
       url: `https://zhuanlan.zhihu.com/p/${draftId}/edit`,
       stage: "draft",
-      message: "已写入知乎专栏草稿箱，可在知乎编辑器核对排版后发布",
+      message: t("drv.zhihu.result"),
     };
   },
 };

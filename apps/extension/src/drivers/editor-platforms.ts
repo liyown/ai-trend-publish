@@ -1,4 +1,5 @@
 import { ExtensionPlatformId } from "@trendpublish/contracts";
+import { t } from "../i18n/index.ts";
 import { createEditorInjectDriver } from "./editor-driver-factory.ts";
 import type { PlatformDriver } from "./types.ts";
 
@@ -41,17 +42,25 @@ async function probeHtmlPageLoggedIn(
 export const weixinWebDriver: PlatformDriver = createEditorInjectDriver({
   meta: {
     id: ExtensionPlatformId.WeixinWeb,
-    name: "微信公众号（网页版）",
-    shortName: "公众号网页",
+    get name() {
+      return t("drv.weixinWeb.name");
+    },
+    get shortName() {
+      return t("drv.weixinWeb.shortName");
+    },
     category: "content",
     engine: "editor-inject",
-    engineLabel: "公众平台编辑器注入",
+    get engineLabel() {
+      return t("drv.engine.weixinEditor");
+    },
     loginUrl: "https://mp.weixin.qq.com/",
     draftBoxUrl: "https://mp.weixin.qq.com/",
     editorUrl:
       "https://mp.weixin.qq.com/cgi-bin/appmsg?t=media/appmsg_edit_v2&action=edit&isNew=1&type=77",
     cookieDomains: ["mp.weixin.qq.com", "qq.com"],
-    description: "无需 AppSecret 或 IP 白名单，复用微信公众平台网页版扫码登录态注入草稿。",
+    get description() {
+      return t("drv.weixinWeb.description");
+    },
     accentColor: "#07C160",
   },
   async probeSession(fetcher) {
@@ -70,7 +79,7 @@ export const weixinWebDriver: PlatformDriver = createEditorInjectDriver({
     return {
       loggedIn: true,
       platformUserId: uinMatch?.[1] || tokenMatch?.[1] || nickMatch?.[1],
-      username: nickMatch?.[1] || "公众号创作者",
+      username: nickMatch?.[1] || t("drv.weixinWeb.fallbackName"),
       profileUrl: response.url,
     };
   },
@@ -89,23 +98,33 @@ export const weixinWebDriver: PlatformDriver = createEditorInjectDriver({
       "[contenteditable='true']",
     ],
     draftButtonPattern: "保存为草稿|保存草稿",
-    notFoundHint: "请先在微信公众平台扫码登录，并确保打开图文编辑页后重试",
+    get notFoundHint() {
+      return t("drv.weixinWeb.notFoundHint");
+    },
   },
 });
 
 export const weiboDriver: PlatformDriver = createEditorInjectDriver({
   meta: {
     id: ExtensionPlatformId.Weibo,
-    name: "微博头条文章",
-    shortName: "微博文章",
+    get name() {
+      return t("drv.weibo.name");
+    },
+    get shortName() {
+      return t("drv.weibo.shortName");
+    },
     category: "content",
     engine: "editor-inject",
-    engineLabel: "创作者编辑器注入",
+    get engineLabel() {
+      return t("drv.engine.creatorEditor");
+    },
     loginUrl: "https://weibo.com/newlogin",
     draftBoxUrl: "https://card.weibo.com/article/v3/editor#/draft",
     editorUrl: "https://card.weibo.com/article/v3/editor#/draft",
     cookieDomains: ["weibo.com", "weibo.cn"],
-    description: "复用本机微博登录态，将长文与配图注入微博头条文章草稿箱。",
+    get description() {
+      return t("drv.weibo.description");
+    },
     accentColor: "#E6162D",
   },
   async probeSession(fetcher) {
@@ -133,7 +152,7 @@ export const weiboDriver: PlatformDriver = createEditorInjectDriver({
       userIdPattern: /"uid"\s*:\s*"?(\d+)"?/,
       usernamePattern: /"screen_name"\s*:\s*"([^"]+)"/,
       profileUrl: "https://weibo.com/",
-      fallbackName: "微博账号",
+      fallbackName: t("drv.weibo.fallbackName"),
     });
   },
   editor: {
@@ -153,17 +172,25 @@ export const weiboDriver: PlatformDriver = createEditorInjectDriver({
 export const douyinDriver: PlatformDriver = createEditorInjectDriver({
   meta: {
     id: ExtensionPlatformId.Douyin,
-    name: "抖音图文",
-    shortName: "抖音图文",
+    get name() {
+      return t("drv.douyin.name");
+    },
+    get shortName() {
+      return t("drv.douyin.shortName");
+    },
     category: "content",
     engine: "editor-inject",
-    engineLabel: "创作者编辑器注入",
+    get engineLabel() {
+      return t("drv.engine.creatorEditor");
+    },
     loginUrl: "https://creator.douyin.com/",
     draftBoxUrl: "https://creator.douyin.com/creator-micro/content/manage",
     editorUrl: "https://creator.douyin.com/creator-micro/content/post/image",
     cookieDomains: ["douyin.com"],
     highRiskMultiAccount: true,
-    description: "自动适配抖音图文短文案与多图上传，暂存至抖音创作者中心草稿。",
+    get description() {
+      return t("drv.douyin.description");
+    },
     accentColor: "#111111",
   },
   async probeSession(fetcher) {
@@ -211,16 +238,24 @@ export const douyinDriver: PlatformDriver = createEditorInjectDriver({
 export const baijiahaoDriver: PlatformDriver = createEditorInjectDriver({
   meta: {
     id: ExtensionPlatformId.Baijiahao,
-    name: "百家号",
-    shortName: "百家号",
+    get name() {
+      return t("drv.baijiahao.name");
+    },
+    get shortName() {
+      return t("drv.baijiahao.shortName");
+    },
     category: "content",
     engine: "editor-inject",
-    engineLabel: "创作者编辑器注入",
+    get engineLabel() {
+      return t("drv.engine.creatorEditor");
+    },
     loginUrl: "https://baijiahao.baidu.com/builder/theme/bjh/login",
     draftBoxUrl: "https://baijiahao.baidu.com/builder/rc/content",
     editorUrl: "https://baijiahao.baidu.com/builder/rc/edit?type=news",
     cookieDomains: ["baijiahao.baidu.com", "baidu.com"],
-    description: "复用本机百度百家号登录态，将图文文章填入编辑器并存草稿。",
+    get description() {
+      return t("drv.baijiahao.description");
+    },
     accentColor: "#2932E1",
   },
   async probeSession(fetcher) {
@@ -261,16 +296,24 @@ export const baijiahaoDriver: PlatformDriver = createEditorInjectDriver({
 export const sohuDriver: PlatformDriver = createEditorInjectDriver({
   meta: {
     id: ExtensionPlatformId.Sohu,
-    name: "搜狐号",
-    shortName: "搜狐号",
+    get name() {
+      return t("drv.sohu.name");
+    },
+    get shortName() {
+      return t("drv.sohu.shortName");
+    },
     category: "content",
     engine: "editor-inject",
-    engineLabel: "创作者编辑器注入",
+    get engineLabel() {
+      return t("drv.engine.creatorEditor");
+    },
     loginUrl: "https://mp.sohu.com/",
     draftBoxUrl: "https://mp.sohu.com/mpfe/v3/main/news/articlelist?contentStatus=0",
     editorUrl: "https://mp.sohu.com/mpfe/v3/main/news/addarticle",
     cookieDomains: ["sohu.com"],
-    description: "复用本机搜狐号登录态，将富文本内容填入搜狐号图文草稿箱。",
+    get description() {
+      return t("drv.sohu.description");
+    },
     accentColor: "#F5B800",
   },
   async probeSession(fetcher) {
@@ -307,16 +350,24 @@ export const sohuDriver: PlatformDriver = createEditorInjectDriver({
 export const segmentfaultDriver: PlatformDriver = createEditorInjectDriver({
   meta: {
     id: ExtensionPlatformId.Segmentfault,
-    name: "思否 SegmentFault",
-    shortName: "思否",
+    get name() {
+      return t("drv.segmentfault.name");
+    },
+    get shortName() {
+      return t("drv.segmentfault.shortName");
+    },
     category: "tech",
     engine: "editor-inject",
-    engineLabel: "Markdown 编辑器注入",
+    get engineLabel() {
+      return t("drv.engine.markdownEditor");
+    },
     loginUrl: "https://segmentfault.com/user/login",
     draftBoxUrl: "https://segmentfault.com/user/draft",
     editorUrl: "https://segmentfault.com/write?freshman=1",
     cookieDomains: ["segmentfault.com"],
-    description: "复用本机 SegmentFault 登录态，注入标准 Markdown 至思否文章草稿。",
+    get description() {
+      return t("drv.segmentfault.description");
+    },
     accentColor: "#009A61",
   },
   async probeSession(fetcher) {
@@ -356,16 +407,24 @@ export const segmentfaultDriver: PlatformDriver = createEditorInjectDriver({
 export const oschinaDriver: PlatformDriver = createEditorInjectDriver({
   meta: {
     id: ExtensionPlatformId.Oschina,
-    name: "开源中国 OSChina",
-    shortName: "开源中国",
+    get name() {
+      return t("drv.oschina.name");
+    },
+    get shortName() {
+      return t("drv.oschina.shortName");
+    },
     category: "tech",
     engine: "editor-inject",
-    engineLabel: "Markdown 编辑器注入",
+    get engineLabel() {
+      return t("drv.engine.markdownEditor");
+    },
     loginUrl: "https://www.oschina.net/home/login",
     draftBoxUrl: "https://my.oschina.net/u/drafts",
     editorUrl: "https://my.oschina.net/blog/write",
     cookieDomains: ["oschina.net"],
-    description: "复用本机开源中国登录态，将技术 Markdown 注入 OSChina 博客草稿。",
+    get description() {
+      return t("drv.oschina.description");
+    },
     accentColor: "#21B351",
   },
   async probeSession(fetcher) {
@@ -377,7 +436,7 @@ export const oschinaDriver: PlatformDriver = createEditorInjectDriver({
         userIdPattern: /"id"\s*:\s*(\d+)/,
         usernamePattern: /"name"\s*:\s*"([^"]+)"/,
         profileUrl: "https://my.oschina.net/",
-        fallbackName: "OSChina 开发者",
+        fallbackName: t("drv.oschina.fallbackName"),
       },
     );
   },
@@ -394,16 +453,24 @@ export const oschinaDriver: PlatformDriver = createEditorInjectDriver({
 export const doubanDriver: PlatformDriver = createEditorInjectDriver({
   meta: {
     id: ExtensionPlatformId.Douban,
-    name: "豆瓣日记",
-    shortName: "豆瓣日记",
+    get name() {
+      return t("drv.douban.name");
+    },
+    get shortName() {
+      return t("drv.douban.shortName");
+    },
     category: "global",
     engine: "editor-inject",
-    engineLabel: "创作者编辑器注入",
+    get engineLabel() {
+      return t("drv.engine.creatorEditor");
+    },
     loginUrl: "https://accounts.douban.com/passport/login",
     draftBoxUrl: "https://www.douban.com/mine/notes",
     editorUrl: "https://www.douban.com/note/create",
     cookieDomains: ["douban.com"],
-    description: "复用本机豆瓣登录态，将长文与配图填入豆瓣日记编辑器并自动保存草稿。",
+    get description() {
+      return t("drv.douban.description");
+    },
     accentColor: "#007722",
   },
   async probeSession(fetcher) {
@@ -412,7 +479,7 @@ export const doubanDriver: PlatformDriver = createEditorInjectDriver({
       userIdPattern: /"uid"\s*:\s*"([^"]+)"/,
       usernamePattern: /"name"\s*:\s*"([^"]+)"/,
       profileUrl: "https://www.douban.com/mine/",
-      fallbackName: "豆瓣用户",
+      fallbackName: t("drv.douban.fallbackName"),
     });
   },
   editor: {
@@ -435,16 +502,24 @@ export const doubanDriver: PlatformDriver = createEditorInjectDriver({
 export const xueqiuDriver: PlatformDriver = createEditorInjectDriver({
   meta: {
     id: ExtensionPlatformId.Xueqiu,
-    name: "雪球专栏",
-    shortName: "雪球专栏",
+    get name() {
+      return t("drv.xueqiu.name");
+    },
+    get shortName() {
+      return t("drv.xueqiu.shortName");
+    },
     category: "global",
     engine: "editor-inject",
-    engineLabel: "创作者编辑器注入",
+    get engineLabel() {
+      return t("drv.engine.creatorEditor");
+    },
     loginUrl: "https://xueqiu.com/",
     draftBoxUrl: "https://mp.xueqiu.com/drafts",
     editorUrl: "https://mp.xueqiu.com/writeV2",
     cookieDomains: ["xueqiu.com"],
-    description: "复用本机雪球登录态，将研报与深度观点注入雪球专栏草稿箱。",
+    get description() {
+      return t("drv.xueqiu.description");
+    },
     accentColor: "#1453B8",
   },
   async probeSession(fetcher) {
@@ -471,7 +546,7 @@ export const xueqiuDriver: PlatformDriver = createEditorInjectDriver({
       userIdPattern: /"id"\s*:\s*(\d+)/,
       usernamePattern: /"screen_name"\s*:\s*"([^"]+)"/,
       profileUrl: "https://xueqiu.com/",
-      fallbackName: "雪球专栏作者",
+      fallbackName: t("drv.xueqiu.fallbackName"),
     });
   },
   editor: {
@@ -487,17 +562,25 @@ export const xueqiuDriver: PlatformDriver = createEditorInjectDriver({
 export const weixinChannelsDriver: PlatformDriver = createEditorInjectDriver({
   meta: {
     id: ExtensionPlatformId.WeixinChannels,
-    name: "微信视频号图文",
-    shortName: "视频号图文",
+    get name() {
+      return t("drv.weixinChannels.name");
+    },
+    get shortName() {
+      return t("drv.weixinChannels.shortName");
+    },
     category: "global",
     engine: "editor-inject",
-    engineLabel: "创作者编辑器注入",
+    get engineLabel() {
+      return t("drv.engine.creatorEditor");
+    },
     loginUrl: "https://channels.weixin.qq.com/login.html",
     draftBoxUrl: "https://channels.weixin.qq.com/platform/post/list",
     editorUrl: "https://channels.weixin.qq.com/platform/post/create",
     cookieDomains: ["channels.weixin.qq.com", "weixin.qq.com"],
     highRiskMultiAccount: true,
-    description: "复用视频号助手登录态，自动上传图文配图并填充短标题与正文至草稿箱。",
+    get description() {
+      return t("drv.weixinChannels.description");
+    },
     accentColor: "#FA9D3B",
   },
   async probeSession(fetcher) {
@@ -552,13 +635,16 @@ export const mediumDriver: PlatformDriver = createEditorInjectDriver({
     shortName: "Medium",
     category: "global",
     engine: "editor-inject",
-    engineLabel: "海外编辑器注入",
+    get engineLabel() {
+      return t("drv.engine.overseasEditor");
+    },
     loginUrl: "https://medium.com/m/signin",
     draftBoxUrl: "https://medium.com/me/stories/drafts",
     editorUrl: "https://medium.com/new-story",
     cookieDomains: ["medium.com"],
-    description:
-      "绕过已停止开放申请的 Medium Integration Token，直接复用浏览器登录态写入英文/双语草稿。",
+    get description() {
+      return t("drv.medium.description");
+    },
     accentColor: "#1A8917",
   },
   async probeSession(fetcher) {
@@ -607,12 +693,16 @@ export const substackDriver: PlatformDriver = createEditorInjectDriver({
     shortName: "Substack",
     category: "global",
     engine: "editor-inject",
-    engineLabel: "海外编辑器注入",
+    get engineLabel() {
+      return t("drv.engine.overseasEditor");
+    },
     loginUrl: "https://substack.com/sign-in",
     draftBoxUrl: "https://substack.com/publish/posts/drafts",
     editorUrl: "https://substack.com/publish/post",
     cookieDomains: ["substack.com"],
-    description: "复用本机 Substack 登录态，将 Newsletter 富文本草稿同步至 Substack 编辑器。",
+    get description() {
+      return t("drv.substack.description");
+    },
     accentColor: "#FF6719",
   },
   async probeSession(fetcher) {

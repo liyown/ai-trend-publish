@@ -434,7 +434,10 @@ describe("TrendPublish Companion Extension", () => {
           command: "build",
         })
       : wxtConfig.manifest);
-    expect(extensionPkg.version).toBe("1.1.0");
+    expect(extensionPkg.version).toBe("1.2.0");
+    expect(manifest?.default_locale).toBe("en");
+    expect(manifest?.name).toBe("__MSG_extName__");
+    expect(manifest?.description).toBe("__MSG_extDescription__");
     expect(wxtConfig.publicDir).toBe("src/public");
     const publicDirAbs = path.resolve(import.meta.dirname, "..", wxtConfig.publicDir ?? "public");
     for (const iconPath of Object.values(manifest?.icons ?? {})) {
@@ -461,7 +464,7 @@ describe("TrendPublish Companion Extension", () => {
     );
     expect(toOriginPattern("http://127.0.0.1:53698/article.html")).toBe("http://127.0.0.1/*");
     expect(toOriginPattern("chrome://extensions")).toBeNull();
-    expect(getExtensionVersion("1.1.0")).toBe("1.1.0");
+    expect(getExtensionVersion("1.2.0")).toBe("1.2.0");
 
     // Falls back to lastFocusedWindow when currentWindow only contains a chrome-extension:// tab.
     const fallbackResult = await ensureActiveTabOriginPermission(

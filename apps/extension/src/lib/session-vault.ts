@@ -5,6 +5,7 @@ import type {
   ExtensionTargetAccount,
 } from "@trendpublish/contracts";
 import { PlatformDriverError, type PlatformDriver } from "../drivers/types.ts";
+import { t } from "../i18n/index.ts";
 
 export interface EncryptedPayload {
   v: 1;
@@ -278,7 +279,7 @@ export async function saveVaultSlotCookies(input: {
   });
 
   const existing = existingIndex >= 0 ? all[existingIndex] : undefined;
-  const username = input.session.username || existing?.username || "已登录账号";
+  const username = input.session.username || existing?.username || t("lib.vaultLoggedInFallback");
   const slotId =
     existing?.slotId ??
     input.slotId ??
@@ -429,7 +430,7 @@ export async function withIsolatedAccountSlot<T>(options: IsolatedExecutionOptio
       if (!session.loggedIn) {
         throw new PlatformDriverError(
           "NOT_LOGGED_IN",
-          `未检测到${driver.meta.name}登录状态，请先在扩展中引导登录或打开平台完成登录`,
+          t("lib.vaultNotLoggedIn", { platform: driver.meta.name }),
         );
       }
       if (
@@ -439,7 +440,12 @@ export async function withIsolatedAccountSlot<T>(options: IsolatedExecutionOptio
       ) {
         throw new PlatformDriverError(
           "ACCOUNT_MISMATCH",
-          `${driver.meta.name}账号防串号校验失败：任务绑定账号 ID 为 ${targetAccount.platformUserId}（${targetAccount.username ?? "未命名"}），但当前浏览器登录的是 ${session.username ?? session.platformUserId}，已中止发布。`,
+          t("lib.vaultAccountMismatch", {
+            platform: driver.meta.name,
+            expectedId: targetAccount.platformUserId,
+            expectedName: targetAccount.username ?? t("lib.vaultUnnamed"),
+            actual: session.username ?? session.platformUserId,
+          }),
         );
       }
       return await run(session);
@@ -449,14 +455,20 @@ export async function withIsolatedAccountSlot<T>(options: IsolatedExecutionOptio
     if (!slot || slot.platform !== driver.meta.id) {
       throw new PlatformDriverError(
         "ACCOUNT_MISMATCH",
-        `本机保险库中未找到${driver.meta.name}账号槽位（${slotId}），请先在扩展「平台 → 账号槽位」重新导入或登录。`,
+        t("lib.vaultSlotNotFound", { platform: driver.meta.name, slotId }),
       );
     }
 
     const masterKey = await ensureVaultMasterKey(vaultStorage);
     const slotCookies = await decryptJson<SerializedCookie[]>(slot.encryptedCookies, masterKey);
 
-    onProgress?.(`切换至${driver.meta.shortName}隔离账号：${slot.label}…`, 8);
+    onProgress?.(
+      t("lib.vaultSwitchingSlot", {
+        platform: driver.meta.shortName,
+        label: slot.label ?? slot.username,
+      }),
+      8,
+    );
     const mainBackup = await captureCookiesForDomains(driver.meta.cookieDomains, cookieAdapter);
     let slotVerifiedSession: ExtensionPlatformSession | undefined;
 
@@ -464,13 +476,16 @@ export async function withIsolatedAccountSlot<T>(options: IsolatedExecutionOptio
       await clearCookiesForDomains(driver.meta.cookieDomains, cookieAdapter);
       await restoreCookies(slotCookies, cookieAdapter);
 
-      onProgress?.(`校验${slot.label}账号身份（防串号）…`, 14);
+      onProgress?.(t("lib.vaultVerifyingIdentity", { label: slot.label ?? slot.username }), 14);
       const liveSession = await driver.checkSession(fetcher);
       if (!liveSession.loggedIn) {
         await updateVaultSlotMeta(slot.slotId, { status: "expired" }, vaultStorage);
         throw new PlatformDriverError(
           "NOT_LOGGED_IN",
-          `${driver.meta.name}账号「${slot.label}」登录态已过期，请在扩展中点击「重新登录」。`,
+          t("lib.vaultSlotExpired", {
+            platform: driver.meta.name,
+            label: slot.label ?? slot.username,
+          }),
         );
       }
 
@@ -479,7 +494,12 @@ export async function withIsolatedAccountSlot<T>(options: IsolatedExecutionOptio
         await updateVaultSlotMeta(slot.slotId, { status: "expired" }, vaultStorage);
         throw new PlatformDriverError(
           "ACCOUNT_MISMATCH",
-          `${driver.meta.name}防串号校验失败：槽位「${slot.label}」期望账号 ID ${expectedUid}，但恢复后检测到 ${liveSession.username ?? liveSession.platformUserId}，已安全中止并还原主会话。`,
+          t("lib.vaultSlotMismatch", {
+            platform: driver.meta.name,
+            label: slot.label ?? slot.username,
+            expectedUid,
+            actual: liveSession.username ?? liveSession.platformUserId,
+          }),
         );
       }
 

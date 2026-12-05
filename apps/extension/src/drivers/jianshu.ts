@@ -1,19 +1,28 @@
 import { ExtensionPlatformId, type ExtensionPlatformSession } from "@trendpublish/contracts";
+import { t } from "../i18n/index.ts";
 import { PlatformDriverError, type DriverExecutionContext, type PlatformDriver } from "./types.ts";
 
 export const jianshuDriver: PlatformDriver = {
   meta: {
     id: ExtensionPlatformId.Jianshu,
-    name: "简书",
-    shortName: "简书",
+    get name() {
+      return t("drv.jianshu.name");
+    },
+    get shortName() {
+      return t("drv.jianshu.shortName");
+    },
     category: "tech",
     engine: "web-api",
-    engineLabel: "Web API 直写",
+    get engineLabel() {
+      return t("drv.engine.webApi");
+    },
     loginUrl: "https://www.jianshu.com/sign_in",
     draftBoxUrl: "https://www.jianshu.com/writer",
     editorUrl: "https://www.jianshu.com/writer",
     cookieDomains: ["jianshu.com"],
-    description: "复用本机简书登录态，直写 Markdown 文章至默认文集草稿箱。",
+    get description() {
+      return t("drv.jianshu.description");
+    },
     accentColor: "#EA6F5A",
   },
 
@@ -58,28 +67,28 @@ export const jianshuDriver: PlatformDriver = {
 
   async publish(context: DriverExecutionContext) {
     const fetcher = context.fetcher ?? fetch;
-    context.reportProgress("校验简书登录态…", 15);
+    context.reportProgress(t("drv.jianshu.verify"), 15);
     const session = await this.checkSession(fetcher);
     if (!session.loggedIn) {
-      throw new PlatformDriverError("NOT_LOGGED_IN", "未检测到简书登录态，请先登录 jianshu.com");
+      throw new PlatformDriverError("NOT_LOGGED_IN", t("drv.jianshu.notLoggedIn"));
     }
 
-    context.reportProgress("读取简书文集列表…", 35);
+    context.reportProgress(t("drv.jianshu.readNotebooks"), 35);
     const notebooksRes = await fetcher("https://www.jianshu.com/author/notebooks", {
       method: "GET",
       credentials: "include",
       headers: { Accept: "application/json" },
     });
     if (!notebooksRes.ok) {
-      throw new PlatformDriverError("API_ERROR", `获取简书文集失败（HTTP ${notebooksRes.status}）`);
+      throw new PlatformDriverError(
+        "API_ERROR",
+        t("drv.jianshu.notebooksHttp", { status: notebooksRes.status }),
+      );
     }
     const notebooks = (await notebooksRes.json()) as Array<{ id?: number | string; name?: string }>;
     const notebookId = notebooks[0]?.id;
     if (!notebookId) {
-      throw new PlatformDriverError(
-        "API_ERROR",
-        "简书账号下未找到可用文集，请先在简书新建一个文集",
-      );
+      throw new PlatformDriverError("API_ERROR", t("drv.jianshu.noNotebook"));
     }
 
     let markdown = context.payload.markdown ?? context.payload.content;
@@ -89,7 +98,7 @@ export const jianshuDriver: PlatformDriver = {
       }
     }
 
-    context.reportProgress("创建简书草稿文章…", 65);
+    context.reportProgress(t("drv.jianshu.createDraft"), 65);
     const createRes = await fetcher("https://www.jianshu.com/author/notes", {
       method: "POST",
       credentials: "include",
@@ -104,14 +113,17 @@ export const jianshuDriver: PlatformDriver = {
       }),
     });
     if (!createRes.ok) {
-      throw new PlatformDriverError("API_ERROR", `简书新建草稿失败（HTTP ${createRes.status}）`);
+      throw new PlatformDriverError(
+        "API_ERROR",
+        t("drv.jianshu.createHttp", { status: createRes.status }),
+      );
     }
     const created = (await createRes.json()) as { id?: number | string; slug?: string };
     if (!created.id) {
-      throw new PlatformDriverError("API_ERROR", "简书未返回有效草稿 ID");
+      throw new PlatformDriverError("API_ERROR", t("drv.jianshu.noDraftId"));
     }
 
-    context.reportProgress("写入简书 Markdown 正文…", 85);
+    context.reportProgress(t("drv.jianshu.writeBody"), 85);
     const updateRes = await fetcher(`https://www.jianshu.com/author/notes/${created.id}`, {
       method: "PUT",
       credentials: "include",
@@ -127,15 +139,18 @@ export const jianshuDriver: PlatformDriver = {
       }),
     });
     if (!updateRes.ok) {
-      throw new PlatformDriverError("API_ERROR", `简书保存正文失败（HTTP ${updateRes.status}）`);
+      throw new PlatformDriverError(
+        "API_ERROR",
+        t("drv.jianshu.updateHttp", { status: updateRes.status }),
+      );
     }
 
-    context.reportProgress("已写入简书草稿箱", 100);
+    context.reportProgress(t("drv.jianshu.done"), 100);
     return {
       externalId: String(created.id),
       url: `https://www.jianshu.com/writer#/notebooks/${notebookId}/notes/${created.id}`,
       stage: "draft",
-      message: "已写入简书默认文集草稿箱",
+      message: t("drv.jianshu.result"),
     };
   },
 };

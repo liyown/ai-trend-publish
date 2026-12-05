@@ -1,0 +1,14 @@
+{
+  "extName": {
+    "message": "TrendPublish Companion"
+  },
+  "extShortName": {
+    "message": "TrendPublish"
+  },
+  "extDescription": {
+    "message": "Local AES-GCM multi-account vault & draft-first publishing companion for your self-hosted TrendPublish workspace (20+ platforms)."
+  },
+  "extActionTitle": {
+    "message": "TrendPublish Companion"
+  }
+}

@@ -419,3 +419,129 @@ test("browser extension reverse capture, one-click web clipper, and consumed sou
   expect(coveredHashes.has(hashCanonicalUrl("https://example.com/launch?ref=twitter"))).toBe(true);
   expect(coveredHashes.has(hashCanonicalUrl("https://example.com/brand-new"))).toBe(false);
 });
+
+test("1-click extension pairing ticket issues once, rejects replay, and auto-binds imported accounts idempotently", async () => {
+  const runtime = await createLocalApplicationRuntime(":memory:", new MemoryObjectStorage());
+  const baseDeps = buildTestDeps();
+  const app = createHttpApp({
+    ...baseDeps,
+    getRuntime: async () => runtime,
+  });
+
+  // 1. Ticket issuance must require Dashboard Bearer auth.
+  const unauthTicketRes = await app.request("/api/connections/browser-extension/pair-ticket", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  expect(unauthTicketRes.status).toBe(401);
+
+  // 2. Authenticated Dashboard mints a 60s single-use ticket and auto-creates the extension connection.
+  const ticketRes = await app.request("/api/connections/browser-extension/pair-ticket", {
+    method: "POST",
+    headers: { ...auth, "Content-Type": "application/json" },
+    body: JSON.stringify({ nodeName: "Ego Browser 节点" }),
+  });
+  expect(ticketRes.status).toBe(201);
+  const ticketBody = (await ticketRes.json()) as {
+    ticket: string;
+    connectionId: string;
+    nodeName: string;
+    createdConnection: boolean;
+  };
+  expect(ticketBody.ticket.startsWith("tp_pair_")).toBe(true);
+  expect(ticketBody.nodeName).toBe("Ego Browser 节点");
+  expect(ticketBody.createdConnection).toBe(true);
+
+  // 3. Extension exchanges the single-use ticket without Dashboard API key.
+  const exchangeRes = await app.request("/api/executors/pair/exchange", {
+    method: "POST",
+    headers: {
+      Origin: "chrome-extension://abcdefghijklmnop",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ ticket: ticketBody.ticket }),
+  });
+  expect(exchangeRes.status).toBe(200);
+  const exchanged = (await exchangeRes.json()) as {
+    ok: boolean;
+    connectionId: string;
+    nodeName: string;
+    pairingToken: string;
+  };
+  expect(exchanged.ok).toBe(true);
+  expect(exchanged.connectionId).toBe(ticketBody.connectionId);
+  expect(exchanged.pairingToken.length).toBeGreaterThanOrEqual(16);
+
+  // 4. Replaying the same ticket must be rejected.
+  const replayRes = await app.request("/api/executors/pair/exchange", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ticket: ticketBody.ticket }),
+  });
+  expect(replayRes.status).toBe(401);
+
+  // 5. Exchanged pairingToken immediately authenticates /api/executors/ping and /api/executors/auto-bind.
+  const pingRes = await app.request("/api/executors/ping", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${exchanged.pairingToken}` },
+  });
+  expect(pingRes.status).toBe(200);
+
+  const slotsPayload = {
+    slots: [
+      {
+        slotId: "slot_zhihu_1",
+        platform: ExtensionPlatformId.Zhihu,
+        platformUserId: "zhihu-u1",
+        username: "知乎大号",
+      },
+      {
+        slotId: "slot_juejin_1",
+        platform: ExtensionPlatformId.Juejin,
+        platformUserId: "juejin-u1",
+        username: "掘金工程师",
+      },
+    ],
+  };
+
+  const bindRes1 = await app.request("/api/executors/auto-bind", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${exchanged.pairingToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(slotsPayload),
+  });
+  expect(bindRes1.status).toBe(201);
+  const bindBody1 = (await bindRes1.json()) as {
+    ok: boolean;
+    created: Array<{ id: string; channel: string; slotId: string }>;
+    skipped: number;
+  };
+  expect(bindBody1.ok).toBe(true);
+  expect(bindBody1.created).toHaveLength(2);
+  expect(bindBody1.skipped).toBe(0);
+
+  // 6. Calling auto-bind a second time with the same slots is idempotent (0 created, 2 skipped).
+  const bindRes2 = await app.request("/api/executors/auto-bind", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${exchanged.pairingToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(slotsPayload),
+  });
+  expect(bindRes2.status).toBe(200);
+  const bindBody2 = (await bindRes2.json()) as {
+    ok: boolean;
+    created: Array<unknown>;
+    skipped: number;
+  };
+  expect(bindBody2.created).toHaveLength(0);
+  expect(bindBody2.skipped).toBe(2);
+
+  const accounts = await runtime.workspace.list(WorkspaceKind.ChannelAccount);
+  expect(accounts).toHaveLength(2);
+  expect(accounts.map((a) => a.channel).sort()).toEqual([ChannelId.Juejin, ChannelId.Zhihu]);
+});

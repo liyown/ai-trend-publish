@@ -84,13 +84,63 @@ export const openAICompatibleConnector = defineConnector({
     };
   },
   async check(context, signal) {
-    await context.execute(
-      checkOperation,
-      { url: joinUrl(context.settings.baseUrl, "models"), method: "GET" },
-      { signal },
-      authorization(context.credentials.apiKey),
-    );
-    return "连接成功，模型服务可访问";
+    const model = context.settings.model.trim();
+    const probeBody: JsonObject = {
+      model,
+      messages: [{ role: "user", content: "Reply with OK." }],
+      max_tokens: 16,
+      temperature: 0,
+      tools: [
+        {
+          type: "function",
+          function: {
+            name: "trendpublish_probe",
+            description: "Minimal connectivity and tool-calling capability probe.",
+            parameters: {
+              type: "object",
+              properties: {},
+            },
+          },
+        },
+      ],
+      tool_choice: "auto",
+    };
+
+    try {
+      const response = await context.execute(
+        checkOperation,
+        {
+          url: joinUrl(context.settings.baseUrl, "chat/completions"),
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(probeBody),
+        },
+        { signal },
+        authorization(context.credentials.apiKey),
+      );
+      const data = response.json<OpenAIChatResponse>();
+      const choice = data.choices?.[0];
+      const hasContent =
+        typeof choice?.message?.content === "string" && choice.message.content.length > 0;
+      const hasTools = Boolean(choice?.message?.tool_calls?.length);
+      if (!hasContent && !hasTools) {
+        throw new ConnectorError({
+          kind: "invalid_response",
+          message: `模型「${model}」未返回有效响应，请确认模型名称正确`,
+        });
+      }
+      return `连接成功，模型「${data.model || model}」对话与 Tool Calling 协议均可用`;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/tool|function|unsupported|not support/i.test(message)) {
+        throw new ConnectorError({
+          kind: "configuration",
+          message: `当前模型「${model}」或中转站不支持原生 Tool Calling（${message}）。TrendPublish 查证写作依赖工具调用，推荐改用 DeepSeek V3、Google Gemini 2.5 Flash 或通义千问 Qwen Plus。`,
+          cause: error,
+        });
+      }
+      throw error;
+    }
   },
 });
 

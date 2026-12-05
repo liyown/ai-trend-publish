@@ -71,8 +71,6 @@ export interface TaskSpec<T> {
   effect?: TaskEffect;
   optional?: boolean;
   fallback?: (error: unknown) => T | Promise<T>;
-  /** Reuse a successful pure checkpoint from a previous job if its fingerprint matches. */
-  reuseFromJobId?: string;
   /** Executes with lifecycle events but without writing input or output to the Task checkpoint store. */
   transient?: boolean;
 }

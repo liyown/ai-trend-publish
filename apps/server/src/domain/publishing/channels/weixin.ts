@@ -1,5 +1,4 @@
 import {
-  computeContentAssetChecksum,
   decodeContentDataUri,
   verifyContentAssetChecksum,
   type ContentAsset,
@@ -19,7 +18,6 @@ import {
   type ChannelPublicationTemplate,
 } from "@trendpublish/contracts";
 import { describeUnknown, fingerprint, TaskEffect, UnknownTaskOutcomeError } from "#runtime";
-import { resolveWeixinImageConfig, type WeixinImageConfig } from "#shared/config";
 import { Logger } from "#shared/logging";
 import { parseObjectStorageUri, type ObjectStorage, type ObjectStorageReader } from "#storage";
 import type { ChannelAdapter } from "../adapter.ts";
@@ -36,9 +34,32 @@ import { resolvePublicationLayout } from "../layout-policy.ts";
 import { WeixinArticlePreparationAgent } from "./weixin-preparation-agent.ts";
 import type { WeixinLayoutRender } from "./weixin-layout/index.ts";
 import { WEIXIN_ARTICLE_PROFILE, type WeixinArticleVariantPayload } from "./weixin-profile.ts";
-import { prepareWeixinImage, type WeixinImageRole } from "./weixin-image.ts";
+import { prepareImageForDelivery, type ImageDeliverySpec } from "../image-delivery.ts";
 
 const logger = new Logger("weixin");
+
+/**
+ * WeChat Official Account media delivery specs:
+ * - Cover (`material/add_material?type=image`): <= 10 MiB, target 500 KiB, opaque JPEG preferred.
+ * - Body (`media/uploadimg`): strictly < 1 MiB, JPG/PNG only, target 800 KiB, preserve true alpha.
+ */
+export const WEIXIN_COVER_IMAGE_SPEC: ImageDeliverySpec = {
+  maxBytes: 10 * 1024 * 1024,
+  targetBytes: 500 * 1024,
+  allowedFormats: ["jpeg", "png"],
+  allowTransparency: false,
+  maxDimension: 2048,
+  minDimension: 320,
+};
+
+export const WEIXIN_CONTENT_IMAGE_SPEC: ImageDeliverySpec = {
+  maxBytes: 1024 * 1024 - 1,
+  targetBytes: 800 * 1024,
+  allowedFormats: ["jpeg", "png"],
+  allowTransparency: true,
+  maxDimension: 2048,
+  minDimension: 320,
+};
 
 export interface LoadedAsset {
   bytes: Uint8Array;
@@ -58,7 +79,6 @@ export interface WeixinChannelAdapterOptions {
   model?: ChatClient;
   fetcher?: typeof fetch;
   objectStorage?: ObjectStorage;
-  weixinImages?: WeixinImageConfig;
 }
 
 export class WeixinChannelAdapter implements ChannelAdapter {
@@ -66,10 +86,23 @@ export class WeixinChannelAdapter implements ChannelAdapter {
   readonly version = "4";
   readonly channel = ChannelId.WeixinOfficialAccount;
   readonly publicationType = WEIXIN_ARTICLE_PROFILE.definition.type;
-  private readonly imageConfig: Required<WeixinImageConfig>;
 
-  constructor(private readonly options: WeixinChannelAdapterOptions) {
-    this.imageConfig = resolveWeixinImageConfig(options.weixinImages);
+  constructor(private readonly options: WeixinChannelAdapterOptions) {}
+
+  async prepareFingerprint(
+    destination: PublicationDestination,
+    account: ChannelAccount,
+  ): Promise<Record<string, unknown>> {
+    const layout = await resolvePublicationLayout({
+      destination,
+      account,
+      options: { getTemplate: this.options.resolveTemplate ?? (async () => null) },
+    });
+    return {
+      outputMode: layout.outputMode,
+      templateChecksum: layout.templateChecksum,
+      prompt: layout.prompt,
+    };
   }
 
   async prepare(
@@ -255,35 +288,38 @@ export class WeixinChannelAdapter implements ChannelAdapter {
   private async loadAsset(
     asset: ContentAsset,
     signal: AbortSignal,
-    role: WeixinImageRole,
+    role: "cover" | "content",
   ): Promise<WeixinAssetInput> {
-    let originalBytes: number | undefined;
-    const details = { assetId: asset.id, role };
+    const loaded = await this.options.assetLoader.load(asset, signal);
+    if (!(await verifyContentAssetChecksum(loaded.bytes, asset.checksum))) {
+      throw new Error(`资源 ${asset.id} 的 SHA-256 校验失败，已拒绝上传`);
+    }
+    const spec = role === "cover" ? WEIXIN_COVER_IMAGE_SPEC : WEIXIN_CONTENT_IMAGE_SPEC;
     try {
-      const loaded = await this.options.assetLoader.load(asset, signal);
-      originalBytes = loaded.bytes.byteLength;
-      if (!(await verifyContentAssetChecksum(loaded.bytes, asset.checksum))) {
-        throw new Error(`资源 ${asset.id} 的 SHA-256 校验失败，已拒绝上传`);
-      }
-      const image = await prepareWeixinImage(loaded, role, this.imageConfig, signal);
-      const transformed = image.bytes !== loaded.bytes;
+      const prepared = await prepareImageForDelivery(loaded, spec, signal);
       logger.info("微信图片预处理完成", {
-        ...details,
-        result: transformed ? "reencoded" : "unchanged",
-        originalBytes,
-        uploadBytes: image.bytes.byteLength,
-        mimeType: image.mimeType,
-        checksum: transformed ? await computeContentAssetChecksum(image.bytes) : asset.checksum,
+        assetId: asset.id,
+        role,
+        result: prepared.transformed ? "reencoded" : "unchanged",
+        originalBytes: prepared.originalBytes,
+        uploadBytes: prepared.uploadBytes,
+        width: prepared.width,
+        height: prepared.height,
+        mimeType: prepared.asset.mimeType,
       });
-      return image;
+      // Omit sourceUrl so Relay always uploads the verified & normalized bytes.
+      return prepared.asset;
     } catch (error) {
       const reason = describeUnknown(error);
-      logger.warn("微信图片预处理失败", { ...details, originalBytes, reason });
+      logger.warn("微信图片预处理失败", {
+        assetId: asset.id,
+        role,
+        originalBytes: loaded.bytes.byteLength,
+        reason,
+      });
       throw new Error(
         `微信${role === "cover" ? "封面" : "正文"}图片 ${asset.id} 预处理失败：${reason}`,
-        {
-          cause: error,
-        },
+        { cause: error },
       );
     }
   }

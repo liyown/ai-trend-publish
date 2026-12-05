@@ -10,6 +10,7 @@ export * from "./writing-styles.ts";
 export * from "./writing-style-extraction.ts";
 export * from "./content-adapter.ts";
 export * from "./image-asset.ts";
+export * from "./image-delivery.ts";
 export * from "./domain.ts";
 export * from "./publication-runner.ts";
 export * from "./rendering/article-html-renderer.ts";

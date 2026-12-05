@@ -27,6 +27,11 @@ export interface ChannelAdapter {
   version: string;
   channel: string;
   publicationType: string;
+  /** Optional channel-specific semantic inputs (e.g., active layout template checksum) affecting `prepare`. */
+  prepareFingerprint?(
+    destination: PublicationDestination,
+    account: ChannelAccount,
+  ): Promise<Record<string, unknown>> | Record<string, unknown>;
   prepare(
     contentPackage: ContentPackage,
     destination: PublicationDestination,

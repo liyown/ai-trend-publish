@@ -59,7 +59,6 @@ import {
   type TaskStore,
 } from "#runtime";
 import type { ObjectStorage } from "#storage";
-import type { WeixinImageConfig } from "#shared/config";
 import {
   createSqliteDatabase,
   type ConsumedSourceStore,
@@ -99,7 +98,6 @@ export interface ApplicationRuntime {
 export async function createLocalApplicationRuntime(
   databasePath: string,
   objects: ObjectStorage,
-  weixinImages?: WeixinImageConfig,
 ): Promise<ApplicationRuntime> {
   const database = createSqliteDatabase(databasePath);
   await database.ensureSchema();
@@ -148,7 +146,6 @@ export async function createLocalApplicationRuntime(
           resolveClient: (connectionId) => connectors.get(connectionId, WeixinCapability),
           assetLoader,
           objectStorage: objects,
-          weixinImages,
           resolveTemplate: (id) => workspace.get(WorkspaceKind.ChannelTemplate, id),
         }),
       ],

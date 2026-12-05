@@ -26,26 +26,6 @@ test("task fingerprint rejects changed input under the same task id", async () =
   );
 });
 
-test("a retry reuses only successful pure checkpoints with matching fingerprints", async () => {
-  const store = new MemoryTaskStore();
-  const runner = new TaskRunner(store);
-  const original = runner.forJob("original");
-  const prepare = spec({ package: "p1" });
-  await original.run(prepare, async () => "prepared");
-  await original.run({ ...prepare, id: "upload", effect: "unsafe" }, async () => "old upload");
-
-  const retry = runner.forJob("retry");
-  const reuse = { ...prepare, reuseFromJobId: original.jobId };
-  expect(await retry.run(reuse, async () => "generated twice")).toBe("prepared");
-  expect((await store.get("retry", prepare.id))?.output).toBe("prepared");
-  expect(
-    await runner.forJob("changed").run({ ...reuse, input: { package: "p2" } }, async () => "new"),
-  ).toBe("new");
-  expect(
-    await retry.run({ ...reuse, id: "upload", effect: "unsafe" }, async () => "new upload"),
-  ).toBe("new upload");
-});
-
 test("optional task failure is checkpointed as degraded", async () => {
   const store = new MemoryTaskStore();
   const task = new TaskRunner(store).forJob("job-1");

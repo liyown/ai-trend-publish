@@ -21,6 +21,7 @@ import type {
   PublishReceipt,
 } from "../domain.ts";
 import type { ChannelRegistration } from "../profile.ts";
+import type { ImageDeliverySpec } from "../image-delivery.ts";
 import type { PublicationAssetLoader } from "./weixin.ts";
 import {
   callExternalEffect,
@@ -31,6 +32,14 @@ import {
   renderPackagePlainText,
   splitTextChunks,
 } from "./standard-channel.ts";
+
+const BLUESKY_IMAGE_SPEC: ImageDeliverySpec = {
+  maxBytes: 950 * 1024,
+  allowedFormats: ["jpeg", "png", "webp"],
+  allowTransparency: true,
+  maxDimension: 2048,
+  minDimension: 320,
+};
 
 // ── 1. Bluesky ───────────────────────────────────────────────────────────────
 
@@ -113,7 +122,12 @@ export class BlueskyChannelAdapter implements ChannelAdapter {
             callExternalEffect(async () =>
               client.uploadBlob(
                 session.accessJwt,
-                await loadVerifiedAsset(this.options.assetLoader, cover, signal, 950 * 1024),
+                await loadVerifiedAsset(
+                  this.options.assetLoader,
+                  cover,
+                  signal,
+                  BLUESKY_IMAGE_SPEC,
+                ),
                 { signal, traceId: context.task.jobId },
               ),
             ),

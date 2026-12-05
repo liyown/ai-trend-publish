@@ -1,5 +1,4 @@
 import {
-  ChannelId,
   PublicationBatchStatus,
   PublicationTargetStatus,
   type WritingStyle,
@@ -22,6 +21,19 @@ import type {
   DestinationPublicationResult,
 } from "./domain.ts";
 
+export interface PreparedPublicationLookupQuery {
+  packageId: string;
+  destinationId: string;
+  preparationKey: string;
+}
+
+export interface PublishExecutionOptions {
+  /** 复用相同语义指纹的已冻结准备稿，避免重试时重复执行改写或生成封面。 */
+  lookupPrepared?: (
+    query: PreparedPublicationLookupQuery,
+  ) => Promise<PreparedPublication | undefined>;
+}
+
 export interface PublicationRunnerOptions {
   now?: () => Date;
   resolveModel?: (
@@ -36,6 +48,10 @@ export interface PublicationRunnerOptions {
   resolveWritingStyle?: (id: string) => Promise<WritingStyle | null>;
   /** 回执台账：同一内容包+目的地已成功发布时复用回执，避免跨请求重复发布。 */
   lookupReceipt?: (packageId: string, destinationId: string) => Promise<PublishReceipt | undefined>;
+  /** 可选默认准备稿查找器；可由单次 publish 调用覆盖。 */
+  lookupPrepared?: (
+    query: PreparedPublicationLookupQuery,
+  ) => Promise<PreparedPublication | undefined>;
   /** 多目的地最大并发数（默认 3）。 */
   maxConcurrency?: number;
 }
@@ -60,7 +76,7 @@ export class PublicationRunner {
   async publish(
     request: PublicationRequest,
     task: TaskContext,
-    retryOfJobId?: string,
+    executionOptions?: PublishExecutionOptions,
   ): Promise<PublicationBatchResult> {
     if (!(await verifyContentPackageChecksum(request.contentPackage))) {
       throw new Error(`内容包 ${request.contentPackage.id} 完整性校验失败`);
@@ -122,7 +138,7 @@ export class PublicationRunner {
           model,
           image,
           task.scope(`destination:${destination.id}`),
-          retryOfJobId,
+          executionOptions,
         );
       },
     );
@@ -143,7 +159,7 @@ export class PublicationRunner {
     model: ChatClient | undefined,
     image: ImageClient | undefined,
     task: TaskContext,
-    retryOfJobId?: string,
+    executionOptions?: PublishExecutionOptions,
   ): Promise<DestinationPublicationResult> {
     // 台账中已有成功回执（含人工核销补录）时直接复用，杜绝跨请求重复发布同一目的地。
     const existingReceipt = await this.options.lookupReceipt?.(
@@ -165,71 +181,96 @@ export class PublicationRunner {
         account,
         options: { getStyle: this.options.resolveWritingStyle },
       });
-      let effectivePackage = request.contentPackage;
-      let adaptation: PreparedPublicationInput["adaptation"];
-      if (resolvedStyle) {
-        if (!model) {
-          throw new Error("启用写作风格改写需要可用的对话模型连接");
-        }
-        const styleSnapshot = semanticWritingStyleSnapshot(resolvedStyle.style);
-        const adapted = await task.run(
-          {
-            id: "adapt",
-            version: "1",
-            input: {
-              packageChecksum: request.contentPackage.checksum,
-              writingStyle: styleSnapshot,
+      const adapterFingerprint = await adapter.prepareFingerprint?.(destination, account);
+      const preparationInput = {
+        packageChecksum: request.contentPackage.checksum,
+        ...(resolvedStyle
+          ? { writingStyle: semanticWritingStyleSnapshot(resolvedStyle.style) }
+          : {}),
+        ...(adapterFingerprint !== undefined ? { adapterFingerprint } : {}),
+        destination,
+        account: semanticAccountSnapshot(account),
+        adapter: { id: adapter.id, version: adapter.version },
+      };
+      const preparationKey = await fingerprint(preparationInput);
+
+      const lookupPrepared = executionOptions?.lookupPrepared ?? this.options.lookupPrepared;
+      const reusable = lookupPrepared
+        ? await lookupPrepared({
+            packageId: request.contentPackage.id,
+            destinationId: destination.id,
+            preparationKey,
+          })
+        : undefined;
+
+      if (
+        reusable &&
+        reusable.preparationKey === preparationKey &&
+        reusable.packageChecksum === request.contentPackage.checksum &&
+        reusable.destinationId === destination.id &&
+        reusable.accountId === account.id &&
+        reusable.adapterId === adapter.id &&
+        reusable.adapterVersion === adapter.version
+      ) {
+        prepared = reusable;
+      } else {
+        let effectivePackage = request.contentPackage;
+        let adaptation: PreparedPublicationInput["adaptation"];
+        if (resolvedStyle) {
+          if (!model) {
+            throw new Error("启用写作风格改写需要可用的对话模型连接");
+          }
+          const styleSnapshot = semanticWritingStyleSnapshot(resolvedStyle.style);
+          const adapted = await task.run(
+            {
+              id: "adapt",
+              version: "1",
+              input: {
+                packageChecksum: request.contentPackage.checksum,
+                writingStyle: styleSnapshot,
+              },
             },
+            (signal, adaptTask) =>
+              adaptContentForWritingStyle({
+                contentPackage: request.contentPackage,
+                writingStyle: resolvedStyle.style,
+                model,
+                signal,
+                traceId: adaptTask.jobId,
+                taskId: adaptTask.taskId,
+              }),
+          );
+          adaptation = adapted.adaptation;
+          effectivePackage = {
+            ...request.contentPackage,
+            source: adapted.source,
+            document: adapted.document,
+          };
+        }
+        const input = await task.run(
+          {
+            id: "prepare",
+            version: adapter.version,
+            input: preparationInput,
           },
-          (signal, adaptTask) =>
-            adaptContentForWritingStyle({
-              contentPackage: request.contentPackage,
-              writingStyle: resolvedStyle.style,
+          async () =>
+            adapter.prepare(effectivePackage, destination, account, {
+              task: task.scope("prepare-internal"),
               model,
-              signal,
-              traceId: adaptTask.jobId,
-              taskId: adaptTask.taskId,
+              image,
+              now: this.now,
             }),
         );
-        adaptation = adapted.adaptation;
-        effectivePackage = {
-          ...request.contentPackage,
-          source: adapted.source,
-          document: adapted.document,
-        };
+        prepared = await freezePreparedPublication({
+          input: adaptation ? { ...input, adaptation } : input,
+          preparationKey,
+          contentPackage: request.contentPackage,
+          destination,
+          account,
+          adapter,
+          createdAt: this.now().toISOString(),
+        });
       }
-      const input = await task.run(
-        {
-          id: "prepare",
-          version: adapter.version,
-          reuseFromJobId:
-            adapter.channel === ChannelId.WeixinOfficialAccount ? retryOfJobId : undefined,
-          input: {
-            packageChecksum: request.contentPackage.checksum,
-            ...(resolvedStyle
-              ? { writingStyle: semanticWritingStyleSnapshot(resolvedStyle.style) }
-              : {}),
-            destination,
-            account: semanticAccountSnapshot(account),
-            adapter: { id: adapter.id, version: adapter.version },
-          },
-        },
-        async () =>
-          adapter.prepare(effectivePackage, destination, account, {
-            task: task.scope("prepare-internal"),
-            model,
-            image,
-            now: this.now,
-          }),
-      );
-      prepared = await freezePreparedPublication({
-        input: adaptation ? { ...input, adaptation } : input,
-        contentPackage: request.contentPackage,
-        destination,
-        account,
-        adapter,
-        createdAt: this.now().toISOString(),
-      });
     } catch (error) {
       return failedDestination(destination, account.id, errorMessage(error));
     }
@@ -274,6 +315,7 @@ export class PublicationRunner {
 
 async function freezePreparedPublication({
   input,
+  preparationKey,
   contentPackage,
   destination,
   account,
@@ -281,6 +323,7 @@ async function freezePreparedPublication({
   createdAt,
 }: {
   input: PreparedPublicationInput;
+  preparationKey: string;
   contentPackage: PublicationRequest["contentPackage"];
   destination: PublicationDestination;
   account: ChannelAccount;
@@ -302,6 +345,7 @@ async function freezePreparedPublication({
   return {
     id: `prepared_${checksum.slice(0, 24)}`,
     checksum,
+    preparationKey,
     ...semanticPayload,
     accountRevision: account.revision,
     createdAt,

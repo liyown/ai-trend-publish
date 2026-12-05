@@ -1,4 +1,4 @@
-import { TaskClaimKind, TaskEffect, TaskStatus } from "./constants.ts";
+import { TaskClaimKind, TaskEffect } from "./constants.ts";
 import type { RuntimeEventDraft, RuntimeEventPublisher } from "./events.ts";
 import {
   TaskBusyError,
@@ -112,16 +112,7 @@ export class TaskRunner {
     });
 
     try {
-      const previous =
-        spec.reuseFromJobId && claim.record.effect === TaskEffect.Pure
-          ? await this.store.get<T>(spec.reuseFromJobId, taskId)
-          : null;
-      const output =
-        previous?.status === TaskStatus.Succeeded &&
-        previous.effect === TaskEffect.Pure &&
-        previous.fingerprint === taskFingerprint
-          ? (previous.output as T)
-          : await execute(this.createSignal(taskId), this.createContext(jobId, taskId));
+      const output = await execute(this.createSignal(taskId), this.createContext(jobId, taskId));
       await this.store.succeed(jobId, taskId, output, this.now().toISOString());
       this.publish({ type: "task.succeeded", jobId, taskId });
       await this.activities?.onTaskActivity({

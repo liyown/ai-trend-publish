@@ -15,6 +15,11 @@ import {
   renderArticleDocumentHtml,
 } from "../rendering/article-html-renderer.ts";
 import type { PublicationTypeProfile } from "../profile.ts";
+import {
+  DEFAULT_IMAGE_DELIVERY_SPEC,
+  prepareImageForDelivery,
+  type ImageDeliverySpec,
+} from "../image-delivery.ts";
 import type { LoadedAsset, PublicationAssetLoader } from "./weixin.ts";
 
 type DocumentBlock = ArticleBlockNode<ArticleAssetNode>;
@@ -35,20 +40,21 @@ export async function loadVerifiedAsset(
   loader: PublicationAssetLoader,
   asset: ContentAsset,
   signal: AbortSignal,
-  maxBytes = 10 * 1024 * 1024,
+  specOrMaxBytes: ImageDeliverySpec | number = DEFAULT_IMAGE_DELIVERY_SPEC,
 ): Promise<LoadedAsset & { sourceUrl?: string }> {
   const loaded = await loader.load(asset, signal);
   if (!(await verifyContentAssetChecksum(loaded.bytes, asset.checksum))) {
     throw new Error(`资源 ${asset.id} 的 SHA-256 校验失败，已拒绝上传`);
   }
-  if (loaded.bytes.byteLength > maxBytes) {
-    throw new Error(
-      `资源 ${asset.id} 超过目标平台大小限制（最大 ${Math.round(maxBytes / 1024 / 1024)} MB）`,
-    );
-  }
+  const spec: ImageDeliverySpec =
+    typeof specOrMaxBytes === "number"
+      ? { ...DEFAULT_IMAGE_DELIVERY_SPEC, maxBytes: specOrMaxBytes }
+      : specOrMaxBytes;
+  const prepared = await prepareImageForDelivery(loaded, spec, signal);
   return {
-    ...loaded,
-    sourceUrl: asset.source.uri.startsWith("http") ? asset.source.uri : undefined,
+    ...prepared.asset,
+    sourceUrl:
+      !prepared.transformed && asset.source.uri.startsWith("http") ? asset.source.uri : undefined,
   };
 }
 

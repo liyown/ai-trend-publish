@@ -181,7 +181,6 @@ export function buildLocalDeps(): HttpDeps {
   const runtime = createLocalApplicationRuntime(
     path.resolve(config.database.sqlitePath),
     createConfiguredObjectStorage(config.objectStorage),
-    config.weixinImages,
   );
   // 回执密钥独立于客户端 API Key；未配置时生成进程级随机服务端密钥（重启会使未确认预览失效）。
   const fallbackReceiptSecret = `${crypto.randomUUID()}${crypto.randomUUID()}`;

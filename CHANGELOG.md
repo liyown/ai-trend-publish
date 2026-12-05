@@ -9,7 +9,7 @@
 - **一次性配对码，不再手填令牌**：新增 `POST /api/connections/browser-extension/pair-ticket`（Dashboard 鉴权，签发 60 秒单次有效的配对码）与 `POST /api/executors/pair/exchange`（扩展用配对码换取配对令牌，重放返回 401）。本机 Dashboard 由内容脚本 `dashboard-bridge` 一键完成；远程服务器粘贴 60 秒配对码即可。
 - **配对后自动建号**：新增 `POST /api/executors/auto-bind`，按导入的账号槽位幂等创建发布账号，默认仅存草稿，并写入账号槽位、平台用户 ID 与用户名三个防串号字段。
 - **真实 Tool Calling 探针**：`openai-compatible` 的「测试连接」由 `GET /models` 改为带最小工具定义的 `chat/completions` 请求，模型名错误或模型不支持工具调用时明确失败。
-- **3 步首次引导**：`/workspace` 上以 RiseSheet 展示：选模型预设并粘贴 Key、选免 Key 的 Starter Pack、配对浏览器扩展。内置 DeepSeek、Gemini、通义千问、智谱、OpenRouter、OpenAI 与自定义中转 / Ollama 七个预设，预填 Base URL 与推荐模型。引导不再覆盖 `/dashboard/publishing`、`/dashboard/connections` 等深链页面。
+- **3 步首次引导**：`/workspace` 上以 RiseSheet 展示：选模型预设并粘贴 Key、选免 Key 的 Starter Pack、配对浏览器扩展。内置 DeepSeek、Gemini、通义千问、智谱、OpenRouter、OpenAI 与自定义中转 / Ollama 七个预设，预填 Base URL 与推荐模型。在「Base URL」里粘贴完整接口地址（如 `.../v1/chat/completions`）也能正常使用，服务端会去掉末尾的接口段。引导不再覆盖 `/dashboard/publishing`、`/dashboard/connections` 等深链页面。
 - **官网安装入口**：becomeopc.com 提供 `install.sh` / `install.ps1`（便携 Node、国内镜像、`better-sqlite3` 预编译包、开机自启、`--uninstall`）、扩展 ZIP 直链与中英文使用文档。
 
 ### 浏览器扩展 1.1.0
@@ -24,8 +24,9 @@
 ### Dashboard 与发布
 
 - 全站布尔选项统一为品牌色开关；RiseSheet 改为内容区整体后退，与内容区同宽。
-- `release.yml` 额外上传不带版本号的 `trendpublish-extension-chrome.zip`，供官网通过 `releases/latest/download` 直链，不消耗 GitHub API 额度。
+- `release.yml` 额外上传不带版本号的 `trendpublish-extension-chrome.zip`，供官网直链下载；官网读取公开的 `releases.atom`（含预发布）定位最新版，不消耗 GitHub API 额度。
 - CLI 版本 `4.0.0-alpha.4` → `4.0.0-beta.1`。
+- 配对响应里的 `serverVersion` 改为实际包版本（构建时写入），不再是固定的 `4.0.0`。
 
 ### 此前未记录的变更（`4.0.0-alpha.3` 至 `4.0.0-alpha.4`）
 
@@ -34,7 +35,6 @@
 
 ### 已知限制
 
-- 服务端返回的 `serverVersion` 目前仍是固定值 `4.0.0`，扩展里显示的“服务端 v4.0.0”不是实际包版本。
 - 官网安装脚本尚未在真实 Windows 机器上执行验证。
 
 ## [4.0.0-alpha.2] - 2026-12-04

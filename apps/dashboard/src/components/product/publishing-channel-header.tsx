@@ -53,14 +53,14 @@ export function PublishingChannelHeader({
                   type="button"
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "relative flex shrink-0 items-center gap-1.5 px-3 text-sm font-medium text-[var(--muted)] transition-colors duration-[var(--motion-fast)] ease-[var(--ease-standard)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus)]",
-                    active && "text-[var(--ink)]",
+                    "relative flex shrink-0 cursor-pointer items-center gap-1.5 px-3 text-sm font-medium text-[var(--muted)] transition-colors duration-[var(--motion-fast)] ease-[var(--ease-standard)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus)]",
+                    active && "font-semibold text-[var(--ink)]",
                   )}
                   onClick={() => onChange(channel.id)}
                 >
                   <span>{channel.name}</span>
                   {accountCount > 0 ? (
-                    <span className="text-[11px] font-normal text-[var(--muted)]">
+                    <span className="text-[11px] font-normal tabular-nums text-[var(--muted)]">
                       {accountCount}
                     </span>
                   ) : null}
@@ -68,10 +68,10 @@ export function PublishingChannelHeader({
                     <motion.span
                       layoutId="publishing-channel-indicator"
                       aria-hidden
-                      className="absolute inset-x-3 bottom-0 h-px bg-[var(--ink)]"
+                      className="absolute inset-x-3 bottom-0 h-[2px] rounded-full bg-[var(--accent)]"
                       transition={{
                         duration: reduceMotion ? 0 : 0.24,
-                        ease: [0.16, 1, 0.3, 1],
+                        ease: [0.32, 0.72, 0, 1],
                       }}
                     />
                   ) : null}

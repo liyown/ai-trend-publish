@@ -51,6 +51,7 @@ import { Badge } from "#components/ui/badge.tsx";
 import { Button } from "#components/ui/button.tsx";
 import { Input } from "#components/ui/input.tsx";
 import { NativeSelect } from "#components/ui/select.tsx";
+import { SwitchLabel } from "#components/ui/switch.tsx";
 import { Textarea } from "#components/ui/textarea.tsx";
 import { AppDialog, AppDialogFooter } from "#components/product/app-dialog.tsx";
 import { FormField } from "#components/product/form-field.tsx";
@@ -717,14 +718,11 @@ function SourceEditorDialog({
                 className="w-24"
                 aria-label="优先级权重"
               />
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={draft.enabled !== false}
-                  onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })}
-                />
-                启用
-              </label>
+              <SwitchLabel
+                checked={draft.enabled !== false}
+                onCheckedChange={(checked) => setDraft({ ...draft, enabled: checked })}
+                label="启用"
+              />
             </div>
           </FormField>
         </div>
@@ -781,19 +779,17 @@ function SourceEditorDialog({
                   />
                 </FormField>
                 <FormField label="登录态抓取">
-                  <label className="flex min-h-10 items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(draft.config.useExtension)}
-                      onChange={(event) =>
-                        setDraft({
-                          ...draft,
-                          config: { ...draft.config, useExtension: event.target.checked },
-                        })
-                      }
-                    />
-                    优先使用在线浏览器扩展抓取
-                  </label>
+                  <SwitchLabel
+                    className="min-h-10"
+                    checked={Boolean(draft.config.useExtension)}
+                    onCheckedChange={(checked) =>
+                      setDraft({
+                        ...draft,
+                        config: { ...draft.config, useExtension: checked },
+                      })
+                    }
+                    label="优先使用在线浏览器扩展抓取"
+                  />
                 </FormField>
               </div>
             </div>
@@ -1123,19 +1119,16 @@ function SourceEditorDialog({
                   placeholder="https://arxiv.org/pdf/2401.00001.pdf 或网页/视频链接"
                 />
               </FormField>
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={Boolean(draft.config.useExtension)}
-                  onChange={(event) =>
-                    setDraft({
-                      ...draft,
-                      config: { ...draft.config, useExtension: event.target.checked },
-                    })
-                  }
-                />
-                需登录页面优先通过浏览器扩展采集
-              </label>
+              <SwitchLabel
+                checked={Boolean(draft.config.useExtension)}
+                onCheckedChange={(checked) =>
+                  setDraft({
+                    ...draft,
+                    config: { ...draft.config, useExtension: checked },
+                  })
+                }
+                label="需登录页面优先通过浏览器扩展采集"
+              />
             </div>
           ) : null}
 

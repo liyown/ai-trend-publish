@@ -167,32 +167,29 @@ export function WorkspaceShell() {
           }
         />
 
-        <section
-          aria-label="主工作区内容"
-          className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-sm)]"
-        >
-          <SheetHost outletClassName="p-3 sm:p-5">
-            <main className="mx-auto grid w-full min-w-0 gap-3">
-              {snapshotError && (
-                <WorkspaceStatusBanner
-                  error={snapshotError}
-                  unauthorized={unauthorized}
-                  refreshing={refreshing}
-                  onRefresh={() => void refreshWorkspace()}
-                  onLogout={logout}
-                />
-              )}
-              <div className="motion-page">
-                <Suspense fallback={<DashboardContentFallback activeItem={activeItem} />}>
-                  <Outlet />
-                </Suspense>
-              </div>
-            </main>
-          </SheetHost>
-        </section>
+        <SheetHost ariaLabel="主工作区内容" outletClassName="p-3 sm:p-5">
+          <main className="mx-auto grid w-full min-w-0 gap-3">
+            {snapshotError && (
+              <WorkspaceStatusBanner
+                error={snapshotError}
+                unauthorized={unauthorized}
+                refreshing={refreshing}
+                onRefresh={() => void refreshWorkspace()}
+                onLogout={logout}
+              />
+            )}
+            <div className="motion-page">
+              <Suspense fallback={<DashboardContentFallback activeItem={activeItem} />}>
+                <Outlet />
+              </Suspense>
+            </div>
+          </main>
+          {onboarding.showWizard && (pathname === "/workspace" || pathname === "/") ? (
+            <OnboardingWizard />
+          ) : null}
+        </SheetHost>
       </div>
       <CommandMenu open={commandOpen} onOpenChange={setCommandOpen} />
-      {onboarding.showWizard ? <OnboardingWizard /> : null}
     </div>
   );
 }
@@ -240,7 +237,7 @@ function WorkspaceTopBar({
   channelNavigation?: ReactNode;
 }) {
   return (
-    <header className="flex-none overflow-hidden rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-sm)]">
+    <header className="flex-none overflow-hidden rounded-[var(--radius)] border border-[rgba(17,24,39,0.085)] bg-[rgba(255,255,255,0.92)] shadow-[0_1px_2px_rgba(17,24,39,0.045),0_3px_10px_-2px_rgba(17,24,39,0.04)] backdrop-blur-md">
       <div className="flex min-h-[54px] items-center justify-between gap-3 px-3 sm:px-4">
         <div className="flex min-w-0 items-center gap-2.5">
           <IconButton
@@ -281,12 +278,12 @@ function WorkspaceTopBar({
           <Button
             size="sm"
             variant="secondary"
-            className="hidden min-w-[144px] justify-start bg-[var(--surface-2)] text-[var(--muted-strong)] shadow-none hover:bg-[var(--surface-3)] md:inline-flex"
+            className="hidden min-w-[144px] justify-start border-[rgba(17,24,39,0.08)] bg-[rgba(17,24,39,0.035)] text-[var(--muted-strong)] shadow-none hover:border-[rgba(17,24,39,0.13)] hover:bg-[rgba(17,24,39,0.06)] md:inline-flex"
             onClick={onOpenCommand}
           >
             <Command className="size-3.5" />
             快速跳转
-            <span className="ml-auto rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] leading-none text-[var(--muted)]">
+            <span className="ml-auto rounded-[5px] border border-[rgba(17,24,39,0.10)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[var(--muted)] shadow-[0_1px_0_rgba(17,24,39,0.07)]">
               ⌘K
             </span>
           </Button>

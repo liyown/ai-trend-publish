@@ -3,6 +3,7 @@ import type {
   Connection,
   ConnectorDefinition,
   ExtensionNodeStatus,
+  ExtensionPairTicketResponse,
   SaveConnectionPayload,
 } from "./types.ts";
 import type { PageResult } from "./content-plans.ts";
@@ -43,4 +44,9 @@ export const deleteConnection = (id: string) =>
 export const testConnection = (body: SaveConnectionPayload) =>
   parseJson<{ test: { success: boolean; message: string; latencyMs: number; checkedAt: string } }>(
     api.api.connections.test.$post({ json: body }),
+  );
+
+export const issueExtensionPairTicket = (body: { connectionId?: string; nodeName?: string } = {}) =>
+  parseJson<ExtensionPairTicketResponse>(
+    api.api.connections["browser-extension"]["pair-ticket"].$post({ json: body }),
   );

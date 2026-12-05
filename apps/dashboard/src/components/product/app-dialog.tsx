@@ -102,7 +102,7 @@ export function AppDialogFooter({ className, ...props }: ComponentProps<"div">) 
     <div
       data-slot="app-dialog-footer"
       className={cn(
-        "border-t border-[var(--border)] bg-[var(--surface)] px-6 py-3 [&_button]:min-h-8 [&_button]:px-3 [&_button]:text-xs",
+        "border-t border-[rgba(17,24,39,0.07)] bg-[rgba(250,250,251,0.92)] px-6 py-3 backdrop-blur-md [&_button]:min-h-8 [&_button]:px-3.5 [&_button]:text-xs",
         className,
       )}
       {...props}

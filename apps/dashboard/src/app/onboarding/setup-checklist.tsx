@@ -1,6 +1,20 @@
 import { useNavigate } from "@tanstack/react-router";
-import { ArrowRight, Check, Circle, MinusCircle, Sparkles } from "lucide-react";
+import {
+  ArrowRight,
+  BookOpen,
+  Check,
+  Circle,
+  Download,
+  ExternalLink,
+  MinusCircle,
+  Sparkles,
+} from "lucide-react";
 import { Button } from "#components/ui/button.tsx";
+import {
+  EGO_BROWSER_OFFICIAL_URL,
+  EXTENSION_DIRECT_ZIP_URL,
+  EXTENSION_DOCS_URL,
+} from "#platform/extension-bridge.ts";
 import { onboardingActions, useOnboarding } from "./use-onboarding.ts";
 
 /** Persistent, resumable setup checklist shown on the workspace home after the wizard. */
@@ -11,13 +25,14 @@ export function SetupChecklist() {
 
   return (
     <section className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Sparkles className="size-4 text-[var(--accent)]" />
           <h2 className="text-sm font-semibold text-[var(--ink)]">完成配置，发布第一篇</h2>
         </div>
-        <Button variant="ghost" size="sm" onClick={() => onboardingActions.reopen()}>
-          重新引导
+        <Button variant="primary" size="sm" onClick={() => onboardingActions.reopen()}>
+          <Sparkles className="size-3.5" />
+          打开 3 分钟向导
         </Button>
       </div>
       <ol className="mt-3 grid gap-1.5">
@@ -50,6 +65,35 @@ export function SetupChecklist() {
           );
         })}
       </ol>
+      <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-[var(--border)] pt-3 text-xs text-[var(--muted-strong)]">
+        <a
+          href={EXTENSION_DIRECT_ZIP_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 hover:text-[var(--ink)]"
+        >
+          <Download className="size-3.5" />
+          下载浏览器扩展（国内直连）
+        </a>
+        <a
+          href={EGO_BROWSER_OFFICIAL_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 hover:text-[var(--ink)]"
+        >
+          <ExternalLink className="size-3.5" />
+          推荐：Ego 浏览器
+        </a>
+        <a
+          href={EXTENSION_DOCS_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 hover:text-[var(--ink)]"
+        >
+          <BookOpen className="size-3.5" />
+          使用文档
+        </a>
+      </div>
     </section>
   );
 }

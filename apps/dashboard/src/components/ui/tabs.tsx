@@ -19,7 +19,7 @@ export function Tabs<T extends string>({
     <div
       role="tablist"
       className={cn(
-        "inline-flex h-9 flex-wrap items-center gap-0.5 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] p-0.5",
+        "inline-flex h-9 flex-wrap items-center gap-0.5 rounded-[9px] bg-[rgba(17,24,39,0.055)] p-[3px] shadow-[inset_0_0.5px_1.5px_rgba(17,24,39,0.06)]",
         className,
       )}
     >
@@ -31,17 +31,17 @@ export function Tabs<T extends string>({
           aria-selected={value === item.value}
           onClick={() => onChange(item.value)}
           className={cn(
-            "relative isolate inline-flex h-8 items-center gap-1.5 overflow-hidden rounded-[7px] px-3 text-xs font-semibold text-[var(--muted-strong)] transition-colors duration-[var(--motion-fast)] ease-[var(--ease-standard)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]",
-            value === item.value && "text-[var(--ink)]",
+            "relative isolate inline-flex h-[30px] cursor-pointer items-center gap-1.5 overflow-hidden rounded-[6.5px] px-3 text-xs font-medium text-[var(--muted-strong)] transition-colors duration-[var(--motion-fast)] ease-[var(--ease-standard)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]",
+            value === item.value && "font-semibold text-[var(--ink)]",
           )}
         >
           {value === item.value ? (
             <motion.span
               layoutId={`tab-active-${instanceId}`}
-              className="absolute inset-0 -z-10 rounded-[7px] bg-[var(--surface)] shadow-[var(--shadow-card)]"
+              className="absolute inset-0 -z-10 rounded-[6.5px] bg-[var(--surface)] shadow-[0_1px_3px_rgba(17,24,39,0.10),0_0.5px_1px_rgba(17,24,39,0.06)]"
               transition={{
                 duration: reduceMotion ? 0 : 0.24,
-                ease: [0.16, 1, 0.3, 1],
+                ease: [0.32, 0.72, 0, 1],
               }}
             />
           ) : null}

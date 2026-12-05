@@ -128,10 +128,21 @@ export function RiseSheet({
         aria-label={title}
         tabIndex={-1}
       >
-        <div className="rise-sheet-grip" aria-hidden />
-        <header className="flex flex-none items-start justify-between gap-4 border-b border-[var(--border)] bg-[var(--surface)] px-6 py-3.5">
+        <div className="flex flex-none justify-center pt-2 pb-0.5">
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="收起面板"
+            title="点击收起 (Esc)"
+            onClick={onClose}
+            className="rise-sheet-grip-hit group grid h-3 w-16 cursor-pointer place-items-center rounded-full focus:outline-none"
+          >
+            <span className="rise-sheet-grip" aria-hidden />
+          </button>
+        </div>
+        <header className="flex flex-none items-start justify-between gap-4 border-b border-[rgba(17,24,39,0.07)] bg-[rgba(255,255,255,0.88)] px-6 pt-2.5 pb-3.5 backdrop-blur-md">
           <div className="min-w-0 flex-1 space-y-0.5">
-            <h2 className="break-words text-base font-semibold leading-6 tracking-[var(--tracking-heading)] text-[var(--ink)]">
+            <h2 className="break-words text-[15px] font-semibold leading-6 tracking-[var(--tracking-heading)] text-[var(--ink)]">
               {title}
             </h2>
             {description ? (
@@ -145,9 +156,9 @@ export function RiseSheet({
             aria-label="关闭面板"
             title="关闭 (Esc)"
             onClick={onClose}
-            className="grid size-8 shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--muted)] transition-[background-color,color,transform] duration-[var(--duration-fast)] ease-[var(--ease-out)] hover:bg-[var(--overlay)] hover:text-[var(--ink)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+            className="mt-0.5 grid size-7 shrink-0 cursor-pointer place-items-center rounded-full bg-[rgba(17,24,39,0.055)] text-[var(--muted-strong)] transition-[background-color,color,transform] duration-[var(--duration-fast)] ease-[var(--ease-out)] hover:bg-[rgba(17,24,39,0.10)] hover:text-[var(--ink)] active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
           >
-            <X className="size-4" />
+            <X className="size-3.5 stroke-[2.25]" />
           </button>
         </header>
         <div

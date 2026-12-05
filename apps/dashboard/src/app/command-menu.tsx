@@ -56,16 +56,21 @@ export function CommandMenu({
           return (
             <button
               key={item.to}
-              className="flex min-h-12 items-center gap-3 rounded px-3 text-left hover:bg-[var(--surface-2)]"
+              type="button"
+              className="group flex min-h-12 cursor-pointer items-center gap-3 rounded-[9px] px-2.5 py-2 text-left transition-[background-color,transform] duration-150 ease-[var(--ease-out)] hover:bg-[rgba(17,24,39,0.048)] active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
               onClick={() => {
                 onOpenChange(false);
                 void navigate({ to: item.to });
               }}
             >
-              <Icon className="size-4" />
-              <span>
-                <strong className="block text-sm">{item.label}</strong>
-                <span className="text-xs text-[var(--muted)]">{item.detail}</span>
+              <span className="grid size-8 shrink-0 place-items-center rounded-[8px] bg-[rgba(17,24,39,0.05)] text-[var(--muted-strong)] transition-[background-color,color,box-shadow] duration-150 group-hover:bg-[var(--surface)] group-hover:text-[var(--ink)] group-hover:shadow-[0_1px_2.5px_rgba(17,24,39,0.08)]">
+                <Icon className="size-4" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <strong className="block truncate text-sm font-medium text-[var(--ink)]">
+                  {item.label}
+                </strong>
+                <span className="block truncate text-xs text-[var(--muted)]">{item.detail}</span>
               </span>
             </button>
           );

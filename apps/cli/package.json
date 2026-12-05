@@ -1,6 +1,6 @@
 {
   "name": "@becomeopc/trendpublish",
-  "version": "4.0.0-beta.2",
+  "version": "4.0.0-beta.3",
   "description": "TrendPublish — 自托管内容生成与多渠道发布服务（CLI + 常驻后台 + Web Dashboard）",
   "homepage": "https://github.com/liyown/ai-trend-publish#readme",
   "bugs": {

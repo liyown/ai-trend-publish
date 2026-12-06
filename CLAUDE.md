@@ -43,6 +43,10 @@ pnpm run relay        # fixed-IP WeChat relay
 
 Before handing off a change, run `pnpm run verify` or the proportional type/test/build subset.
 
+## Releasing
+
+Automated releases are managed by `release-please` and GitHub Actions (see `RELEASING.md`). Use Conventional Commits (`feat:`, `fix:`, `chore:`, `feat!:`) on `main`; do not hand-edit release versions or manually create tags/releases unless performing an emergency override.
+
 ## Configuration
 
 Runtime config comes from environment variables (see `.env.example`), loaded by `initializeAppConfig` in `apps/server/src/shared/utils/config`. There is no `trendpublish.config.ts` file. Deployment config contains only server, database, object-storage and observability settings. Connections, credentials and content configuration are Web-managed in SQLite and have no legacy import path.

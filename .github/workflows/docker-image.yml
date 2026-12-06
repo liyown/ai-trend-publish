@@ -1,13 +1,40 @@
 name: Docker Image
 
+# Tagging policy:
+# - Push to `main` (only after CI passes): publishes `:edge`, `:main`, and `:<sha>`.
+#   Never overwrites `:latest`.
+# - Pre-release (e.g. v4.0.0-beta.4): publishes `:v4.0.0-beta.4`, `:4.0.0-beta.4`, `:next`.
+# - Stable release (e.g. v4.0.0): publishes `:v4.0.0`, `:4.0.0`, `:4.0`, `:4`, `:latest`.
+
 on:
-  push:
-    branches:
-      - main
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
   release:
-    types:
-      - published
+    types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag (e.g. v4.0.0-beta.4 or v4.0.0)
+        required: true
+        type: string
+      prerelease:
+        description: Whether this release is a prerelease
+        required: true
+        type: boolean
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional release tag to build (defaults to edge from current branch)
+        required: false
+        default: ""
+        type: string
+      prerelease:
+        description: Mark manual release tag build as prerelease
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -16,11 +43,74 @@ permissions:
 jobs:
   docker:
     name: Build and Push Docker Image
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
 
     steps:
+      - name: Resolve build ref & tags
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+          WORKFLOW_RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          images="ghcr.io/liyown/ai-trend-publish docker.io/liuyaowen0925/ai-trend-publish"
+          ref="${WORKFLOW_RUN_SHA:-$GITHUB_SHA}"
+          short_sha="${ref:0:7}"
+
+          release_tag=""
+          is_prerelease="false"
+          if [ "$EVENT_NAME" = "workflow_call" ] || [ -n "$INPUT_TAG" ]; then
+            release_tag="$INPUT_TAG"
+            is_prerelease="$INPUT_PRERELEASE"
+            ref="$release_tag"
+          elif [ "$EVENT_NAME" = "release" ]; then
+            release_tag="$RELEASE_TAG"
+            is_prerelease="$RELEASE_PRERELEASE"
+            ref="$release_tag"
+          fi
+
+          tag_names=()
+          if [ -n "$release_tag" ]; then
+            clean="${release_tag#v}"
+            tag_names+=("$release_tag" "$clean")
+            if [ "$is_prerelease" = "true" ] || echo "$clean" | grep -q "-"; then
+              tag_names+=("next")
+            else
+              major="${clean%%.*}"
+              rest="${clean#*.}"
+              minor="${rest%%.*}"
+              tag_names+=("${major}.${minor}" "${major}" "latest")
+            fi
+          else
+            tag_names+=("edge" "main" "$short_sha")
+          fi
+
+          full_tags=()
+          for img in $images; do
+            for t in "${tag_names[@]}"; do
+              full_tags+=("${img}:${t}")
+            done
+          done
+
+          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
+          {
+            echo "tags<<EOF"
+            printf '%s\n' "${full_tags[@]}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved ref=${ref}"
+          printf '  tag: %s\n' "${full_tags[@]}"
+
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.resolve.outputs.ref }}
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -42,27 +132,12 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Docker metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: |
-            ghcr.io/liyown/ai-trend-publish
-            docker.io/liuyaowen0925/ai-trend-publish
-          tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=main,enable={{is_default_branch}}
-            type=sha,prefix=
-            type=ref,event=tag
-            type=semver,pattern={{version}}
-
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          tags: ${{ steps.resolve.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

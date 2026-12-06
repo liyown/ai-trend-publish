@@ -3,7 +3,22 @@ name: Release Build
 on:
   release:
     types: [created]
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag to upload assets to (e.g. v4.0.0-beta.4)
+        required: true
+        type: string
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to upload assets to (optional)
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -15,6 +30,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -34,10 +51,21 @@ jobs:
       - name: Package browser extension zip
         run: pnpm run zip:extension
 
-      - name: Build release bundle
+      - name: Resolve release tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
         run: |
-          VERSION=${{ github.event.release.tag_name || github.ref_name }}
-          mkdir -p dist/release/trendpublish-${VERSION}
+          version="${INPUT_TAG:-${EVENT_TAG:-$GITHUB_REF_NAME}}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build release bundle
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p "dist/release/trendpublish-${VERSION}"
           cp -R \
             package.json \
             pnpm-lock.yaml \
@@ -54,9 +82,9 @@ jobs:
             scripts \
             tsconfig.json \
             vitest.config.ts \
-            dist/release/trendpublish-${VERSION}/
-          tar -C dist/release -czf dist/trendpublish-${VERSION}.tar.gz trendpublish-${VERSION}
-          sha256sum dist/trendpublish-${VERSION}.tar.gz > dist/trendpublish-${VERSION}.tar.gz.sha256
+            "dist/release/trendpublish-${VERSION}/"
+          tar -C dist/release -czf "dist/trendpublish-${VERSION}.tar.gz" "trendpublish-${VERSION}"
+          sha256sum "dist/trendpublish-${VERSION}.tar.gz" > "dist/trendpublish-${VERSION}.tar.gz.sha256"
           EXT_ZIP=$(ls apps/extension/.output/*-chrome.zip | head -n 1)
           cp "$EXT_ZIP" "dist/trendpublish-extension-${VERSION}-chrome.zip"
           sha256sum "dist/trendpublish-extension-${VERSION}-chrome.zip" > "dist/trendpublish-extension-${VERSION}-chrome.zip.sha256"
@@ -66,8 +94,9 @@ jobs:
       - name: Upload Release Assets
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          VERSION=${{ github.event.release.tag_name || github.ref_name }}
+          set -euo pipefail
           gh release upload "$VERSION" "dist/trendpublish-${VERSION}.tar.gz" --clobber
           gh release upload "$VERSION" "dist/trendpublish-${VERSION}.tar.gz.sha256" --clobber
           gh release upload "$VERSION" "dist/trendpublish-extension-${VERSION}-chrome.zip" --clobber

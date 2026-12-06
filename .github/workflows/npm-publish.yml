@@ -3,6 +3,18 @@ name: Publish CLI to npm
 on:
   release:
     types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        description: "Git tag to build and publish (optional, defaults to current ref)"
+        required: false
+        default: ""
+        type: string
+      dist_tag:
+        description: "npm dist-tag (leave empty to auto-detect latest vs next)"
+        required: false
+        default: ""
+        type: string
   workflow_dispatch:
     inputs:
       dist_tag:
@@ -26,6 +38,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -55,6 +69,7 @@ jobs:
         env:
           INPUT_DIST_TAG: ${{ inputs.dist_tag }}
         run: |
+          set -euo pipefail
           PKG_VERSION=$(node -p "require('./package.json').version")
           TAG="$INPUT_DIST_TAG"
           if [ -z "$TAG" ]; then

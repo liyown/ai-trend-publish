@@ -18,7 +18,7 @@
 
 **Core Features**
 
-- **Draft-First Publishing Across 20+ Platforms**: Sync Markdown/HTML drafts and images to Zhihu, Juejin, Xiaohongshu, Bilibili, WeChat Official Account Web, Weibo, Toutiao, Douyin, CSDN, SegmentFault, Medium, Substack, and more.
+- **Draft-First Multi-Platform Publishing**: Sync Markdown/HTML drafts, titles, covers, and images directly into your logged-in creator draft boxes across 20+ supported content platforms and developer communities, with publish status synced back to your TrendPublish dashboard so you can review before publishing.
 - **Local AES-GCM-256 Account Vault**: Manage multiple creator accounts per platform cleanly inside your own browser. Session cookies are encrypted locally with WebCrypto AES-GCM-256 (`chrome.storage.local`), never leave your device, and automatically restore your primary browser session after every isolated sync.
 - **Pre-Publish Account Identity Verification**: Verifies the live `platformUserId` before every write to prevent accidental cross-account posting.
 - **One-Click Web Clipping**: Save any article you are reading directly into your self-hosted TrendPublish Sources or Knowledge Base using on-demand host permissions.
@@ -40,7 +40,7 @@
 
 ### 简短描述（≤ 132 字）
 
-`TrendPublish 官方多平台发布伴侣：本地 AES-GCM 加密多账号隔离保险库，一键将内容同步至知乎、掘金、小红书、公众号等 20+ 平台草稿箱。`
+`TrendPublish 官方多平台发布伴侣：本地 AES-GCM 加密多账号隔离保险库，一键将内容同步至 20+ 主流内容与技术平台草稿箱。`
 
 ### 详细描述
 
@@ -48,7 +48,7 @@
 
 **核心特性**
 
-- **20+ 主流平台草稿优先同步**：支持知乎专栏、稀土掘金、小红书、B 站专栏、微信公众号网页版、今日头条、抖音图文、微博头条、百家号、搜狐号、CSDN、思否、开源中国、简书、博客园、豆瓣、雪球、视频号图文、Medium、Substack。默认优先推入平台草稿箱，由你人工复核后再发布。
+- **多平台草稿优先同步**：将文章标题、正文、封面与配图一键同步到 20+ 主流内容平台与技术社区的创作者草稿箱，并将发布状态实时回传 TrendPublish 面板；默认优先保存为草稿，由你人工复核后再发布。
 - **本地 AES-GCM-256 加密账号保险库**：支持单平台多账号隔离管理。所有平台 Cookie 仅使用浏览器内置 WebCrypto AES-GCM-256 加密存储在你本机的 `chrome.storage.local` 中，绝不上传服务端或任何第三方；每次发布任务完成后自动还原主浏览器会话。
 - **发前强校验防串号**：每次写入草稿前强制校验当前活跃会话的真实账号 ID（`platformUserId`），一旦不匹配立即中止并告警。
 - **一键网页剪藏入源**：阅读任意网页文章时点击侧边栏「剪藏入源」，按需授权当前站点后即可提取纯净正文推送至你的 TrendPublish 数据源或知识库。

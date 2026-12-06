@@ -21,6 +21,19 @@ export const driverMessages = defineMessages(
     "drv.editor.injectFailed": "{platform}编辑器注入失败",
     "drv.editor.done": "已注入{platform}草稿",
     "drv.editor.result": "已将内容注入{platform}编辑器并触发草稿保存",
+    "drv.editor.sessionChanged": "浏览器中的登录账号已变化，已停止同步。请重新登录目标账号后重试。",
+    "drv.editor.sessionCheckFailed": "校验{platform}登录态时发生网络异常，请稍后重试。",
+    "drv.editor.unexpectedDraft": "编辑页打开了已有草稿，已停止同步以保护该草稿。",
+    "drv.editor.recoveryExhausted":
+      "编辑页多次跳转或刷新，同步已停止。请确认公众号编辑页可以正常打开后重试。",
+    "drv.editor.imageUploadUnconfirmed":
+      "图片尚未完成转存到微信公众号，草稿保存已暂停。请检查正文图片后重试。",
+    "drv.editor.saveNotReady": "正文或草稿保存按钮尚未就绪，请检查编辑页后重试。",
+    "drv.editor.saveChecking": "正在保存草稿并核验结果…",
+    "drv.editor.saveUnconfirmed":
+      "无法确认微信公众号是否已保存草稿。为避免重复创建，请先在公众号草稿箱核对。",
+    "drv.editor.saveVerified": "已确认草稿保存到{platform}草稿箱",
+    "drv.editor.filled": "已将内容填入{platform}编辑器",
 
     // Zhihu
     "drv.zhihu.name": "知乎专栏",
@@ -221,6 +234,23 @@ export const driverMessages = defineMessages(
     "drv.editor.injectFailed": "Failed to inject into the {platform} editor",
     "drv.editor.done": "Injected {platform} draft",
     "drv.editor.result": "Injected the content into the {platform} editor and triggered draft save",
+    "drv.editor.sessionChanged":
+      "The signed-in browser account changed. Sign in to the intended account before retrying.",
+    "drv.editor.sessionCheckFailed":
+      "Failed to verify {platform} sign-in due to a network error. Try again shortly.",
+    "drv.editor.unexpectedDraft":
+      "The editor opened an existing draft. Sync stopped to protect it.",
+    "drv.editor.recoveryExhausted":
+      "The editor repeatedly navigated or reloaded. Check that the editor opens normally before retrying.",
+    "drv.editor.imageUploadUnconfirmed":
+      "WeChat has not finished importing the images. Check the article images before retrying.",
+    "drv.editor.saveNotReady":
+      "The body or draft button was not ready. Check the editor before retrying.",
+    "drv.editor.saveChecking": "Saving and verifying the draft...",
+    "drv.editor.saveUnconfirmed":
+      "We could not confirm whether WeChat saved the draft. Check the WeChat draft box to avoid creating a duplicate.",
+    "drv.editor.saveVerified": "Verified that the draft was saved to the {platform} draft box",
+    "drv.editor.filled": "Filled the {platform} editor",
 
     "drv.zhihu.name": "Zhihu",
     "drv.zhihu.shortName": "Zhihu",

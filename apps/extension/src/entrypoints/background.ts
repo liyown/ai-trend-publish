@@ -566,8 +566,9 @@ async function executeDelivery(delivery: ExtensionDeliveryRecord): Promise<void>
       driver,
       targetAccount: claimed.payload.targetAccount,
       onProgress: reportProgress,
-      run: async () =>
+      run: async (verifiedSession) =>
         await driver.publish({
+          verifiedSession,
           deliveryId: claimed.id,
           payload: claimed.payload,
           draftOnly: settings.draftOnlyOverride || claimed.payload.draftOnly,

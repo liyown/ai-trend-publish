@@ -517,7 +517,18 @@ export async function withIsolatedAccountSlot<T>(options: IsolatedExecutionOptio
         vaultStorage,
       );
 
-      return await run(liveSession);
+      try {
+        return await run(liveSession);
+      } catch (error) {
+        if (
+          error instanceof PlatformDriverError &&
+          (error.code === "NOT_LOGGED_IN" || error.code === "ACCOUNT_MISMATCH")
+        ) {
+          slotVerifiedSession = undefined;
+          await updateVaultSlotMeta(slot.slotId, { status: "expired" }, vaultStorage);
+        }
+        throw error;
+      }
     } finally {
       try {
         if (slotVerifiedSession?.loggedIn) {

@@ -22,6 +22,7 @@ export const driverMessages = defineMessages(
     "drv.editor.done": "已注入{platform}草稿",
     "drv.editor.result": "已将内容注入{platform}编辑器并触发草稿保存",
     "drv.editor.sessionChanged": "浏览器中的登录账号已变化，已停止同步。请重新登录目标账号后重试。",
+    "drv.editor.sessionCheckFailed": "校验{platform}登录态时发生网络异常，请稍后重试。",
     "drv.editor.unexpectedDraft": "编辑页打开了已有草稿，已停止同步以保护该草稿。",
     "drv.editor.recoveryExhausted":
       "编辑页多次跳转或刷新，同步已停止。请确认公众号编辑页可以正常打开后重试。",
@@ -235,6 +236,8 @@ export const driverMessages = defineMessages(
     "drv.editor.result": "Injected the content into the {platform} editor and triggered draft save",
     "drv.editor.sessionChanged":
       "The signed-in browser account changed. Sign in to the intended account before retrying.",
+    "drv.editor.sessionCheckFailed":
+      "Failed to verify {platform} sign-in due to a network error. Try again shortly.",
     "drv.editor.unexpectedDraft":
       "The editor opened an existing draft. Sync stopped to protect it.",
     "drv.editor.recoveryExhausted":

@@ -75,7 +75,7 @@ export const weixinWebDriver: PlatformDriver = createEditorInjectDriver({
     if (
       !response.ok ||
       profile.origin !== "https://mp.weixin.qq.com" ||
-      /^\/cgi-bin\/(?:loginpage|safeqrcode)(?:\/|$)/.test(profile.pathname)
+      /^\/cgi-bin\/(?:loginpage|safeqrcode|bizlogin)(?:\/|$)/.test(profile.pathname)
     ) {
       return { loggedIn: false };
     }
@@ -85,15 +85,20 @@ export const weixinWebDriver: PlatformDriver = createEditorInjectDriver({
       /user_name\s*:\s*["']([^"']+)["']/.exec(html) || /uin\s*:\s*["']?(\d+)["']?/.exec(html);
     const redirectedToken = profile.searchParams.get("token");
     const token = redirectedToken ?? /(?:^|[\s,{])["']?token["']?\s*:\s*["']?(\d+)/.exec(html)?.[1];
-    if (!token || !/^\d+$/.test(token) || (!uinMatch && !nickMatch && profile.pathname === "/")) {
+    if (
+      !token ||
+      !/^[1-9]\d*$/.test(token) ||
+      (!uinMatch && !nickMatch && profile.pathname === "/")
+    ) {
       return { loggedIn: false };
     }
     const editorUrl = new URL(this.meta.editorUrl);
     editorUrl.searchParams.set("token", token);
     profile.searchParams.delete("token");
+    const platformUserId = uinMatch?.[1] || nickMatch?.[1];
     return {
       loggedIn: true,
-      platformUserId: uinMatch?.[1] || redirectedToken || nickMatch?.[1],
+      ...(platformUserId ? { platformUserId } : {}),
       username: nickMatch?.[1] || t("drv.weixinWeb.fallbackName"),
       profileUrl: profile.href,
       editorUrl,
@@ -102,7 +107,8 @@ export const weixinWebDriver: PlatformDriver = createEditorInjectDriver({
   editor: {
     mode: "html",
     maxTitleLength: 64,
-    loginUrlPattern: "^https://mp\\.weixin\\.qq\\.com/cgi-bin/(?:loginpage|safeqrcode)(?:[/?#]|$)",
+    loginUrlPattern:
+      "^https://mp\\.weixin\\.qq\\.com/cgi-bin/(?:loginpage|safeqrcode|bizlogin)(?:[/?#]|$)",
     navigation: {
       draftIdParam: "appmsgid",
       loginSelectors: [

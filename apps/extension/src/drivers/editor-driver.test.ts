@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { weiboDriver, weixinChannelsDriver, weixinWebDriver } from "./editor-platforms.ts";
-import type { runEditorPage } from "./editor-page.ts";
+import { runEditorPage, type EditorPageOptions } from "./editor-page.ts";
 import type { DriverExecutionContext } from "./types.ts";
 
 const weixin = "https://mp.weixin.qq.com";
@@ -48,10 +48,14 @@ function browserFixture() {
   const execute = vi.fn<(request: Script) => Promise<chrome.scripting.InjectionResult[]>>();
   const reply = (result: Result) => [{ frameId: 0, documentId: state.documentId, result }];
   const phases = () => execute.mock.calls.map(([request]) => request.args[1].phase);
+  const checkpoints = () =>
+    (state.stored["tp_editor_drafts_v1:weixin-web"] ?? {}) as Record<string, unknown>;
   const chrome = {
     tabs: {
       create: vi.fn(async ({ url }: { url: string }) => navigate(url)),
-      update: vi.fn(async (_tabId: number, { url }: { url: string }) => navigate(url)),
+      update: vi.fn(async (_tabId: number, patch: { url?: string; active?: boolean }) =>
+        patch.url ? navigate(patch.url) : { id: 42, url: state.url, status: "complete" },
+      ),
       get: vi.fn(async () => ({ id: 42, url: state.url, status: "complete" })),
       remove: vi.fn(async () => {}),
       onUpdated: { addListener: vi.fn(), removeListener: vi.fn() },
@@ -67,7 +71,7 @@ function browserFixture() {
     },
   };
   vi.stubGlobal("chrome", chrome);
-  return { state, execute, reply, phases, chrome };
+  return { state, execute, reply, phases, checkpoints, chrome };
 }
 
 describe("editor-inject browser delivery", () => {
@@ -91,7 +95,7 @@ describe("editor-inject browser delivery", () => {
   });
 
   test("recovers a removed frame and an authenticated redirect, then waits for the new editor and images", async () => {
-    const { state, execute, reply, chrome, phases } = browserFixture();
+    const { state, execute, reply, chrome, phases, checkpoints } = browserFixture();
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValue(htmlResponse(home, "user_name: 'account-a'"));
@@ -148,7 +152,7 @@ describe("editor-inject browser delivery", () => {
       "save",
       "verify",
     ]);
-    expect(Object.values(state.stored)).toEqual([
+    expect(Object.values(checkpoints())).toEqual([
       expect.objectContaining({ state: "saved", draftId: "812" }),
     ]);
 
@@ -233,14 +237,14 @@ describe("editor-inject browser delivery", () => {
   });
 
   test("keeps an unconfirmed save checkpoint and never clicks twice, even across publish calls", async () => {
-    const { execute, reply, chrome, phases, state } = browserFixture();
+    const { execute, reply, chrome, phases, checkpoints } = browserFixture();
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValue(htmlResponse(home, "user_name: 'account-a'"));
     execute.mockImplementation(async ({ args: [, command] }) => {
       if (command.phase === "fill") return reply({ status: "filled", imageCount: 0 });
       if (command.phase === "save") {
-        expect(Object.values(state.stored)).toEqual([
+        expect(Object.values(checkpoints())).toEqual([
           expect.objectContaining({ state: "pending" }),
         ]);
         throw new Error("Frame with ID 0 was removed.");
@@ -289,6 +293,184 @@ describe("editor-inject browser delivery", () => {
       profileUrl: `${weixin}/`,
     });
     expect(JSON.stringify(session)).not.toContain("token");
+  });
+
+  test("never leaks a redirected URL token into platformUserId when user_name and uin are absent", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(htmlResponse(home, "nick_name: 'Writer'"));
+    const session = await weixinWebDriver.checkSession(fetcher);
+    expect(session).toMatchObject({
+      loggedIn: true,
+      platformUserId: "Writer",
+      username: "Writer",
+      profileUrl: `${weixin}/cgi-bin/home?t=home%2Findex`,
+    });
+    expect(JSON.stringify(session)).not.toContain("42");
+
+    const anonymousFetcher = vi.fn<typeof fetch>().mockResolvedValue(htmlResponse(home, ""));
+    const anonymous = await weixinWebDriver.checkSession(anonymousFetcher);
+    expect(anonymous.loggedIn).toBe(true);
+    expect(anonymous.platformUserId).toBeUndefined();
+    expect(JSON.stringify(anonymous)).not.toContain("42");
+  });
+
+  test("classifies transient session probe errors as API_ERROR rather than NOT_LOGGED_IN", async () => {
+    const { execute, reply } = browserFixture();
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(htmlResponse(home, "user_name: 'account-a'"))
+      .mockRejectedValueOnce(new Error("The operation was aborted due to timeout"));
+    execute.mockResolvedValue(reply({ status: "ready" }));
+
+    await expect(weixinWebDriver.publish(delivery(fetcher))).rejects.toMatchObject({
+      code: "API_ERROR",
+    });
+  });
+
+  test("preserves a verified draft receipt if the post-save session check times out", async () => {
+    const { state, execute, reply, checkpoints } = browserFixture();
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(htmlResponse(home, "user_name: 'account-a'"))
+      .mockResolvedValueOnce(htmlResponse(home, "user_name: 'account-a'"))
+      .mockResolvedValueOnce(htmlResponse(home, "user_name: 'account-a'"))
+      .mockRejectedValueOnce(new Error("The operation was aborted due to timeout"));
+    execute.mockImplementation(async ({ args: [, command] }) => {
+      if (command.phase === "fill") return reply({ status: "filled", imageCount: 0 });
+      if (command.phase === "save") {
+        state.url += "&appmsgid=777";
+        return reply({ status: "dispatched" });
+      }
+      return reply({ status: "ready" });
+    });
+
+    const result = expect(weixinWebDriver.publish(delivery(fetcher))).resolves.toMatchObject({
+      externalId: "777",
+      stage: "draft",
+    });
+    await vi.runAllTimersAsync();
+    await result;
+    expect(checkpoints()["delivery-weixin"]).toMatchObject({ state: "saved", draftId: "777" });
+  });
+
+  test("saves and closes the editor tab when draftOnly is false on an isolated vault slot", async () => {
+    const { state, execute, reply, chrome, phases } = browserFixture();
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(htmlResponse(home, "user_name: 'account-a'"));
+    execute.mockImplementation(async ({ args: [, command] }) => {
+      if (command.phase === "fill") return reply({ status: "filled", imageCount: 0 });
+      if (command.phase === "save") {
+        state.url += "&appmsgid=515";
+        return reply({ status: "dispatched" });
+      }
+      return reply({ status: "ready" });
+    });
+
+    const context = delivery(fetcher, "delivery-slot");
+    context.draftOnly = false;
+    context.payload.draftOnly = false;
+    context.payload.targetAccount = { slotId: "slot_weixin_1", platformUserId: "account-a" };
+
+    const result = expect(weixinWebDriver.publish(context)).resolves.toMatchObject({
+      externalId: "515",
+      stage: "draft",
+    });
+    await vi.runAllTimersAsync();
+    await result;
+    expect(phases()).toContain("save");
+    expect(chrome.tabs.remove).toHaveBeenCalledWith(42);
+  });
+
+  test("activates and keeps the editor tab when draftOnly is false without an isolated slot", async () => {
+    const { execute, reply, chrome, phases } = browserFixture();
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(htmlResponse(home, "user_name: 'account-a'"));
+    execute.mockImplementation(async ({ args: [, command] }) => {
+      if (command.phase === "fill") return reply({ status: "filled", imageCount: 0 });
+      return reply({ status: "ready" });
+    });
+
+    const context = delivery(fetcher, "delivery-open");
+    context.draftOnly = false;
+    context.payload.draftOnly = false;
+
+    const result = expect(weixinWebDriver.publish(context)).resolves.toMatchObject({
+      stage: "draft",
+      url: `${weixin}/`,
+    });
+    await vi.runAllTimersAsync();
+    await result;
+    expect(phases()).toEqual(["probe", "fill"]);
+    expect(chrome.tabs.update).toHaveBeenCalledWith(42, { active: true });
+    expect(chrome.tabs.remove).not.toHaveBeenCalled();
+  });
+
+  test("fails fast with NOT_LOGGED_IN when save redirects to the WeChat root sign-in page", async () => {
+    const { state, execute, reply } = browserFixture();
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(htmlResponse(home, "user_name: 'account-a'"))
+      .mockResolvedValueOnce(htmlResponse(home, "user_name: 'account-a'"))
+      .mockResolvedValueOnce(htmlResponse(home, "user_name: 'account-a'"))
+      .mockResolvedValue(htmlResponse(`${weixin}/`, ""));
+    execute.mockImplementation(async ({ args: [, command] }) => {
+      if (command.phase === "fill") return reply({ status: "filled", imageCount: 0 });
+      if (command.phase === "save") {
+        state.url = `${weixin}/`;
+        throw new Error("The document was unloaded.");
+      }
+      return reply({ status: "ready" });
+    });
+
+    const result = expect(weixinWebDriver.publish(delivery(fetcher))).rejects.toMatchObject({
+      code: "NOT_LOGGED_IN",
+    });
+    await vi.runAllTimersAsync();
+    await result;
+  });
+
+  test("prunes oldest draft checkpoints to keep local storage bounded", async () => {
+    const { state, execute, reply, checkpoints } = browserFixture();
+    const seeded: Record<
+      string,
+      { accountKey: string; state: "saved"; draftId: string; updatedAt: number }
+    > = {};
+    for (let i = 0; i < 205; i += 1) {
+      seeded[`old-${i}`] = {
+        accountKey: "other",
+        state: "saved",
+        draftId: String(i + 1),
+        updatedAt: i + 1,
+      };
+    }
+    state.stored["tp_editor_drafts_v1:weixin-web"] = seeded;
+
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(htmlResponse(home, "user_name: 'account-a'"));
+    execute.mockImplementation(async ({ args: [, command] }) => {
+      if (command.phase === "fill") return reply({ status: "filled", imageCount: 0 });
+      if (command.phase === "save") {
+        state.url += "&appmsgid=901";
+        return reply({ status: "dispatched" });
+      }
+      return reply({ status: "ready" });
+    });
+
+    const result = expect(
+      weixinWebDriver.publish(delivery(fetcher, "fresh-delivery")),
+    ).resolves.toMatchObject({
+      externalId: "901",
+    });
+    await vi.runAllTimersAsync();
+    await result;
+    const saved = checkpoints();
+    expect(Object.keys(saved)).toHaveLength(200);
+    expect(saved["fresh-delivery"]).toMatchObject({ state: "saved", draftId: "901" });
+    expect(saved["old-0"]).toBeUndefined();
   });
 
   test("retains the one-pass editor workflow for Weibo", async () => {
@@ -351,5 +533,372 @@ describe("editor-inject browser delivery", () => {
     await result;
     expect(phases()).toEqual(["legacy"]);
     expect(chrome.storage.local.set).not.toHaveBeenCalled();
+  });
+});
+
+describe("runEditorPage DOM verification", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function createDomFixture(input: {
+    url: string;
+    titleText?: string;
+    bodyText?: string;
+    bodyImages?: Array<{ src?: string; dataSrc?: string }>;
+    wrapperDisabled?: boolean;
+    buttonDisabled?: boolean;
+  }) {
+    let clicked = false;
+    const fakeWin: Record<string, unknown> = {};
+    interface FakeElement {
+      id: string;
+      tagName: string;
+      textContent: string;
+      innerHTML: string;
+      isConnected: boolean;
+      disabled: boolean;
+      parent?: FakeElement;
+      children: FakeElement[];
+      getClientRects: () => Array<{ width: number; height: number }>;
+      contains: (other: unknown) => boolean;
+      focus: ReturnType<typeof vi.fn>;
+      click: ReturnType<typeof vi.fn>;
+      dispatchEvent: ReturnType<typeof vi.fn>;
+      matches: (selector: string) => boolean;
+      closest: (selector: string) => FakeElement | null;
+      querySelector: (selector: string) => FakeElement | null;
+      querySelectorAll: (selector: string) => unknown[];
+      ownerDocument: {
+        createRange: () => { selectNodeContents: ReturnType<typeof vi.fn> };
+        getSelection: () => {
+          removeAllRanges: ReturnType<typeof vi.fn>;
+          addRange: ReturnType<typeof vi.fn>;
+        };
+      };
+    }
+    const makeElement = (opts: {
+      id?: string;
+      tagName: string;
+      textContent?: string;
+      classes?: string[];
+      disabled?: boolean;
+      parent?: FakeElement;
+      children?: FakeElement[];
+      imgs?: Array<{ src?: string; dataSrc?: string }>;
+    }): FakeElement => {
+      const classes = new Set(opts.classes ?? []);
+      const el: FakeElement = {
+        id: opts.id ?? "",
+        tagName: opts.tagName,
+        textContent: opts.textContent ?? "",
+        innerHTML: "",
+        isConnected: true,
+        disabled: opts.disabled ?? false,
+        parent: opts.parent,
+        children: opts.children ?? [],
+        getClientRects: () => [{ width: 100, height: 30 }],
+        contains: (other: unknown) => other === el || el.children.includes(other as FakeElement),
+        focus: vi.fn(),
+        click: vi.fn(() => {
+          clicked = true;
+        }),
+        dispatchEvent: vi.fn(() => true),
+        matches(selector: string): boolean {
+          return selector.split(",").some((part) => {
+            const s = part.trim();
+            if (s === "button") return el.tagName === "BUTTON";
+            if (s === "#js_submit") return el.id === "js_submit";
+            if (s === ":disabled") return el.disabled;
+            if (s === ".weui-desktop-btn_disabled") return classes.has("weui-desktop-btn_disabled");
+            if (s === "[aria-disabled='true']") return classes.has("aria-disabled");
+            return false;
+          });
+        },
+        closest(selector: string): FakeElement | null {
+          let cur: FakeElement | undefined = el;
+          while (cur) {
+            if (cur.matches(selector)) return cur;
+            cur = cur.parent;
+          }
+          return null;
+        },
+        querySelector(selector: string): FakeElement | null {
+          for (const child of el.children) {
+            if (child.matches(selector)) return child;
+          }
+          return null;
+        },
+        querySelectorAll(selector: string): unknown[] {
+          if (selector === "img") {
+            return (opts.imgs ?? []).map((img) => ({
+              getAttribute: (name: string) =>
+                name === "data-src"
+                  ? (img.dataSrc ?? null)
+                  : name === "src"
+                    ? (img.src ?? null)
+                    : null,
+            }));
+          }
+          return [];
+        },
+        ownerDocument: {
+          createRange: () => ({ selectNodeContents: vi.fn() }),
+          getSelection: () => ({ removeAllRanges: vi.fn(), addRange: vi.fn() }),
+        },
+      };
+      for (const child of el.children) child.parent = el;
+      return el;
+    };
+
+    const titleEl = makeElement({ tagName: "DIV", textContent: input.titleText ?? "" });
+    const bodyEl = makeElement({
+      tagName: "DIV",
+      textContent: input.bodyText ?? "",
+      imgs: input.bodyImages ?? [],
+    });
+    const innerButton = makeElement({
+      tagName: "BUTTON",
+      textContent: "保存为草稿",
+      disabled: input.buttonDisabled,
+    });
+    const wrapper = makeElement({
+      id: "js_submit",
+      tagName: "SPAN",
+      textContent: "保存为草稿",
+      classes: input.wrapperDisabled ? ["weui-desktop-btn_disabled"] : [],
+      children: [innerButton],
+    });
+
+    const parseFragment = (html: string) => {
+      const imgs = [...html.matchAll(/<img\b[^>]*>/gi)];
+      const childNodes: Array<{
+        nodeType: number;
+        tagName?: string;
+        nodeValue?: string;
+        childNodes: Array<{ nodeType: number; nodeValue?: string; childNodes: never[] }>;
+      }> = [];
+      const tokenRegex = /<(style|script|noscript)\b[^>]*>([\s\S]*?)<\/\1>|<[^>]+>|([^<]+)/gi;
+      for (const match of html.matchAll(tokenRegex)) {
+        if (match[1]) {
+          childNodes.push({
+            nodeType: 1,
+            tagName: match[1].toUpperCase(),
+            childNodes: [{ nodeType: 3, nodeValue: match[2] ?? "", childNodes: [] }],
+          });
+        } else if (match[3]?.trim()) {
+          childNodes.push({ nodeType: 3, nodeValue: match[3].trim(), childNodes: [] });
+        }
+      }
+      return {
+        nodeType: 11,
+        childNodes,
+        querySelectorAll: (sel: string) => (sel === "img" ? imgs : []),
+      };
+    };
+
+    vi.stubGlobal("window", fakeWin);
+    vi.stubGlobal("location", { href: input.url });
+    vi.stubGlobal("Node", { ELEMENT_NODE: 1, TEXT_NODE: 3 });
+    vi.stubGlobal("HTMLInputElement", class {});
+    vi.stubGlobal("HTMLTextAreaElement", class {});
+    vi.stubGlobal(
+      "InputEvent",
+      class {
+        constructor(
+          readonly type: string,
+          readonly init?: unknown,
+        ) {}
+      },
+    );
+    vi.stubGlobal(
+      "ClipboardEvent",
+      class {
+        constructor(
+          readonly type: string,
+          readonly init?: unknown,
+        ) {}
+      },
+    );
+    vi.stubGlobal(
+      "DataTransfer",
+      class {
+        data = new Map<string, string>();
+        setData(type: string, value: string) {
+          this.data.set(type, value);
+        }
+      },
+    );
+    vi.stubGlobal("document", {
+      querySelector(selector: string) {
+        if (selector === "#title") return titleEl;
+        if (selector === ".ProseMirror") return bodyEl;
+        return null;
+      },
+      querySelectorAll(selector: string) {
+        if (!selector) throw new SyntaxError("Empty selector");
+        if (selector.includes("#js_submit")) return [wrapper, innerButton];
+        return [];
+      },
+      createElement(tag: string) {
+        if (tag === "template") {
+          let html = "";
+          return {
+            get innerHTML() {
+              return html;
+            },
+            set innerHTML(value: string) {
+              html = value;
+            },
+            get content() {
+              return parseFragment(html);
+            },
+          };
+        }
+        return {};
+      },
+    });
+
+    const options: EditorPageOptions = {
+      mode: "html",
+      titleSelectors: ["#title"],
+      bodySelectors: [".ProseMirror"],
+      draftButtonPattern: "^(保存为草稿|保存草稿)$",
+      messages: { loginRedirect: "login", titleNotFound: "no-title", bodyNotFound: "no-body" },
+    };
+    const guard = {
+      url: input.url,
+      documentKey: "doc-key-1",
+      loginSelectors: [".login__qrcode"],
+      bodyFrameSelectors: [] as string[],
+      imageHostPattern: "^(?:mmbiz\\.(?:qpic|qlogo)|wx\\.qlogo)\\.cn$",
+    };
+
+    return {
+      options,
+      guard,
+      titleEl,
+      bodyEl,
+      wrapper,
+      innerButton,
+      wasClicked: () => clicked,
+    };
+  }
+
+  test("refuses to click inner button when WeUI wrapper #js_submit carries disabled class", async () => {
+    const url = `${weixin}/cgi-bin/appmsg?t=media/appmsg_edit_v2&action=edit&isNew=1&type=77&token=42`;
+    const dom = createDomFixture({
+      url,
+      titleText: "标题",
+      bodyText: "正文内容",
+      wrapperDisabled: true,
+    });
+
+    expect(await runEditorPage(dom.options, { phase: "probe", guard: dom.guard })).toEqual({
+      status: "ready",
+    });
+    expect(
+      await runEditorPage(dom.options, {
+        phase: "fill",
+        guard: dom.guard,
+        content: {
+          title: "标题",
+          html: "<p>正文内容</p>",
+          markdown: "",
+          plain: "正文内容",
+          files: [],
+        },
+      }),
+    ).toEqual({ status: "filled", imageCount: 0 });
+
+    // Wrapper is disabled -> check must report waiting and save must not click.
+    expect(
+      await runEditorPage(dom.options, { phase: "check", guard: dom.guard, title: "标题" }),
+    ).toEqual({ status: "waiting" });
+    expect(
+      await runEditorPage(dom.options, { phase: "save", guard: dom.guard, title: "标题" }),
+    ).toEqual({ status: "waiting" });
+    expect(dom.wasClicked()).toBe(false);
+  });
+
+  test("verifies body chunks in order even with ProseMirror code chrome and ignores <style> tags", async () => {
+    const url = `${weixin}/cgi-bin/appmsg?t=media/appmsg_edit_v2&action=edit&appmsgid=88&token=42`;
+    const html =
+      "<style>.x{color:red}</style><h1>导语</h1><pre><code>const a = 1;</code></pre><p>结语</p>";
+    const dom = createDomFixture({
+      url,
+      titleText: "测试标题",
+      // Simulated WeChat ProseMirror rendering extra language/copy/line-number chrome around code block.
+      bodyText: "导语 TypeScript 复制代码 1 const a = 1; 结语",
+      bodyImages: [],
+    });
+
+    expect(
+      await runEditorPage(dom.options, {
+        phase: "verify",
+        guard: dom.guard,
+        title: "测试标题",
+        html,
+      }),
+    ).toEqual({ status: "ready" });
+
+    // Truncated body must still fail verification.
+    dom.bodyEl.textContent = "导语 TypeScript 复制代码 1 const a = 1;";
+    expect(
+      await runEditorPage(dom.options, {
+        phase: "verify",
+        guard: dom.guard,
+        title: "测试标题",
+        html,
+      }),
+    ).toEqual({ status: "waiting" });
+  });
+
+  test("waits for images to re-host onto WeChat CDN before enabling save", async () => {
+    const url = `${weixin}/cgi-bin/appmsg?t=media/appmsg_edit_v2&action=edit&isNew=1&type=77&token=42`;
+    const imgList = [{ src: "https://example.com/a.png" }];
+    const dom = createDomFixture({
+      url,
+      titleText: "带图文章",
+      bodyText: "段落",
+      bodyImages: imgList,
+    });
+
+    await runEditorPage(dom.options, { phase: "probe", guard: dom.guard });
+    await runEditorPage(dom.options, {
+      phase: "fill",
+      guard: dom.guard,
+      content: {
+        title: "带图文章",
+        html: '<p>段落</p><img src="https://example.com/a.png">',
+        markdown: "",
+        plain: "段落",
+        files: [],
+      },
+    });
+
+    expect(
+      await runEditorPage(dom.options, { phase: "check", guard: dom.guard, title: "带图文章" }),
+    ).toEqual({ status: "images" });
+
+    imgList[0] = { src: "https://mmbiz.qpic.cn/mmbiz_png/abc/0" };
+    expect(
+      await runEditorPage(dom.options, { phase: "check", guard: dom.guard, title: "带图文章" }),
+    ).toEqual({ status: "ready" });
+    expect(
+      await runEditorPage(dom.options, { phase: "save", guard: dom.guard, title: "带图文章" }),
+    ).toEqual({ status: "dispatched" });
+    expect(dom.wasClicked()).toBe(true);
+    expect(dom.innerButton.click).toHaveBeenCalledOnce();
+  });
+
+  test("does not throw when bodyFrameSelectors is empty and body is not yet mounted", async () => {
+    const url = `${weixin}/cgi-bin/appmsg?t=media/appmsg_edit_v2&action=edit&isNew=1&type=77&token=42`;
+    const dom = createDomFixture({ url, titleText: "标题" });
+    dom.options.bodySelectors = [".missing-body"];
+    expect(await runEditorPage(dom.options, { phase: "probe", guard: dom.guard })).toEqual({
+      status: "waiting",
+    });
   });
 });

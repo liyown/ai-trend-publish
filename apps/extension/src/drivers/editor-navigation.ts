@@ -32,13 +32,29 @@ export interface EditorSession {
 }
 
 type DraftCheckpoint =
-  | { accountKey: string; state: "pending" }
-  | { accountKey: string; state: "saved"; draftId: string };
+  | { accountKey: string; state: "pending"; updatedAt: number }
+  | { accountKey: string; state: "saved"; draftId: string; updatedAt: number };
 
 const editorTimeoutMs = 15_000;
 const saveTimeoutMs = 12_000;
 const retryDelaysMs = [300, 900];
 const pollIntervalMs = 250;
+const maxStoredCheckpoints = 200;
+
+async function readCheckpoints(storageKey: string): Promise<Record<string, DraftCheckpoint>> {
+  const raw = (await chrome.storage.local.get(storageKey))[storageKey];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  return { ...(raw as Record<string, DraftCheckpoint>) };
+}
+
+function pruneCheckpoints(
+  checkpoints: Record<string, DraftCheckpoint>,
+): Record<string, DraftCheckpoint> {
+  const entries = Object.entries(checkpoints);
+  if (entries.length <= maxStoredCheckpoints) return checkpoints;
+  entries.sort(([, a], [, b]) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  return Object.fromEntries(entries.slice(0, maxStoredCheckpoints));
+}
 
 async function pollFor<T>(
   timeoutMs: number,
@@ -67,7 +83,24 @@ export async function publishInNavigatingEditor(input: {
     context.payload.targetAccount?.platformUserId ??
     context.verifiedSession?.platformUserId ??
     initialSession.session.platformUserId;
-  const key = `tp_editor_draft_v1:${meta.id}:${context.deliveryId}`;
+  const storageKey = `tp_editor_drafts_v1:${meta.id}`;
+  const isIsolatedSlot = Boolean(context.payload.targetAccount?.slotId?.trim());
+  const shouldSaveDraft = context.draftOnly || isIsolatedSlot;
+  const writeCheckpoint = async (next: DraftCheckpoint) => {
+    const all = await readCheckpoints(storageKey);
+    all[context.deliveryId] = next;
+    await chrome.storage.local.set({ [storageKey]: pruneCheckpoints(all) });
+  };
+  const clearCheckpoint = async () => {
+    const all = await readCheckpoints(storageKey);
+    if (!(context.deliveryId in all)) return;
+    delete all[context.deliveryId];
+    if (Object.keys(all).length === 0) {
+      await chrome.storage.local.remove(storageKey);
+    } else {
+      await chrome.storage.local.set({ [storageKey]: all });
+    }
+  };
   const log = (phase: string, details: Record<string, string | number> = {}) =>
     console.info("[TrendPublish] Editor", {
       platform: meta.id,
@@ -85,6 +118,13 @@ export async function publishInNavigatingEditor(input: {
     );
   };
   const requireSession = ({ session, editorUrl }: EditorSession): URL => {
+    if (session.error) {
+      log("session-check-error");
+      throw new PlatformDriverError(
+        "API_ERROR",
+        t("drv.editor.sessionCheckFailed", { platform: meta.name }),
+      );
+    }
     if (!session.loggedIn || !editorUrl) return loginRedirect();
     if (!accountId || session.platformUserId !== accountId) {
       log("account-mismatch");
@@ -108,7 +148,7 @@ export async function publishInNavigatingEditor(input: {
     new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(accountId))),
     (byte) => byte.toString(16).padStart(2, "0"),
   ).join("");
-  const checkpoint = (await chrome.storage.local.get(key))[key] as DraftCheckpoint | undefined;
+  const checkpoint = (await readCheckpoints(storageKey))[context.deliveryId];
   if (checkpoint) {
     if (checkpoint.accountKey !== accountKey) {
       throw new PlatformDriverError("ACCOUNT_MISMATCH", t("drv.editor.sessionChanged"));
@@ -230,8 +270,9 @@ export async function publishInNavigatingEditor(input: {
         const filled = await inject(target, { phase: "fill", guard, content });
         if (filled.result.status === "login") loginRedirect();
         if (filled.result.status !== "filled") throw new DocumentChangedError();
-        if (!context.draftOnly) {
+        if (!shouldSaveDraft) {
           keepTab = true;
+          await chrome.tabs.update(tabId, { active: true }).catch(() => undefined);
           return {
             externalId: `${meta.id}-${context.deliveryId.slice(-10)}`,
             url: meta.draftBoxUrl,
@@ -266,9 +307,7 @@ export async function publishInNavigatingEditor(input: {
           throw new DocumentChangedError();
         // Arm the checkpoint before the click. A rejected injection may have run the click
         // and lost its response when the editor navigated.
-        await chrome.storage.local.set({
-          [key]: { accountKey, state: "pending" } satisfies DraftCheckpoint,
-        });
+        await writeCheckpoint({ accountKey, state: "pending", updatedAt: Date.now() });
         saveAttempted = true;
         log("save-dispatch", { tabId });
         progress("drv.editor.saveChecking", 88);
@@ -285,7 +324,7 @@ export async function publishInNavigatingEditor(input: {
         });
         if (dispatched && dispatched.result.status !== "dispatched") {
           // A returned DOM precondition failure proves that this injection never clicked.
-          await chrome.storage.local.remove(key);
+          await clearCheckpoint();
           saveAttempted = false;
           if (dispatched.result.status === "login") loginRedirect();
           throw new DocumentChangedError();
@@ -296,6 +335,15 @@ export async function publishInNavigatingEditor(input: {
           const url = tabUrl(tab);
           if (!url || (tab.pendingUrl && tab.pendingUrl !== tab.url)) return;
           if (isLogin(url)) loginRedirect();
+          if (
+            tab.status === "complete" &&
+            url.origin === editorUrl.origin &&
+            url.pathname === "/"
+          ) {
+            const checked = await checkSession();
+            if (!checked.session.error) requireSession(checked);
+            return;
+          }
           const id = url.searchParams.get(navigation.draftIdParam);
           if (tab.status !== "complete" || !isEditor(url) || !id || !/^[1-9][0-9]*$/.test(id))
             return;
@@ -316,11 +364,17 @@ export async function publishInNavigatingEditor(input: {
             log("save-verification-navigation", { tabId });
           }
         });
-        requireSession(await checkSession());
-        if (!draftId) throw uncertain();
-        await chrome.storage.local.set({
-          [key]: { accountKey, state: "saved", draftId } satisfies DraftCheckpoint,
-        });
+        if (!draftId) {
+          requireSession(await checkSession());
+          throw uncertain();
+        }
+        const postSaveSession = await checkSession();
+        if (!postSaveSession.session.error) {
+          requireSession(postSaveSession);
+        } else {
+          log("post-save-session-check-skipped", { tabId, draftId });
+        }
+        await writeCheckpoint({ accountKey, state: "saved", draftId, updatedAt: Date.now() });
         log("save-verified", { tabId, draftId });
         return savedResult(draftId);
       } catch (error) {

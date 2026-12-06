@@ -74,8 +74,10 @@ export async function runEditorPage(
     !!options.loginUrlPattern && new RegExp(options.loginUrlPattern, "i").test(location.href);
   const enabled = (element: HTMLElement) =>
     element.getClientRects().length > 0 &&
-    !element.closest("[hidden], [inert], [aria-hidden='true']") &&
-    !element.matches(":disabled, [readonly], [aria-disabled='true'], .weui-desktop-btn_disabled");
+    !element.closest(
+      "[hidden], [inert], [aria-hidden='true'], [aria-disabled='true'], .weui-desktop-btn_disabled",
+    ) &&
+    !element.matches(":disabled, [readonly]");
   const draftButton = (requireEnabled: boolean) => {
     if (!options.draftButtonPattern) return;
     const regex = new RegExp(options.draftButtonPattern, "i");
@@ -84,10 +86,15 @@ export async function runEditorPage(
         ? "button, a[role='button'], [role='button'], #js_submit"
         : "button, a[role='button']",
     );
-    return [...buttons].find(
-      (button) =>
-        regex.test(button.textContent?.trim() ?? "") && (!requireEnabled || enabled(button)),
-    );
+    for (const candidate of buttons) {
+      const target = candidate.matches("button, a[role='button'], [role='button']")
+        ? candidate
+        : (candidate.querySelector<HTMLElement>("button, a[role='button'], [role='button']") ??
+          candidate);
+      if (regex.test(target.textContent?.trim() ?? "") && (!requireEnabled || enabled(target))) {
+        return target;
+      }
+    }
   };
   const setText = (element: HTMLElement, value: string) => {
     if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
@@ -153,7 +160,7 @@ export async function runEditorPage(
       trendPublishEditor?: {
         key: string;
         body?: HTMLElement;
-        expectedText?: string;
+        expectedChunks?: string[];
         imageCount?: number;
       };
     };
@@ -174,9 +181,11 @@ export async function runEditorPage(
     const title = find<HTMLElement>(options.titleSelectors);
     const body =
       find<HTMLElement>(options.bodySelectors) ??
-      [...document.querySelectorAll<HTMLIFrameElement>(guard.bodyFrameSelectors.join(","))]
-        .map((frame) => frame.contentDocument?.body)
-        .find((candidate) => candidate?.isContentEditable);
+      (guard.bodyFrameSelectors.length > 0
+        ? [...document.querySelectorAll<HTMLIFrameElement>(guard.bodyFrameSelectors.join(","))]
+            .map((frame) => frame.contentDocument?.body)
+            .find((candidate) => candidate?.isContentEditable)
+        : undefined);
     if (
       !title ||
       !enabled(title) ||
@@ -193,6 +202,23 @@ export async function runEditorPage(
       template.innerHTML = html;
       return template.content;
     };
+    const extractTextChunks = (root: DocumentFragment): string[] => {
+      const chunks: string[] = [];
+      const walk = (node: Node) => {
+        if (node.nodeType === Node.TEXT_NODE) {
+          const normalized = normalize(node.nodeValue ?? "");
+          if (normalized) chunks.push(normalized);
+          return;
+        }
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          const tag = (node as Element).tagName;
+          if (tag === "STYLE" || tag === "SCRIPT" || tag === "NOSCRIPT") return;
+        }
+        for (const child of node.childNodes) walk(child);
+      };
+      walk(root);
+      return chunks;
+    };
     const imagesReady = (expectedCount: number) => {
       if (!expectedCount) return true;
       const imageHost = new RegExp(guard.imageHostPattern, "i");
@@ -205,17 +231,28 @@ export async function runEditorPage(
       );
       return uploaded.length >= expectedCount;
     };
-    const textMatches = (expected: string) => normalize(body.textContent ?? "") === expected;
+    const textMatches = (expectedChunks: string[]) => {
+      if (!expectedChunks.length) return true;
+      const actual = normalize(body.textContent ?? "");
+      let cursor = 0;
+      for (const chunk of expectedChunks) {
+        const index = actual.indexOf(chunk, cursor);
+        if (index < 0) return false;
+        cursor = index + chunk.length;
+      }
+      return true;
+    };
     const titleValue =
       title instanceof HTMLInputElement || title instanceof HTMLTextAreaElement
         ? title.value
         : (title.textContent ?? "");
     if (command.phase === "verify") {
       const expectedBody = parseBody(command.html);
+      const expectedChunks = extractTextChunks(expectedBody);
       return {
         status:
           normalize(titleValue) === normalize(command.title) &&
-          textMatches(normalize(expectedBody.textContent ?? "")) &&
+          textMatches(expectedChunks) &&
           imagesReady(expectedBody.querySelectorAll("img").length)
             ? "ready"
             : "waiting",
@@ -229,7 +266,7 @@ export async function runEditorPage(
     if (command.phase === "fill") {
       const expectedBody = parseBody(command.content.html);
       state.body = body;
-      state.expectedText = normalize(expectedBody.textContent ?? "");
+      state.expectedChunks = extractTextChunks(expectedBody);
       state.imageCount = expectedBody.querySelectorAll("img").length;
       setText(title, command.content.title);
       if (!body.isConnected || location.href !== guard.url) return { status: "changed" };
@@ -241,11 +278,12 @@ export async function runEditorPage(
     }
     if (!imagesReady(state.imageCount ?? 0)) return { status: "images" };
     const button = draftButton(true);
+    const expectedChunks = state.expectedChunks ?? [];
     if (
       !button ||
       normalize(titleValue) !== normalize(command.title) ||
-      !textMatches(state.expectedText ?? "") ||
-      (!state.expectedText && !state.imageCount)
+      !textMatches(expectedChunks) ||
+      (!expectedChunks.length && !state.imageCount)
     ) {
       return { status: "waiting" };
     }

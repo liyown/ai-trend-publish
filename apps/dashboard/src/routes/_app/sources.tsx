@@ -1034,7 +1034,9 @@ function SourceEditorDialog({
                   {searchConnections.map((conn) => (
                     <option key={conn.id} value={conn.id}>
                       {conn.connectorId === "twitter"
-                        ? `${conn.name}（Sponsor · twitterapi.io）`
+                        ? conn.settings.provider === "official"
+                          ? `${conn.name}（官方 X API）`
+                          : `${conn.name}（Sponsor · twitterapi.io）`
                         : conn.name}
                     </option>
                   ))}
@@ -1052,12 +1054,17 @@ function SourceEditorDialog({
                   placeholder="zh-CN / en"
                 />
               </FormField>
-              {searchConnections.find((conn) => conn.id === draft.config.preferredConnectionId)
-                ?.connectorId === "twitter" ? (
-                <div className="md:col-span-2">
-                  <TwitterApiSponsorCard compact />
-                </div>
-              ) : null}
+              {(() => {
+                const selectedConn = searchConnections.find(
+                  (conn) => conn.id === draft.config.preferredConnectionId,
+                );
+                return selectedConn?.connectorId === "twitter" &&
+                  selectedConn.settings.provider !== "official" ? (
+                  <div className="md:col-span-2">
+                    <TwitterApiSponsorCard compact />
+                  </div>
+                ) : null;
+              })()}
             </div>
           ) : null}
 

@@ -20,7 +20,7 @@ type ZhCatalog = typeof backgroundMessages.zh &
   typeof libMessages.zh &
   typeof panelMessages.zh &
   typeof settingsMessages.zh;
-export type MessageKey = keyof ZhCatalog & string;
+export type MessageKey = keyof ZhCatalog;
 
 const CATALOG: Record<Locale, Record<string, string>> = {
   zh: Object.assign({}, ...AREAS.map((area) => area.zh)),

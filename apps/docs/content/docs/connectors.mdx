@@ -81,7 +81,7 @@ Datasource v2 把「采集引擎」与「业务数据源」彻底解耦：
 
 - **模型与生成（`model`）**：`openai-compatible`、`gemini`、`dashscope`、`minimax`
 - **信息来源（`source`，共 28 个内置源）**：
-  - **联网搜索（13 个）**：`tavily-search`、`exa-search`、`brave-search`、`serper-search`、`bocha-search`（博查中文 AI 搜索）、`duckduckgo`（免 Key 搜索）、`searxng`（自托管元搜索）、`jina-search`、`newsapi`、`twitter`（优先 `twitterapi.io`，失败自动回落官方 X API）、`gdelt`、`hackernews`、`arxiv`
+  - **联网搜索（13 个）**：`tavily-search`、`exa-search`、`brave-search`、`serper-search`、`bocha-search`（博查中文 AI 搜索）、`duckduckgo`（免 Key 搜索）、`searxng`（自托管元搜索）、`jina-search`、`newsapi`、`twitter`（支持切换 `twitterapi.io` 与官方 X API，默认 `twitterapi.io`）、`gdelt`、`hackernews`、`arxiv`
   - **榜单与订阅流（8 个 `source-feed`）**：`rss`（真实 RSS 2.0 / Atom 1.0 XML 解析）、`rsshub`（自托管/公共 RSSHub 路由）、`github-trending`（GitHub 趋势榜）、`hf-papers`（Hugging Face 每日论文）、`hn-top`（Hacker News 榜单）、`reddit`（任意 Subreddit 热门/新帖）、`producthunt`（新品榜）、`cn-hotlist`（V2EX / 36Kr / 少数派 / IT 之家 / 爱范儿 / 虎嗅中文科技热榜）
   - **网页抓取（3 个）**：`auto`（内置 `parse5` Readability 正文 Markdown 提取 + 作者/发布时间元数据）、`firecrawl`、`jina`
   - **多模态与文档解析（4 个）**：`pdf-document`（纯 JS 解析研报/论文 PDF，25MB 上限 + SSRF 防护）、`youtube-transcript`（YouTube 公开 CC/自动字幕）、`bilibili-subtitle`（B 站视频信息与公开 CC 字幕）、`audio-transcribe`（OpenAI Whisper 兼容接口转写播客 RSS 音频与直链）

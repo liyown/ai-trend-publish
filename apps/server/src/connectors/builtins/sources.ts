@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { SourceFeedType, type SourceTimeRange } from "@trendpublish/contracts";
 import { ConnectorCategory, defineConnector, type ConnectorCreateContext } from "../definition.ts";
+import { ConnectorError } from "../errors.ts";
 import type { HttpRequest } from "../http.ts";
 import { assertPublicHttpUrl } from "../url-policy.ts";
 import type {
@@ -28,6 +29,9 @@ const empty = z.object({});
 const apiKey = z.object({ apiKey: z.string().min(1) });
 const optionalApiKey = z.object({ apiKey: z.string().min(1).optional() });
 const bearer = z.object({ bearerToken: z.string().min(1) });
+const twitterSettingsSchema = z.object({
+  provider: z.enum(["twitterapi-io", "official"]).default("twitterapi-io"),
+});
 const searxngSettingsSchema = z.object({
   baseUrl: z.string().url(),
   categories: z.string().default("general"),
@@ -38,6 +42,7 @@ type Empty = z.infer<typeof empty>;
 type ApiKey = z.infer<typeof apiKey>;
 type OptionalApiKey = z.infer<typeof optionalApiKey>;
 type Bearer = z.infer<typeof bearer>;
+type TwitterSettings = z.infer<typeof twitterSettingsSchema>;
 type SearxngSettings = z.infer<typeof searxngSettingsSchema>;
 
 type ProviderId =
@@ -121,8 +126,8 @@ const providers: ProviderDefinition[] = [
   { id: "newsapi", name: "NewsAPI", description: "新闻搜索与时间排序。", credential: "apiKey" },
   {
     id: "twitter",
-    name: "X / Twitter（twitterapi.io）",
-    description: "社交趋势搜索（优先使用 twitterapi.io，失败时自动回落官方 X API）。",
+    name: "X / Twitter",
+    description: "社交趋势搜索（默认使用 twitterapi.io，可按需切换官方 X API）。",
     credential: "bearerToken",
   },
   {
@@ -159,7 +164,7 @@ const baseSourceConnectors = providers.map((provider) => {
         ? "开放社区与论文源"
         : "联网搜索引擎",
     capabilities,
-    settingsSchema: empty,
+    settingsSchema: provider.id === "twitter" ? twitterSettingsSchema : empty,
     credentialsSchema:
       provider.credential === "apiKey"
         ? apiKey
@@ -169,28 +174,49 @@ const baseSourceConnectors = providers.map((provider) => {
             ? bearer
             : empty,
     fields:
-      provider.credential === "none"
-        ? []
-        : [
+      provider.id === "twitter"
+        ? [
             {
-              key: provider.credential === "bearerToken" ? "bearerToken" : "apiKey",
-              location: "credentials" as const,
-              label:
-                provider.id === "twitter"
-                  ? "API Key / Bearer Token"
-                  : provider.credential === "bearerToken"
-                    ? "Bearer Token"
-                    : "API Key",
-              input: "password" as const,
-              required: provider.credential !== "optionalApiKey",
+              key: "provider",
+              location: "settings" as const,
+              label: "接口服务商",
+              input: "select" as const,
+              required: true,
+              defaultValue: "twitterapi-io",
+              options: [
+                { value: "twitterapi-io", label: "twitterapi.io（Prism Data API，推荐）" },
+                { value: "official", label: "官方 X API（api.x.com）" },
+              ],
               description:
-                provider.id === "twitter"
-                  ? "优先使用 twitterapi.io API Key（通过 X-API-Key 请求头调用）；也可填写官方 X API Bearer Token，twitterapi.io 失败时会自动回落官方 X API。"
-                  : provider.credential === "optionalApiKey"
+                "选择 twitterapi.io 将通过 X-API-Key 请求头调用；选择官方 X API 将通过 Authorization: Bearer 直连 api.x.com。",
+              order: 10,
+            },
+            {
+              key: "bearerToken",
+              location: "credentials" as const,
+              label: "API Key / Bearer Token",
+              input: "password" as const,
+              required: true,
+              description:
+                "选择 twitterapi.io 时填写 X-API-Key；选择官方 X API 时填写 X Developer Bearer Token。",
+              order: 20,
+            },
+          ]
+        : provider.credential === "none"
+          ? []
+          : [
+              {
+                key: provider.credential === "bearerToken" ? "bearerToken" : "apiKey",
+                location: "credentials" as const,
+                label: provider.credential === "bearerToken" ? "Bearer Token" : "API Key",
+                input: "password" as const,
+                required: provider.credential !== "optionalApiKey",
+                description:
+                  provider.credential === "optionalApiKey"
                     ? "可选；填写后可获得更高请求限额。"
                     : undefined,
-            },
-          ],
+              },
+            ],
     requestOverrides: false,
     create(context) {
       const client = new BuiltInSourceClient(provider.id, context as SourceContext);
@@ -332,7 +358,10 @@ class SearxngSearchClient implements SourceSearchClient {
 
 export const sourceConnectors = [...baseSourceConnectors, searxngConnector];
 
-type SourceContext = ConnectorCreateContext<Empty, Empty | ApiKey | OptionalApiKey | Bearer>;
+type SourceContext = ConnectorCreateContext<
+  Empty | TwitterSettings,
+  Empty | ApiKey | OptionalApiKey | Bearer
+>;
 
 const searchOperation = { name: "source.search", capability: "source-search" } as const;
 const fetchOperation = { name: "source.fetch", capability: "source-fetch" } as const;
@@ -587,36 +616,44 @@ class BuiltInSourceClient implements SourceSearchClient, SourceFetchClient, Sour
       );
     }
     if (this.provider === "twitter") {
-      const token = credentials.bearerToken?.trim();
-      if (token) {
-        try {
-          const response = await this.context.execute(
-            operation,
-            {
-              url: `https://api.twitterapi.io/twitter/tweet/advanced_search?query=${encodeURIComponent(value)}&queryType=Top`,
-              headers: { "X-API-Key": token },
-            },
-            { signal },
-          );
-          if (response.ok) {
-            const payload = response.json();
-            if (isValidTwitterApiResponse(payload)) {
-              return payload;
-            }
-          }
-        } catch (error) {
-          if (signal?.aborted) throw error;
-        }
+      const token = credentials.bearerToken?.trim() ?? credentials.bearerToken;
+      const apiProvider =
+        (this.context.settings as Partial<TwitterSettings>).provider ?? "twitterapi-io";
+      if (apiProvider === "official") {
+        return await executeJson(
+          this.context,
+          operation,
+          {
+            url: `https://api.x.com/2/tweets/search/recent?query=${encodeURIComponent(value)}&max_results=${Math.max(10, limit)}`,
+            headers: { Authorization: `Bearer ${token}` },
+          },
+          signal,
+        );
       }
-      return await executeJson(
+      const payload = await executeJson(
         this.context,
         operation,
         {
-          url: `https://api.x.com/2/tweets/search/recent?query=${encodeURIComponent(value)}&max_results=${Math.max(10, limit)}`,
-          headers: { Authorization: `Bearer ${token ?? credentials.bearerToken}` },
+          url: `https://api.twitterapi.io/twitter/tweet/advanced_search?query=${encodeURIComponent(value)}&queryType=Top`,
+          headers: { "X-API-Key": token },
         },
         signal,
       );
+      if (!isValidTwitterApiResponse(payload)) {
+        const message =
+          payload &&
+          typeof payload === "object" &&
+          !Array.isArray(payload) &&
+          typeof (payload as Record<string, unknown>).message === "string" &&
+          (payload as Record<string, unknown>).message
+            ? String((payload as Record<string, unknown>).message)
+            : "twitterapi.io 返回了无效响应";
+        throw new ConnectorError({
+          kind: "provider",
+          message: `twitterapi.io 请求失败：${message}`,
+        });
+      }
+      return payload;
     }
     if (this.provider === "gdelt") {
       const timespan = toGdeltTimespan(input.timeRange);

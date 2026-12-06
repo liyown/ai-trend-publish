@@ -76,15 +76,15 @@ OTEL_SERVICE_NAME=trendpublish
   自己只做“一次请求、一次协议映射”，这样排错时你永远清楚到底发出了什么请求。
 </Callout>
 
-### X / Twitter 数据源配置（`twitterapi.io`）
+### X / Twitter 数据源配置（`twitterapi.io` / 官方 X API）
 
-在 **设置 → 连接 → 信息来源增强** 中添加 **X / Twitter（twitterapi.io）**（`connectorId: "twitter"`）时，只需填写凭证字段 `bearerToken`：
+在 **设置 → 连接 → 信息来源增强** 中添加 **X / Twitter**（`connectorId: "twitter"`）时，可在「接口服务商（`settings.provider`）」下拉框中按需选择：
 
-- 系统检测到 `bearerToken` 后，会优先通过 **[twitterapi.io（Prism Data API）](https://twitterapi.io/?ref=0uos0u4v&utm_source=github&utm_medium=readme_sponsor&utm_campaign=ai_trend_publish)** 的 `https://api.twitterapi.io/twitter/tweet/advanced_search` 接口发起检索（使用 `X-API-Key` 请求头）；
-- 若 `twitterapi.io` 请求失败，会自动回落到官方 X API（`https://api.x.com/2/tweets/search/recent`，使用 `Authorization: Bearer` 请求头），已有的官方 X API Bearer Token 仍可直接使用。
+- **`twitterapi-io`（默认）**：通过 **[twitterapi.io（Prism Data API）](https://twitterapi.io/?ref=0uos0u4v&utm_source=github&utm_medium=readme_sponsor&utm_campaign=ai_trend_publish)** 的 `https://api.twitterapi.io/twitter/tweet/advanced_search` 接口发起检索（使用 `X-API-Key` 请求头）；
+- **`official`**：直接调用官方 X API（`https://api.x.com/2/tweets/search/recent`，使用 `Authorization: Bearer` 请求头），不会将官方 Bearer Token 发送给第三方接口。
 
 <Callout type="info" title="Sponsor · Prism Data API（twitterapi.io）推荐福利">
-  通过推荐链接注册并获取 `bearerToken`（API Key）：[前往 twitterapi.io
+  通过推荐链接注册并获取 `twitterapi.io` API Key：[前往 twitterapi.io
   注册并领取福利](https://twitterapi.io/?ref=0uos0u4v&utm_source=github&utm_medium=readme_sponsor&utm_campaign=ai_trend_publish)
 </Callout>
 
@@ -93,14 +93,16 @@ OTEL_SERVICE_NAME=trendpublish
 
 #### 主配置示例
 
-在 Dashboard 的 **设置 → 连接 → 信息来源增强 → 新建连接** 选择 **X / Twitter（twitterapi.io）** 并填入 `bearerToken`，或者调用 `POST /api/connections` 创建连接：
+在 Dashboard 的 **设置 → 连接 → 信息来源增强 → 新建连接** 选择 **X / Twitter**，选择接口服务商并填入对应密钥，或者调用 `POST /api/connections` 创建连接：
 
 ```json
 {
   "connectorId": "twitter",
   "name": "X / Twitter (twitterapi.io)",
   "enabled": true,
-  "settings": {},
+  "settings": {
+    "provider": "twitterapi-io"
+  },
   "credentials": {
     "bearerToken": "<your-twitterapi-io-api-key>"
   }

@@ -417,18 +417,22 @@ export function ConnectionsPage({
               meta={
                 <span className="flex flex-wrap items-center gap-1">
                   {connection.connectorId === "twitter" ? (
-                    <>
-                      <TwitterApiSponsorBadge />
-                      <a
-                        href={TWITTER_API_IO_APP_REFERRAL_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--ink)] hover:border-[var(--ink)]"
-                      >
-                        twitterapi.io
-                        <ExternalLink className="size-3" aria-hidden />
-                      </a>
-                    </>
+                    connection.settings.provider === "official" ? (
+                      <Badge>官方 X API</Badge>
+                    ) : (
+                      <>
+                        <TwitterApiSponsorBadge />
+                        <a
+                          href={TWITTER_API_IO_APP_REFERRAL_URL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--ink)] hover:border-[var(--ink)]"
+                        >
+                          twitterapi.io
+                          <ExternalLink className="size-3" aria-hidden />
+                        </a>
+                      </>
+                    )
                   ) : null}
                   {connection.connectorId === "browser-extension" ? (
                     <Badge tone={executorStatus?.online ? "success" : "neutral"}>
@@ -663,8 +667,27 @@ function ConnectionDialog({
   const test = useTestConnection();
   if (!editor) return null;
   const fields = [...editor.definition.fields].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  const primaryFields = fields.filter((field) => field.defaultValue === undefined);
-  const defaultFields = fields.filter((field) => field.defaultValue !== undefined);
+  const isTwitter = editor.definition.id === "twitter";
+  const twitterProvider = values.provider === "official" ? "official" : "twitterapi-io";
+  const resolveField = (field: ConnectorDefinition["fields"][number]) => {
+    if (!isTwitter || field.key !== "bearerToken") return field;
+    return twitterProvider === "official"
+      ? {
+          ...field,
+          label: "官方 X API Bearer Token",
+          description:
+            "填写 X Developer Portal 的 Bearer Token，系统将直连 https://api.x.com/2/tweets/search/recent。",
+        }
+      : {
+          ...field,
+          label: "twitterapi.io API Key",
+          description: "填写 twitterapi.io 控制台的 API Key，系统将通过 X-API-Key 请求头直接调用。",
+        };
+  };
+  const isPrimaryField = (field: ConnectorDefinition["fields"][number]) =>
+    field.defaultValue === undefined || (isTwitter && field.key === "provider");
+  const primaryFields = fields.filter(isPrimaryField);
+  const defaultFields = fields.filter((field) => !isPrimaryField(field));
   const missingRequiredField = fields.some((field) => {
     if (!field.required) return false;
     const value = values[field.key];
@@ -680,7 +703,7 @@ function ConnectionDialog({
       size="medium"
     >
       <div className="grid gap-4">
-        {editor.definition.id === "twitter" ? <TwitterApiSponsorCard compact /> : null}
+        {isTwitter && twitterProvider !== "official" ? <TwitterApiSponsorCard compact /> : null}
         {!editor.connection &&
         (editor.definition.id === "openai-compatible" || editor.definition.id === "gemini") ? (
           <div className="grid gap-2 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] p-3">
@@ -716,21 +739,24 @@ function ConnectionDialog({
           </div>
         ) : null}
         <div className="grid gap-4">
-          {primaryFields.map((field) => (
-            <ConnectionField
-              key={`${field.location}:${field.key}`}
-              field={field}
-              value={values[field.key]}
-              hasStoredCredential={Boolean(editor.connection?.credentialState[field.key])}
-              clearingCredential={clearedCredentials.includes(field.key)}
-              onToggleClearCredential={
-                field.location === "credentials" && !field.required
-                  ? () => toggleClearCredential(field.key)
-                  : undefined
-              }
-              onChange={(value) => updateFieldValue(field, value)}
-            />
-          ))}
+          {primaryFields.map((field) => {
+            const displayField = resolveField(field);
+            return (
+              <ConnectionField
+                key={`${field.location}:${field.key}`}
+                field={displayField}
+                value={values[field.key]}
+                hasStoredCredential={Boolean(editor.connection?.credentialState[field.key])}
+                clearingCredential={clearedCredentials.includes(field.key)}
+                onToggleClearCredential={
+                  field.location === "credentials" && !field.required
+                    ? () => toggleClearCredential(field.key)
+                    : undefined
+                }
+                onChange={(value) => updateFieldValue(field, value)}
+              />
+            );
+          })}
         </div>
         <details
           className="group border-t border-[var(--border)] pt-4"

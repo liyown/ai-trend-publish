@@ -45,7 +45,8 @@ export function TwitterApiSponsorCard({
             <TwitterApiSponsorBadge />
           </div>
           <p className="mt-0.5 text-xs leading-5 text-[var(--muted-strong)]">
-            X / Twitter 数据源优先通过 twitterapi.io 调用，失败时自动回落官方 X API。
+            X / Twitter 数据源默认支持 twitterapi.io（Prism Data API），也可在连接设置中切换为官方 X
+            API。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

@@ -5,7 +5,8 @@ import { PLATFORM_DRIVERS } from "../drivers/index.ts";
 import { formatMessage, localeFromLanguage, MESSAGE_CATALOGS, setLocale, t } from "./index.ts";
 
 const CJK = /[㐀-鿿＀-￯　-〿]/;
-const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+const placeholders = (s: string) =>
+  [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1] ?? "").sort((a, b) => a.localeCompare(b));
 
 describe("i18n catalogs", () => {
   test("zh and en define exactly the same keys", () => {

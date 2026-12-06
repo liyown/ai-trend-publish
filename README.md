@@ -141,7 +141,7 @@ pnpm run doctor && pnpm run dev
   </a>
 </p>
 
-TrendPublish 的 X / Twitter 数据源（`twitter` Connector）由赞助商 **[Prism Data API（twitterapi.io）](https://twitterapi.io/?ref=0uos0u4v&utm_source=github&utm_medium=readme_sponsor&utm_campaign=ai_trend_publish)** 提供默认支持：当配置了 `bearerToken` 时，系统会优先调用 `twitterapi.io`（`X-API-Key` 请求头），若请求失败则自动回落至官方 X API（`https://api.x.com/2/tweets/search/recent`）。
+TrendPublish 的 X / Twitter 数据源（`twitter` Connector）由赞助商 **[Prism Data API（twitterapi.io）](https://twitterapi.io/?ref=0uos0u4v&utm_source=github&utm_medium=readme_sponsor&utm_campaign=ai_trend_publish)** 提供默认支持：在连接设置中可通过「接口服务商（`settings.provider`）」下拉框选择 **`twitterapi.io`（默认，`X-API-Key` 请求头）** 或 **官方 X API（`official`，直连 `https://api.x.com/2/tweets/search/recent`）**。
 
 - **获取 API Key（推荐链接）**：[前往 twitterapi.io 注册并领取福利 →](https://twitterapi.io/?ref=0uos0u4v&utm_source=github&utm_medium=readme_sponsor&utm_campaign=ai_trend_publish)
 - 新用户免费 $0.10 启动额度 = 10,000 credits，约 660 条推文，免信用卡，机器人验证后即得。
@@ -149,7 +149,7 @@ TrendPublish 的 X / Twitter 数据源（`twitter` Connector）由赞助商 **[P
 
 ### 主配置示例
 
-在 Dashboard 进入 **设置 → 连接 → 信息来源增强 → 新建连接 → X / Twitter（twitterapi.io）**，在 `bearerToken` 字段填入你的 `twitterapi.io` API Key（或官方 X API Bearer Token）并保存；也可以直接通过 REST API 创建连接：
+在 Dashboard 进入 **设置 → 连接 → 信息来源增强 → 新建连接 → X / Twitter**，选择接口服务商（默认 `twitterapi.io`）并填入对应密钥保存；也可以直接通过 REST API 创建连接：
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/connections \
@@ -159,7 +159,9 @@ curl -X POST http://127.0.0.1:8000/api/connections \
     "connectorId": "twitter",
     "name": "X / Twitter (twitterapi.io)",
     "enabled": true,
-    "settings": {},
+    "settings": {
+      "provider": "twitterapi-io"
+    },
     "credentials": {
       "bearerToken": "<your-twitterapi-io-api-key>"
     }

@@ -257,6 +257,124 @@ describe("Data Sources v2 search & feed connectors", () => {
     expect(rssList[0]?.title).toBe("Story 1");
   });
 
+  test("twitter connector prefers twitterapi.io with X-API-Key and normalizes tweets", async () => {
+    const twitterConnector = sourceConnectors.find((c) => c.id === "twitter")!;
+    const transport = new MockRouterTransport(() =>
+      jsonResponse({
+        tweets: [
+          {
+            id: "1900000000000000001",
+            url: "https://x.com/openai/status/1900000000000000001",
+            text: "New release headline\nMore launch details",
+            createdAt: "2026-12-05T10:00:00Z",
+            likeCount: 512,
+            author: { userName: "openai" },
+            quoted_tweet: { text: "Original announcement" },
+          },
+        ],
+      }),
+    );
+    const clients = createStandaloneConnectorClients(twitterConnector, {
+      id: "conn-twitter-primary",
+      settings: {},
+      credentials: { bearerToken: "prism-api-key" },
+      transport,
+    });
+
+    const items = await clients["source-search"]!.search({ query: "AI Agent", limit: 5 });
+
+    expect(transport.requests).toHaveLength(1);
+    expect(transport.requests[0]?.url).toBe(
+      "https://api.twitterapi.io/twitter/tweet/advanced_search?query=AI%20Agent&queryType=Top",
+    );
+    expect(transport.requests[0]?.headers?.["X-API-Key"]).toBe("prism-api-key");
+    expect(items).toHaveLength(1);
+    expect(items[0]?.title).toBe("New release headline");
+    expect(items[0]?.url).toBe("https://x.com/openai/status/1900000000000000001");
+    expect(items[0]?.snippet).toContain("【QuotedContent:Original announcement】");
+    expect(items[0]?.author).toBe("openai");
+    expect(items[0]?.score).toBe(512);
+    expect(items[0]?.publishedAt).toBe("2026-12-05T10:00:00Z");
+  });
+
+  test("twitter connector falls back to official X API when twitterapi.io fails or errors", async () => {
+    const twitterConnector = sourceConnectors.find((c) => c.id === "twitter")!;
+    const fallbackTransport = new MockRouterTransport((req) => {
+      if (req.url.startsWith("https://api.twitterapi.io/")) {
+        throw new Error("twitterapi.io HTTP 401");
+      }
+      return jsonResponse({
+        data: [
+          {
+            id: "1900000000000000002",
+            text: "Official X API fallback tweet",
+            created_at: "2026-12-05T11:00:00Z",
+          },
+        ],
+      });
+    });
+    const clients = createStandaloneConnectorClients(twitterConnector, {
+      id: "conn-twitter-fallback",
+      settings: {},
+      credentials: { bearerToken: "x-bearer-token" },
+      transport: fallbackTransport,
+    });
+
+    const items = await clients["source-search"]!.search({ query: "TrendPublish", limit: 5 });
+
+    expect(fallbackTransport.requests).toHaveLength(2);
+    expect(fallbackTransport.requests[0]?.url).toContain(
+      "api.twitterapi.io/twitter/tweet/advanced_search",
+    );
+    expect(fallbackTransport.requests[0]?.headers?.["X-API-Key"]).toBe("x-bearer-token");
+    expect(fallbackTransport.requests[1]?.url).toBe(
+      "https://api.x.com/2/tweets/search/recent?query=TrendPublish&max_results=10",
+    );
+    expect(fallbackTransport.requests[1]?.headers?.Authorization).toBe("Bearer x-bearer-token");
+    expect(items).toHaveLength(1);
+    expect(items[0]?.url).toBe("https://x.com/i/status/1900000000000000002");
+    expect(items[0]?.title).toBe("Official X API fallback tweet");
+
+    const softErrorTransport = new MockRouterTransport((req) => {
+      if (req.url.startsWith("https://api.twitterapi.io/")) {
+        return jsonResponse({ status: "error", message: "Invalid API key" });
+      }
+      return jsonResponse({
+        data: [{ id: "1900000000000000003", text: "Recovered via X API" }],
+      });
+    });
+    const softErrorClients = createStandaloneConnectorClients(twitterConnector, {
+      id: "conn-twitter-soft-error",
+      settings: {},
+      credentials: { bearerToken: "x-bearer-token" },
+      transport: softErrorTransport,
+    });
+
+    const recovered = await softErrorClients["source-search"]!.search({ query: "AI", limit: 5 });
+    expect(softErrorTransport.requests).toHaveLength(2);
+    expect(recovered[0]?.url).toBe("https://x.com/i/status/1900000000000000003");
+  });
+
+  test("twitter connector does not fall back when aborted", async () => {
+    const twitterConnector = sourceConnectors.find((c) => c.id === "twitter")!;
+    const controller = new AbortController();
+    const abortTransport = new MockRouterTransport(() => {
+      controller.abort();
+      throw new Error("aborted");
+    });
+    const clients = createStandaloneConnectorClients(twitterConnector, {
+      id: "conn-twitter-abort",
+      settings: {},
+      credentials: { bearerToken: "prism-api-key" },
+      transport: abortTransport,
+    });
+
+    await expect(
+      clients["source-search"]!.search({ query: "AI" }, { signal: controller.signal }),
+    ).rejects.toThrow();
+    expect(abortTransport.requests).toHaveLength(1);
+  });
+
   test("parseGithubTrendingHtml and feed connectors parse structured trend lists", async () => {
     const ghHtml = `
       <article class="Box-row">

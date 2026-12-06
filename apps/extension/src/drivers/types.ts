@@ -54,6 +54,7 @@ export interface DriverExecutionContext {
   draftOnly: boolean;
   loadAsset(assetId: string): Promise<LoadedDeliveryAsset>;
   reportProgress(stepLabel: string, progress: number): void;
+  verifiedSession?: ExtensionPlatformSession;
   fetcher?: typeof fetch;
 }
 

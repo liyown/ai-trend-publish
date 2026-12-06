@@ -30,6 +30,7 @@ import {
   decryptJson,
   encryptJson,
   generateMasterKeyBase64,
+  getVaultSlot,
   saveVaultSlotCookies,
   withIsolatedAccountSlot,
   type CookieStoreAdapter,
@@ -196,6 +197,26 @@ describe("TrendPublish Companion Extension", () => {
     expect(output).toBe("uid-matrix-b");
     // Primary browser session must be cleanly restored after isolated execution!
     expect(cookieAdapter.snapshot().map((c) => c.value)).toEqual(["main-user-cookie"]);
+
+    // An editor login failure after the slot switch must not replace the encrypted slot.
+    const slotBeforeExpiry = await getVaultSlot(savedSlot.slotId, storage);
+    await expect(
+      withIsolatedAccountSlot({
+        driver: mockDriver,
+        targetAccount: { slotId: savedSlot.slotId },
+        cookieAdapter,
+        vaultStorage: storage,
+        async run() {
+          await cookieAdapter.set({ ...slotCookie, value: "unexpected-account-cookie" });
+          throw new PlatformDriverError("NOT_LOGGED_IN", "Please sign in again");
+        },
+      }),
+    ).rejects.toMatchObject({ code: "NOT_LOGGED_IN" });
+    expect(cookieAdapter.snapshot().map((c) => c.value)).toEqual(["main-user-cookie"]);
+    expect(await getVaultSlot(savedSlot.slotId, storage)).toMatchObject({
+      status: "expired",
+      encryptedCookies: slotBeforeExpiry?.encryptedCookies,
+    });
 
     // Anti-mismatch guard: if expected platformUserId differs, abort with ACCOUNT_MISMATCH and still restore main cookies!
     await expect(

@@ -1,4 +1,10 @@
 import type { ExtensionPlatformSession } from "@trendpublish/contracts";
+import {
+  publishInNavigatingEditor,
+  type EditorSession,
+  type NavigatingEditorSpec,
+} from "./editor-navigation.ts";
+import { runEditorPage, type EditorContent, type EditorPageOptions } from "./editor-page.ts";
 import { t } from "../i18n/index.ts";
 import {
   bytesToBase64,
@@ -22,6 +28,7 @@ export interface EditorPlatformSpec {
     username?: string;
     avatarUrl?: string;
     profileUrl?: string;
+    editorUrl?: URL;
   }>;
   editor: {
     mode: "html" | "markdown" | "short-note";
@@ -35,44 +42,43 @@ export interface EditorPlatformSpec {
     bodySelectors: string[];
     draftButtonPattern?: string;
     notFoundHint?: string;
+    navigation?: NavigatingEditorSpec;
   };
 }
 
 export function createEditorInjectDriver(spec: EditorPlatformSpec): PlatformDriver {
-  return {
-    meta: spec.meta,
-
-    async checkSession(fetcher = fetch): Promise<ExtensionPlatformSession> {
-      const checkedAt = new Date().toISOString();
-      try {
-        const result = await spec.probeSession(fetcher);
-        if (!result.loggedIn) {
-          return { platform: spec.meta.id, loggedIn: false, checkedAt };
-        }
-        return {
-          platform: spec.meta.id,
-          loggedIn: true,
-          ...(result.platformUserId ? { platformUserId: result.platformUserId } : {}),
-          ...(result.username ? { username: result.username } : {}),
-          ...(result.avatarUrl ? { avatarUrl: result.avatarUrl } : {}),
-          ...(result.profileUrl ? { profileUrl: result.profileUrl } : {}),
-          checkedAt,
-        };
-      } catch (error) {
-        return {
+  async function probe(fetcher: typeof fetch): Promise<EditorSession> {
+    const checkedAt = new Date().toISOString();
+    try {
+      const { editorUrl, ...account } = await spec.probeSession(fetcher);
+      return {
+        session: { platform: spec.meta.id, checkedAt, ...account },
+        editorUrl,
+      };
+    } catch (error) {
+      return {
+        session: {
           platform: spec.meta.id,
           loggedIn: false,
           checkedAt,
           error: error instanceof Error ? error.message : String(error),
-        };
-      }
+        },
+      };
+    }
+  }
+
+  return {
+    meta: spec.meta,
+
+    async checkSession(fetcher = fetch): Promise<ExtensionPlatformSession> {
+      return (await probe(fetcher)).session;
     },
 
     async publish(context: DriverExecutionContext) {
       const fetcher = context.fetcher ?? fetch;
       context.reportProgress(t("drv.editor.verify", { platform: spec.meta.shortName }), 15);
-      const session = await this.checkSession(fetcher);
-      if (!session.loggedIn) {
+      const initialSession = await probe(fetcher);
+      if (!initialSession.session.loggedIn && !spec.editor.navigation) {
         throw new PlatformDriverError(
           "NOT_LOGGED_IN",
           t("drv.editor.notLoggedIn", { platform: spec.meta.name }),
@@ -115,198 +121,55 @@ export function createEditorInjectDriver(spec: EditorPlatformSpec): PlatformDriv
         .join(" ");
       const plainBody = [context.payload.content.trim(), tagsSuffix].filter(Boolean).join("\n\n");
 
+      const options: EditorPageOptions = {
+        mode: spec.editor.mode,
+        loginUrlPattern: spec.editor.loginUrlPattern,
+        tabSwitchText: spec.editor.tabSwitchText,
+        fileInputSelectors: spec.editor.fileInputSelectors,
+        titleSelectors: spec.editor.titleSelectors,
+        bodySelectors: spec.editor.bodySelectors,
+        draftButtonPattern: spec.editor.draftButtonPattern,
+        notFoundHint: spec.editor.notFoundHint,
+        messages: {
+          loginRedirect: t("drv.editor.loginRedirect"),
+          titleNotFound: t("drv.editor.titleNotFound"),
+          bodyNotFound: t("drv.editor.bodyNotFound"),
+        },
+      };
+      const content: EditorContent = {
+        title: context.payload.title.slice(0, spec.editor.maxTitleLength ?? 100),
+        html: htmlBody,
+        markdown: markdownBody,
+        plain: plainBody,
+        files,
+      };
+
+      if (spec.editor.navigation) {
+        return await publishInNavigatingEditor({
+          context,
+          meta: spec.meta,
+          options,
+          content,
+          navigation: spec.editor.navigation,
+          initialSession,
+          checkSession: () => probe(fetcher),
+        });
+      }
+
       context.reportProgress(t("drv.editor.openEditor", { platform: spec.meta.shortName }), 50);
       const tab = await openAndWaitForTab(spec.meta.editorUrl, { active: false });
-      const tabId = tab.id!;
-
       context.reportProgress(t("drv.editor.inject", { platform: spec.meta.shortName }), 75);
-      const injected = await executeInTab(
-        tabId,
-        async (input: {
-          mode: "html" | "markdown" | "short-note";
-          title: string;
-          html: string;
-          markdown: string;
-          plain: string;
-          files: SerializedFileAsset[];
-          loginUrlPattern?: string;
-          tabSwitchText?: string;
-          fileInputSelectors?: string[];
-          titleSelectors: string[];
-          bodySelectors: string[];
-          draftButtonPattern?: string;
-          notFoundHint?: string;
-          draftOnly: boolean;
-          messages: { loginRedirect: string; titleNotFound: string; bodyNotFound: string };
-        }) => {
-          const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-          const waitFor = async <T extends Element>(
-            selectors: string[],
-            timeoutMs = 15_000,
-          ): Promise<T | null> => {
-            const deadline = Date.now() + timeoutMs;
-            while (Date.now() < deadline) {
-              for (const selector of selectors) {
-                const found = document.querySelector<T>(selector);
-                if (found) return found;
-              }
-              await sleep(300);
-            }
-            return null;
-          };
+      const injected = await executeInTab(tab.id!, runEditorPage, [
+        options,
+        { phase: "legacy", content, draftOnly: context.draftOnly },
+      ]);
 
-          if (
-            input.loginUrlPattern &&
-            new RegExp(input.loginUrlPattern, "i").test(window.location.href)
-          ) {
-            return { ok: false, code: "NOT_LOGGED_IN", message: input.messages.loginRedirect };
-          }
-
-          if (input.tabSwitchText) {
-            const candidates = [
-              ...document.querySelectorAll<HTMLElement>("[role='tab'], button, a, span, div"),
-            ];
-            const match = candidates.find((el) => el.textContent?.trim() === input.tabSwitchText);
-            if (match) {
-              match.click();
-              await sleep(600);
-            }
-          }
-
-          if (input.files.length > 0 && input.fileInputSelectors?.length) {
-            const fileInput = await waitFor<HTMLInputElement>(input.fileInputSelectors, 12_000);
-            if (fileInput) {
-              const dt = new DataTransfer();
-              for (const item of input.files) {
-                const bin = atob(item.base64);
-                const bytes = new Uint8Array(bin.length);
-                for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-                dt.items.add(new File([bytes], item.filename, { type: item.mimeType }));
-              }
-              fileInput.files = dt.files;
-              fileInput.dispatchEvent(new Event("change", { bubbles: true }));
-              await sleep(2000);
-            }
-          }
-
-          if (input.titleSelectors.length > 0) {
-            const titleEl = await waitFor<HTMLElement>(input.titleSelectors, 15_000);
-            if (!titleEl) {
-              return {
-                ok: false,
-                code: "EDITOR_NOT_FOUND",
-                message: input.notFoundHint || input.messages.titleNotFound,
-              };
-            }
-            if (titleEl instanceof HTMLInputElement || titleEl instanceof HTMLTextAreaElement) {
-              const proto =
-                titleEl instanceof HTMLTextAreaElement
-                  ? HTMLTextAreaElement.prototype
-                  : HTMLInputElement.prototype;
-              Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(titleEl, input.title);
-              titleEl.dispatchEvent(new Event("input", { bubbles: true }));
-              titleEl.dispatchEvent(new Event("change", { bubbles: true }));
-            } else {
-              titleEl.focus();
-              titleEl.textContent = input.title;
-              titleEl.dispatchEvent(new InputEvent("input", { bubbles: true, data: input.title }));
-            }
-          }
-
-          const bodyEl = await waitFor<HTMLElement>(input.bodySelectors, 12_000);
-          if (!bodyEl) {
-            return {
-              ok: false,
-              code: "EDITOR_NOT_FOUND",
-              message: input.notFoundHint || input.messages.bodyNotFound,
-            };
-          }
-
-          if (bodyEl instanceof HTMLTextAreaElement || bodyEl instanceof HTMLInputElement) {
-            const value = input.mode === "markdown" ? input.markdown : input.plain;
-            const proto =
-              bodyEl instanceof HTMLTextAreaElement
-                ? HTMLTextAreaElement.prototype
-                : HTMLInputElement.prototype;
-            Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(bodyEl, value);
-            bodyEl.dispatchEvent(new Event("input", { bubbles: true }));
-            bodyEl.dispatchEvent(new Event("change", { bubbles: true }));
-          } else {
-            bodyEl.focus();
-            if (input.mode === "html") {
-              const dt = new DataTransfer();
-              dt.setData("text/html", input.html);
-              dt.setData("text/plain", input.plain);
-              bodyEl.dispatchEvent(
-                new ClipboardEvent("paste", {
-                  clipboardData: dt,
-                  bubbles: true,
-                  cancelable: true,
-                }),
-              );
-              await sleep(400);
-              if (!bodyEl.textContent?.trim()) {
-                bodyEl.innerHTML = input.html;
-                bodyEl.dispatchEvent(new InputEvent("input", { bubbles: true }));
-              }
-            } else if (input.mode === "markdown") {
-              bodyEl.textContent = input.markdown;
-              bodyEl.dispatchEvent(
-                new InputEvent("input", { bubbles: true, data: input.markdown }),
-              );
-            } else {
-              bodyEl.innerHTML = "";
-              for (const paragraph of input.plain.split(/\n{2,}/)) {
-                const p = document.createElement("p");
-                p.textContent = paragraph;
-                bodyEl.appendChild(p);
-              }
-              bodyEl.dispatchEvent(new InputEvent("input", { bubbles: true, data: input.plain }));
-            }
-          }
-
-          await sleep(900);
-          if (input.draftOnly && input.draftButtonPattern) {
-            const regex = new RegExp(input.draftButtonPattern, "i");
-            const buttons = [...document.querySelectorAll<HTMLElement>("button, a[role='button']")];
-            const draftBtn = buttons.find((btn) => regex.test(btn.textContent?.trim() ?? ""));
-            if (draftBtn) {
-              draftBtn.click();
-              await sleep(1200);
-            }
-          }
-
-          return { ok: true, url: window.location.href };
-        },
-        [
-          {
-            mode: spec.editor.mode,
-            title: context.payload.title.slice(0, spec.editor.maxTitleLength ?? 100),
-            html: htmlBody,
-            markdown: markdownBody,
-            plain: plainBody,
-            files,
-            loginUrlPattern: spec.editor.loginUrlPattern,
-            tabSwitchText: spec.editor.tabSwitchText,
-            fileInputSelectors: spec.editor.fileInputSelectors,
-            titleSelectors: spec.editor.titleSelectors,
-            bodySelectors: spec.editor.bodySelectors,
-            draftButtonPattern: spec.editor.draftButtonPattern,
-            notFoundHint: spec.editor.notFoundHint,
-            draftOnly: context.draftOnly,
-            messages: {
-              loginRedirect: t("drv.editor.loginRedirect"),
-              titleNotFound: t("drv.editor.titleNotFound"),
-              bodyNotFound: t("drv.editor.bodyNotFound"),
-            },
-          },
-        ],
-      );
-
-      if (!injected.ok) {
+      if (injected.status !== "complete") {
         throw new PlatformDriverError(
-          (injected.code as "NOT_LOGGED_IN" | "EDITOR_NOT_FOUND") ?? "API_ERROR",
-          injected.message ?? t("drv.editor.injectFailed", { platform: spec.meta.name }),
+          injected.status === "login" ? "NOT_LOGGED_IN" : "EDITOR_NOT_FOUND",
+          "message" in injected
+            ? injected.message
+            : t("drv.editor.injectFailed", { platform: spec.meta.name }),
         );
       }
 

@@ -68,36 +68,70 @@ export const weixinWebDriver: PlatformDriver = createEditorInjectDriver({
       method: "GET",
       credentials: "include",
       redirect: "follow",
+      cache: "no-store",
+      signal: AbortSignal.timeout(8_000),
     });
-    if (!response.ok) return { loggedIn: false };
-    const tokenMatch = /[?&]token=(\d+)/.exec(response.url);
+    const profile = new URL(response.url || "https://mp.weixin.qq.com/");
+    if (
+      !response.ok ||
+      profile.origin !== "https://mp.weixin.qq.com" ||
+      /^\/cgi-bin\/(?:loginpage|safeqrcode)(?:\/|$)/.test(profile.pathname)
+    ) {
+      return { loggedIn: false };
+    }
     const html = await response.text();
     const nickMatch = /nick_name\s*:\s*["']([^"']+)["']/.exec(html);
     const uinMatch =
       /user_name\s*:\s*["']([^"']+)["']/.exec(html) || /uin\s*:\s*["']?(\d+)["']?/.exec(html);
-    if (!tokenMatch && !nickMatch) return { loggedIn: false };
+    const redirectedToken = profile.searchParams.get("token");
+    const token = redirectedToken ?? /(?:^|[\s,{])["']?token["']?\s*:\s*["']?(\d+)/.exec(html)?.[1];
+    if (!token || !/^\d+$/.test(token) || (!uinMatch && !nickMatch && profile.pathname === "/")) {
+      return { loggedIn: false };
+    }
+    const editorUrl = new URL(this.meta.editorUrl);
+    editorUrl.searchParams.set("token", token);
+    profile.searchParams.delete("token");
     return {
       loggedIn: true,
-      platformUserId: uinMatch?.[1] || tokenMatch?.[1] || nickMatch?.[1],
+      platformUserId: uinMatch?.[1] || redirectedToken || nickMatch?.[1],
       username: nickMatch?.[1] || t("drv.weixinWeb.fallbackName"),
-      profileUrl: response.url,
+      profileUrl: profile.href,
+      editorUrl,
     };
   },
   editor: {
     mode: "html",
     maxTitleLength: 64,
-    loginUrlPattern: "mp\\.weixin\\.qq\\.com/?$",
+    loginUrlPattern: "^https://mp\\.weixin\\.qq\\.com/cgi-bin/(?:loginpage|safeqrcode)(?:[/?#]|$)",
+    navigation: {
+      draftIdParam: "appmsgid",
+      loginSelectors: [
+        ".login__type__container",
+        "#loginQrCode",
+        ".login__qrcode",
+        ".login_qrcode",
+      ],
+      bodyFrameSelectors: ["#edui1_iframeholder iframe", "iframe#ueditor_0"],
+      imageHostPattern: "^(?:mmbiz\\.(?:qpic|qlogo)|wx\\.qlogo)\\.cn$",
+    },
     titleSelectors: [
-      "#title",
+      "#title[contenteditable='true']",
+      "#title [contenteditable='true']",
+      "input#title",
+      "textarea#title",
+      "[contenteditable='true'][data-placeholder*='请输入标题']",
       'input[placeholder*="请在这里输入标题"]',
       'textarea[placeholder*="请在这里输入标题"]',
     ],
     bodySelectors: [
-      ".ProseMirror[contenteditable='true']",
+      "#js_editor .ProseMirror[contenteditable='true']",
+      ".js_pmEditorArea .ProseMirror[contenteditable='true']",
+      ".js_pmEditorArea[contenteditable='true']",
       "#edui1_iframeholder [contenteditable='true']",
-      "[contenteditable='true']",
+      "#ueditor_0 [contenteditable='true']",
+      ".ProseMirror[contenteditable='true']:not(#title, #title *, [data-placeholder*='标题'])",
     ],
-    draftButtonPattern: "保存为草稿|保存草稿",
+    draftButtonPattern: "^(保存为草稿|保存草稿)$",
     get notFoundHint() {
       return t("drv.weixinWeb.notFoundHint");
     },

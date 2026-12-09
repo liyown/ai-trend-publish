@@ -36,6 +36,28 @@ describe("openAICompatibleConnector.check Tool Calling probe", () => {
     expect(message).toContain("deepseek-chat");
   });
 
+  test.each([true, false])(
+    "retries a reasoning-only truncated MiniMax-M4 probe once (second probe succeeds: %s)",
+    async (succeeds) => {
+      const budgets: number[] = [];
+      const check = openAICompatibleConnector.check({
+        settings: { baseUrl: "https://api.minimax.cn/v1", model: "MiniMax-M4" },
+        credentials: { apiKey: "test" },
+        async execute(_op, req) {
+          budgets.push(JSON.parse(String(req.body)).max_tokens);
+          const choice =
+            budgets.length === 2 && succeeds
+              ? { finish_reason: "stop", message: { content: "OK" } }
+              : { finish_reason: "length", message: { content: "", reasoning_content: "partial" } };
+          return { json: () => ({ model: "MiniMax-M4", choices: [choice] }) };
+        },
+      } as never);
+      if (succeeds) await expect(check).resolves.toContain("MiniMax-M4");
+      else await expect(check).rejects.toThrow(/未返回有效响应/);
+      expect(budgets).toEqual([16, 256]);
+    },
+  );
+
   test.each([
     ["https://api.deepseek.com/v1", "https://api.deepseek.com/v1/chat/completions"],
     ["https://api.deepseek.com/v1/", "https://api.deepseek.com/v1/chat/completions"],

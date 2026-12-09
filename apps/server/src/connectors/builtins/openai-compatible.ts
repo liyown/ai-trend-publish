@@ -106,19 +106,33 @@ export const openAICompatibleConnector = defineConnector({
       tool_choice: "auto",
     };
 
-    try {
+    const probe = async (body: JsonObject) => {
       const response = await context.execute(
         checkOperation,
         {
           url: joinUrl(context.settings.baseUrl, "chat/completions"),
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(probeBody),
+          body: JSON.stringify(body),
         },
         { signal },
         authorization(context.credentials.apiKey),
       );
-      const data = response.json<OpenAIChatResponse>();
+      return response.json<OpenAIChatResponse>();
+    };
+
+    try {
+      let data = await probe(probeBody);
+      const first = data.choices?.[0];
+      if (
+        first?.finish_reason === "length" &&
+        !first.message?.content &&
+        !first.message?.tool_calls?.length &&
+        typeof first.message?.reasoning_content === "string" &&
+        first.message.reasoning_content.length > 0
+      ) {
+        data = await probe({ ...probeBody, max_tokens: 256 });
+      }
       const choice = data.choices?.[0];
       const hasContent =
         typeof choice?.message?.content === "string" && choice.message.content.length > 0;
@@ -459,7 +473,11 @@ class OpenAICompatibleEmbeddingClient implements EmbeddingClient {
 interface OpenAIChatResponse {
   model?: string;
   choices?: Array<{
-    message?: { content?: string | null; tool_calls?: OpenAIToolCall[] };
+    message?: {
+      content?: string | null;
+      reasoning_content?: string | null;
+      tool_calls?: OpenAIToolCall[];
+    };
     finish_reason?: string | null;
   }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };

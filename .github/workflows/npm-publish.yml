@@ -1,8 +1,6 @@
 name: Publish CLI to npm
 
 on:
-  release:
-    types: [published]
   workflow_call:
     inputs:
       tag:
@@ -17,6 +15,11 @@ on:
         type: string
   workflow_dispatch:
     inputs:
+      tag:
+        description: "Git tag to build and publish (optional, defaults to current ref)"
+        required: false
+        default: ""
+        type: string
       dist_tag:
         description: "npm dist-tag (leave empty to auto-detect latest vs next)"
         required: false

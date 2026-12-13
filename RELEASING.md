@@ -1,6 +1,8 @@
 # Releasing & Automation (`ai-trend-publish`)
 
-本仓库通过 **Conventional Commits + `release-please` + GitHub Actions** 实现全自动发版，日常开发只需正常合入 `main`，发版时只需合并 Release PR。
+本仓库通过 **Conventional Commits + `release-please` + BecomeOPC Releases（GitHub OIDC）** 实现全自动发版。日常开发只需正常合入 `main`，发版时只需合并 Release PR。
+
+**制品唯一真相源**：BecomeOPC Releases（`https://becomeopc.com/dl/trendpublish/...` / `downloads.becomeopc.com`）。GitHub Release 仅保留 `release-please` 创建的 Git Tag 与 CHANGELOG 归档说明，**不再上传二进制资产**。
 
 ## 1. 日常流水线（无需发版）
 
@@ -11,48 +13,70 @@
 | `CI` 在 `main` 通过后              | [docker-image.yml](.github/workflows/docker-image.yml)     | 构建多架构镜像并推送 `:edge`、`:main`、`:<sha>`（**绝不覆盖 `:latest`**）                         |
 | Push `main`                        | [release-please.yml](.github/workflows/release-please.yml) | 自动创建或刷新常驻 **Release PR**（更新 `package.json`、`apps/cli/package.json`、`CHANGELOG.md`） |
 
-## 2. 正式 / 预发布发版流程（仅 1 步）
+## 2. 发版流程（合并 Release PR 触发）
 
-1. 确保 `main` 上提交遵循 Conventional Commits（`feat:`、`fix:`、`perf:`、`feat!:` 等）。
-2. 检查由 `release-please` 自动维护的 **Release PR** 中的版本号与 `CHANGELOG.md`（如需润色说明，可直接在该 PR 分支上补充提交）。
-3. **点击 Merge 该 Release PR**。合并后 [release-please.yml](.github/workflows/release-please.yml) 自动串行/并行完成全部发布动作：
-   - 创建 Git Tag（`vX.Y.Z`）与 GitHub Release
-   - [release.yml](.github/workflows/release.yml)：跑 `pnpm run verify`，打包并上传源码 tarball、浏览器扩展 `trendpublish-extension-chrome.zip`（含版本号副本）及 `.sha256` 校验文件
-   - [npm-publish.yml](.github/workflows/npm-publish.yml)：通过 npm OIDC Trusted Publishing 发布 `@becomeopc/trendpublish`（含 `-` 预发布走 `--tag next`，稳定版走 `--tag latest`）
-   - [docker-image.yml](.github/workflows/docker-image.yml)：推送带版本号的多架构 Docker 镜像（见下方标签表）
-   - `notify-becomeopc`：校验 GitHub Release 扩展包可用，并向 `liyown/becomeopc` 发送 `trendpublish-released` 跨仓同步事件（校验 `becomeopc.com/trendpublish/downloads/extension.zip`，并在 `next`/`latest` 切换时自动提 PR）
+1. 确保 `main` 提交遵循 Conventional Commits（`feat:`、`fix:`、`perf:`、`feat!:` 等）。
+2. 检查 `release-please` 自动维护的 **Release PR** 中的版本号与 `CHANGELOG.md`。
+3. **点击 Merge 该 Release PR**。合并后 [release-please.yml](.github/workflows/release-please.yml) 按固定顺序执行：
+   1. **版本与通道判定（`release-please` job）**：创建 `vX.Y.Z` tag 与 GitHub Release 文本说明，并在同一处基于 prerelease 判定计算 `platform_channel` 与 `npm_dist_tag`。
+   2. **构建与平台发布（`release-platform` → [release.yml](.github/workflows/release.yml)）**：
+      - 运行 `pnpm run verify`、`pnpm --filter @becomeopc/trendpublish build` 与 `pnpm run zip:extension`。
+      - 打包 4 个固定名产物：
+        - `trendpublish-extension-chrome.zip` + `trendpublish-extension-chrome.zip.sha256`
+        - `trendpublish-bundle.tar.gz` + `trendpublish-bundle.tar.gz.sha256`
+      - 通过 **GitHub Actions OIDC**（无长期密钥）调用 [scripts/publish-release.mjs](scripts/publish-release.mjs) 直传 R2 并原子发布/切换通道指针。
+   3. **下游渠道分发（仅在 `release-platform` 成功后并行触发）**：
+      - [npm-publish.yml](.github/workflows/npm-publish.yml)：通过 npm OIDC Trusted Publishing 发布 `@becomeopc/trendpublish`（供开发者使用）。
+      - [docker-image.yml](.github/workflows/docker-image.yml)：推送多架构 Docker 镜像（`ghcr.io/liyown/ai-trend-publish` 与 `docker.io/liuyaowen0925/ai-trend-publish`）。
+   4. **首发与日常验收校验**：目前流水线未内置跨渠道漂移校验 job，发版后可核对 `/api/v1/releases/public/products/trendpublish/latest?channel=<channel>`、npm dist-tag 与 Docker tag 是否指向同一版本；下游渠道失败不会回滚已发布的平台版本。
 
-## 3. Docker 镜像标签策略
+## 3. Channel / npm dist-tag / Docker 标签对照
 
-镜像同时推送至 `ghcr.io/liyown/ai-trend-publish` 与 `docker.io/liuyaowen0925/ai-trend-publish`（`linux/amd64` + `linux/arm64`）：
+`release-please.yml` 在 `release-please` job 的同一判定步计算所有渠道目标（`release-please` 标记 `prerelease == true` 或版本号含 `-` 均视为预发布）：
 
-| 触发来源                          | 推送标签                                     |
-| --------------------------------- | -------------------------------------------- |
-| `main` 分支（CI 通过后）          | `:edge`, `:main`, `:<7位sha>`                |
-| Pre-release（如 `v4.0.0-beta.4`） | `:v4.0.0-beta.4`, `:4.0.0-beta.4`, `:next`   |
-| Stable Release（如 `v4.0.0`）     | `:v4.0.0`, `:4.0.0`, `:4.0`, `:4`, `:latest` |
+| 版本类型                  | 示例           | BecomeOPC Releases channel | R2 `latest/` 镜像 | npm dist-tag | Docker 标签                                  |
+| ------------------------- | -------------- | -------------------------- | ----------------- | ------------ | -------------------------------------------- |
+| 预发布（beta / alpha）    | `4.0.0-beta.4` | `next`                     | **不镜像**        | `next`       | `:v4.0.0-beta.4`, `:4.0.0-beta.4`, `:next`   |
+| 正式稳定版                | `4.0.0`        | `stable`                   | **同步镜像**      | `latest`     | `:v4.0.0`, `:4.0.0`, `:4.0`, `:4`, `:latest` |
+| `main` 日常构建（非发版） | `main` HEAD    | 不发布                     | 不发布            | 不发布       | `:edge`, `:main`, `:<7位sha>`                |
 
-## 4. 从 `beta`（`next`）转正为稳定版 `4.0.0`（`latest`）
+## 4. 从 `beta`（`next`）转正为稳定版 `4.0.0`（`stable`）
 
-当准备发布正式版 `4.0.0` 时，在 `release-please-config.json` 中移除预发布配置（将 `"prerelease": true` 改为 `false`，并移除 `"versioning": "prerelease"` 与 `"prerelease-type": "beta"`）后合入 `main`：
+在 `release-please-config.json` 中将 `"prerelease": true` 改为 `false`，并移除 `"versioning": "prerelease"` 与 `"prerelease-type": "beta"` 后合入 `main`：
 
-1. `release-please` 会自动把 Release PR 的目标版本切到 `4.0.0`。
-2. 合并该 Release PR 后，npm 自动发布至 `latest`，Docker 自动更新 `:latest` / `:4.0` / `:4`。
-3. `notify-becomeopc` 自动向 `liyown/becomeopc` 发送 `dist_tag: "latest"`，`becomeopc` 自动提 PR 将一键安装脚本的 `INSTALL_DIST_TAG` 切回 `"latest"`。
+1. `release-please` 自动将 Release PR 目标版本切到 `4.0.0`。
+2. 合并该 Release PR 后：
+   - 平台发布写入 `stable` channel 并自动镜像到 `latest/`；
+   - `becomeopc.com` 的 `/trendpublish/downloads/extension.zip` 与 `/trendpublish/install.{sh,ps1}` 会自动感知 `stable` 通道上线并切到 `/dl/trendpublish/stable/...`，无需任何跨仓 sync PR；
+   - npm 自动发布至 `latest`，Docker 自动更新 `:latest` / `:4.0` / `:4`。
 
-## 5. 紧急回滚
+## 5. 回滚与失败重试
 
-- **npm CLI 回滚**（把 `next` 或 `latest` 指回上一个稳定版本）：
+- **平台发布失败（上传中断仍处于 draft 状态）**：`publish-release.mjs` 使用 `upsert: true`，直接重跑 `release.yml`（或点击 GitHub Actions **Re-run failed jobs**）即可幂等续传并完成发布。若通过 `workflow_dispatch` 手动重跑 `release.yml`，**Use workflow from 必须保持 `main` 分支**（勿选 tag，否则 OIDC `ref` / `job_workflow_ref` 会不匹配策略而被 403 拒绝），并通过 `tag` 输入项传入目标 tag。
+- **平台已发布版本不可覆盖**：BecomeOPC Releases 对已 `published` 版本的产物强制不可变（重复上传同版本同文件名会返回 `409 artifact_immutable`）。如需修复产物，请发布新版本号；如需紧急回退线上下载指针，在 `https://becomeopc.com/admin/releases` 将上一稳定版本重新 **Promote** 为对应 channel 的最新指针（`POST .../promote` 原子切回 `<channel>/` 与 `latest/`）。
+- **下游渠道（npm / Docker）失败**：不会回滚已发布的平台版本。由于平台版本不可覆盖，**不要重跑整个 `release-platform` job**；直接点击 GitHub Actions 的 **Re-run failed jobs**，或单独手动触发 [npm-publish.yml](.github/workflows/npm-publish.yml)（通过 `tag` 与可选 `dist_tag` 参数）/ [docker-image.yml](.github/workflows/docker-image.yml) 的 `workflow_dispatch` 补发对应 tag（手动补发稳定版 Docker tag 时，**务必将 `prerelease` 设为 `false`**，其默认值为 `true`）。
+- **npm 紧急回滚**（将 `next` 或 `latest` 指回上一版本）：
   ```bash
   npm dist-tag add @becomeopc/trendpublish@4.0.0-beta.3 next
   ```
-- **Docker 回滚**：直接拉取固定版本号 tag（如 `:v4.0.0-beta.3`），或对上一版本 tag 重新触发 `docker-image.yml`。
-- **代码回滚**：`git revert <sha>` 并合入 `main`，合并下一个自动生成的 Release PR 即可发布修复版本。
+- **Docker 紧急回滚**：使用固定版本 tag（如 `:v4.0.0-beta.3`），或对上一版本 tag 手动触发 `docker-image.yml`（正式版请显式设 `prerelease=false`）。
+- **代码回滚**：`git revert <sha>` 并合入 `main`，合并下一个自动生成的 Release PR 发布修复版本。
 
 ## 6. 必需的 GitHub 配置与 Secrets
 
 - **Repository Settings → Actions → General → Workflow permissions**：勾选 **Allow GitHub Actions to create and approve pull requests**（`release-please` 必需）。
+- **BecomeOPC Releases OIDC（无长期密钥）**：
+  - [release-please.yml](.github/workflows/release-please.yml) 与 [release.yml](.github/workflows/release.yml) 均已声明 `permissions: id-token: write`，CI 通过 GitHub OIDC 自动换取短期发布凭证，**无需配置 `BECOMEOPC_RELEASE_TOKEN`**。
+  - 前置条件：需已在 `https://becomeopc.com/admin/releases` 注册产品 `trendpublish`（`visibility=public`、`default_channel=stable`，确保 `next` 通道不会镜像污染 `latest/`）。
+  - 需在 `https://becomeopc.com/admin/releases?tab=oidc` 核对信任策略：
+    - `repository`: `liyown/ai-trend-publish`
+    - `ref_pattern`: `refs/heads/main`
+    - `workflow_ref`: `liyown/ai-trend-publish/.github/workflows/release.yml@refs/heads/main`
+    - `products`: `["trendpublish"]`
+    - `scopes`: `["releases:write", "releases:publish"]`
+- **npm Trusted Publishing（无长期密钥）**：`npm-publish.yml` 使用 OIDC，无需 `NPM_TOKEN`。
 - **Secrets**：
   - `DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN`（Docker Hub 推送必需）
-  - `BECOMEOPC_SYNC_TOKEN`（可选，向 `liyown/becomeopc` 发送 `repository_dispatch` 必需：Fine-grained PAT，仅授予 `liyown/becomeopc` 的 `Contents: Read and write` 权限；未配置时仅跳过跨仓事件，`becomeopc.com/trendpublish/downloads/extension.zip` 仍会通过 GitHub `releases.atom` 在 30 分钟内自动更新）
-  - npm 使用 OIDC Trusted Publishing，无需长期 `NPM_TOKEN`。
+  - ~~`BECOMEOPC_SYNC_TOKEN`~~（旧跨仓 `repository_dispatch` 同步链已移除，不再使用；首发验收完成后请人工从 GitHub Repository Secrets 与个人 Fine-grained PAT 中删除）
+- **Repository Variables（可选）**：
+  - `BECOMEOPC_API_BASE`（默认 `https://becomeopc.com`）

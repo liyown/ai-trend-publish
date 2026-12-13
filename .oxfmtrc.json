@@ -6,6 +6,7 @@
     "apps/docs/.react-router/**",
     "apps/docs/build/**",
     "apps/extension/.wxt/**",
-    "apps/extension/.output/**"
+    "apps/extension/.output/**",
+    "scripts/publish-release.mjs"
   ]
 }

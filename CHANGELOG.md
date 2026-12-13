@@ -1,5 +1,12 @@
 # 更新日志
 
+## [4.0.0-beta.5](https://github.com/liyown/ai-trend-publish/compare/ai-trend-publish-v4.0.0-beta.4...ai-trend-publish-v4.0.0-beta.5) (2026-12-13)
+
+
+### Bug Fixes
+
+* **ci:** ignore release-please generated CHANGELOG.md in oxfmt ([#89](https://github.com/liyown/ai-trend-publish/issues/89)) ([c5580db](https://github.com/liyown/ai-trend-publish/commit/c5580db7a18d9a89d0a58b503e4d03a068022ef5))
+
 ## [4.0.0-beta.4](https://github.com/liyown/ai-trend-publish/compare/ai-trend-publish-v4.0.0-beta.3...ai-trend-publish-v4.0.0-beta.4) (2026-12-13)
 
 

@@ -70,7 +70,7 @@ const EVIDENCE_SAMPLES: EvidenceSample[] = [
   },
 ];
 
-type InstallMode = "cli" | "docker" | "source";
+type InstallMode = "script" | "brew" | "cli" | "docker" | "source";
 
 const INSTALL_MODES: ReadonlyArray<{
   id: InstallMode;
@@ -80,16 +80,32 @@ const INSTALL_MODES: ReadonlyArray<{
   hint: string;
 }> = [
   {
+    id: "script",
+    label: "一行命令安装",
+    badge: "主推",
+    command: "curl -fsSL https://becomeopc.com/trendpublish/install.sh | sh",
+    hint: "macOS / Linux 一行安装（Windows PowerShell 用 irm https://becomeopc.com/trendpublish/install.ps1 | iex），自动处理 Node 22、国内镜像与开机自启",
+  },
+  {
+    id: "brew",
+    label: "Homebrew",
+    badge: "偏好补充",
+    command:
+      "brew install becomeopc/tap/trendpublish && trendpublish init && trendpublish daemon start && trendpublish open",
+    hint: "macOS / Linux Homebrew 偏好补充，安装后自动初始化、后台常驻并打开可视化工作台（默认端口 53683）",
+  },
+  {
     id: "cli",
     label: "npm CLI",
-    badge: "最省心",
+    badge: "补充",
     command:
       "npm install -g @becomeopc/trendpublish && trendpublish init && trendpublish daemon start && trendpublish open",
-    hint: "仅需 Node.js 20.11+，3 条命令自动初始化、后台常驻并打开可视化工作台（默认端口 53683）",
+    hint: "已有 Node.js 20.11+ 环境补充，3 条命令自动初始化、后台常驻并打开可视化工作台（默认端口 53683）",
   },
   {
     id: "docker",
     label: "Docker 单容器",
+    badge: "补充",
     command: "mkdir -p config data && cp .env.example config/.env && docker compose up -d",
     hint: "适合服务器与 NAS 24/7 定时运行，官方多架构镜像（amd64 / arm64）开箱即用",
   },
@@ -421,7 +437,8 @@ const JOURNEY_STEPS = [
   {
     step: "01",
     title: "一条命令启动工作台",
-    detail: "执行 npm install -g @becomeopc/trendpublish 并启动，30 秒打开本地可视化管理界面。",
+    detail:
+      "执行 curl -fsSL https://becomeopc.com/trendpublish/install.sh | sh（或 Homebrew / npm / Docker 补充方式），30 秒打开本地可视化管理界面。",
     href: "/docs/getting-started",
     cta: "看安装步骤",
   },
@@ -491,7 +508,7 @@ const CHANNELS: ChannelPreview[] = [
 ];
 
 export default function Home() {
-  const [installMode, setInstallMode] = useState<InstallMode>("cli");
+  const [installMode, setInstallMode] = useState<InstallMode>("script");
   const [selectedEvidence, setSelectedEvidence] = useState<string>("ev_01");
   const [activeChannel, setActiveChannel] = useState<ChannelKey>("weixin");
   const [channelCategory, setChannelCategory] = useState<ChannelCategory>("all");
@@ -568,7 +585,7 @@ export default function Home() {
                 </Link>
               </div>
 
-              {/* Copyable 3-mode installer */}
+              {/* Copyable multi-mode installer */}
               <div className="max-w-2xl space-y-2 pt-2">
                 <div
                   role="tablist"

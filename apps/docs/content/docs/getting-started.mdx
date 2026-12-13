@@ -6,17 +6,52 @@ description: 从零安装启动 TrendPublish，配好模型与内容源，产出
 这篇教程面向第一次使用 TrendPublish 的创作者，不需要懂后端开发，按顺序走完 **4 个阶段** 就能跑通「**自动查证写作 → 按平台改写排版 → 多渠道一键送达草稿箱**」的完整流程。
 
 <Callout type="info" title="开始前准备">
-  1. 本机安装 **Node.js 20.11+**（或任意一台能跑 Docker 的服务器 / NAS）； 2. 准备至少一个大模型 API
-  Key（支持 **OpenAI 兼容接口** 或 **Google Gemini** 官方免费/付费密钥）； 3.
-  可选：如需自动搜网页或生成封面图，准备搜索（Tavily / Brave）、抓取（Jina Reader /
-  Firecrawl）和生图（MiniMax / 通义万相）密钥。
+  1. 本机运行（macOS / Linux / Windows，一键安装脚本会自动处理 Node.js 环境），或任意一台能跑 Docker
+  的服务器 / NAS； 2. 准备至少一个大模型 API Key（支持 **OpenAI 兼容接口** 或 **Google Gemini**
+  官方免费/付费密钥）； 3. 可选：如需自动搜网页或生成封面图，准备搜索（Tavily / Brave）、抓取（Jina
+  Reader / Firecrawl）和生图（MiniMax / 通义万相）密钥。
 </Callout>
 
 ## 第一步：安装并启动工作台
 
-<Tabs items={["npm CLI 一键启动（最推荐）", "Docker 单容器（服务器 / NAS）", "源码开发模式"]}>
-  <Tab value="npm CLI 一键启动（最推荐）">
-    无需克隆仓库或手动写配置文件，3 条命令直接起服务并打开浏览器工作台：
+<Tabs items={["一行命令安装（主推）", "Homebrew（偏好补充）", "npm CLI（补充）", "Docker 单容器（补充）", "源码开发"]}>
+  <Tab value="一行命令安装（主推）">
+    无需手动安装 Node.js 或配置镜像，自动安装到隔离目录 `~/.trendpublish/app`（无需 `sudo`），自动避开 `better-sqlite3` 编译坑、配置开机自启并打开浏览器工作台：
+
+    ```bash
+    # macOS / Linux
+    curl -fsSL https://becomeopc.com/trendpublish/install.sh | sh
+    ```
+
+    ```powershell
+    # Windows PowerShell
+    irm https://becomeopc.com/trendpublish/install.ps1 | iex
+    ```
+
+    - 数据和配置默认保存在本机 `~/.trendpublish`（`0700` 仅当前用户可读）；
+    - 启动后自动携带本地登录密钥打开工作台（默认地址 `http://127.0.0.1:53683/dashboard/`）；
+    - 需要用 BecomeOPC 托管微信固定 IP Relay 运行 `trendpublish login`；
+    - 常用运维命令：`trendpublish daemon status`、`trendpublish daemon logs`、`trendpublish daemon restart`。
+
+  </Tab>
+  <Tab value="Homebrew（偏好补充）">
+    如果你偏好使用 Homebrew 管理本机命令行工具（macOS / Linux），可直接通过官方 Tap 安装：
+
+    ```bash
+    brew install becomeopc/tap/trendpublish
+    trendpublish init
+    trendpublish daemon start
+    trendpublish open
+    ```
+
+    - 数据和配置默认保存在本机 `~/.trendpublish`（`0700` 仅当前用户可读）；
+    - `trendpublish open` 会自动携带本地登录密钥打开工作台（默认地址 `http://127.0.0.1:53683/dashboard/`）；
+    - 需要开机自启运行 `trendpublish service install`（用户级，无需 sudo）；需要用 BecomeOPC 托管微信固定 IP Relay 运行 `trendpublish login`；
+    - 常用运维命令：`trendpublish daemon status`、`trendpublish daemon logs`、`trendpublish daemon restart`。
+
+  </Tab>
+  <Tab value="npm CLI（补充）">
+    已有 **Node.js 20.11+** 环境时，无需克隆仓库或手动写配置文件，3 条命令直接起服务并打开浏览器工作台：
 
     ```bash
     npm install -g @becomeopc/trendpublish
@@ -31,7 +66,7 @@ description: 从零安装启动 TrendPublish，配好模型与内容源，产出
     - 常用运维命令：`trendpublish daemon status`、`trendpublish daemon logs`、`trendpublish daemon restart`。
 
   </Tab>
-  <Tab value="Docker 单容器（服务器 / NAS）">
+  <Tab value="Docker 单容器（补充）">
     ```bash
     mkdir -p config data && cp .env.example config/.env
     # 编辑 config/.env，将 TRENDPUBLISH_API_KEY 改为高强度随机密钥
@@ -41,7 +76,7 @@ description: 从零安装启动 TrendPublish，配好模型与内容源，产出
     启动后访问 `http://localhost:8000/dashboard/`，用 `.env` 里的 `TRENDPUBLISH_API_KEY` 登录即可。
 
   </Tab>
-  <Tab value="源码开发模式">
+  <Tab value="源码开发">
     需要 Node.js 24+ 与 pnpm 10：
 
     ```bash

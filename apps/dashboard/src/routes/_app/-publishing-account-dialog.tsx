@@ -15,7 +15,11 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { formatBecomeOpcPlan, useBecomeOpcStatus } from "#platform/api/becomeopc.ts";
 import { testChannelAccount } from "#platform/api/channel-accounts.ts";
 import { listConnections } from "#platform/api/connections.ts";
-import { EGO_BROWSER_OFFICIAL_URL, EXTENSION_DIRECT_ZIP_URL } from "#platform/extension-bridge.ts";
+import {
+  EGO_BROWSER_OFFICIAL_URL,
+  EXTENSION_CHROME_STORE_URL,
+  EXTENSION_DIRECT_ZIP_URL,
+} from "#platform/extension-bridge.ts";
 import { Button, buttonVariants } from "#components/ui/button.tsx";
 import { Input } from "#components/ui/input.tsx";
 import { NativeSelect } from "#components/ui/select.tsx";
@@ -555,12 +559,20 @@ export function AccountDialog({
                             前往一键配对扩展
                           </a>
                           <a
+                            href={EXTENSION_CHROME_STORE_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-medium text-[var(--ink)] hover:underline"
+                          >
+                            Chrome 商店安装扩展
+                          </a>
+                          <a
                             href={EXTENSION_DIRECT_ZIP_URL}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="hover:text-[var(--ink)] hover:underline"
                           >
-                            下载扩展 ZIP
+                            离线 ZIP（备选）
                           </a>
                           <a
                             href={EGO_BROWSER_OFFICIAL_URL}

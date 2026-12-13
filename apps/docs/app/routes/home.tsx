@@ -1005,7 +1005,7 @@ export default function Home() {
                     <span>官方浏览器发布伴侣（TrendPublish Companion）</span>
                   </div>
                   <h3 className="text-base font-bold text-fd-foreground">
-                    无需开发环境，下载压缩包加载即可解锁 20 个平台与本地加密多账号隔离
+                    无需开发环境，Chrome Web Store 一键安装即可解锁 20 个平台与本地加密多账号隔离
                   </h3>
                   <p className="text-xs leading-relaxed text-fd-muted-foreground">
                     所有平台登录 Cookie 仅以 AES-GCM-256
@@ -1014,12 +1014,21 @@ export default function Home() {
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Link
-                    to="/docs/browser-extension"
+                  <a
+                    href="https://chromewebstore.google.com/detail/trendpublish-companion/bchjgiadhmnjjhdnifelpbofoenhnkjo"
+                    target="_blank"
+                    rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 rounded-lg bg-fd-primary px-4 py-2 text-xs font-semibold text-fd-primary-foreground transition hover:opacity-90"
                   >
                     <Puzzle className="size-3.5" />
-                    查看 4 步安装与接入教程
+                    Chrome 商店一键安装
+                    <ArrowUpRight className="size-3.5" />
+                  </a>
+                  <Link
+                    to="/docs/browser-extension"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-fd-border bg-fd-background px-4 py-2 text-xs font-semibold text-fd-foreground transition hover:bg-fd-accent"
+                  >
+                    查看安装与接入教程
                   </Link>
                 </div>
               </div>

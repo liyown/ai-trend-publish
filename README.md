@@ -22,7 +22,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
   <a href="package.json"><img src="https://img.shields.io/badge/Node.js-20.11%2B%20%7C%2024%2B-339933.svg" alt="Node.js" /></a>
   <a href="https://www.npmjs.com/package/@becomeopc/trendpublish"><img src="https://img.shields.io/npm/v/@becomeopc/trendpublish.svg?label=%40becomeopc%2Ftrendpublish" alt="npm" /></a>
-  <a href="https://github.com/liyown/ai-trend-publish/releases/latest"><img src="https://img.shields.io/badge/Chrome%20%2F%20Edge-MV3%20Extension-ea580c.svg" alt="Browser Extension" /></a>
+  <a href="https://chromewebstore.google.com/detail/trendpublish-companion/bchjgiadhmnjjhdnifelpbofoenhnkjo"><img src="https://img.shields.io/badge/Chrome%20Web%20Store-MV3%20Extension-ea580c.svg" alt="Chrome Web Store" /></a>
   <a href="https://github.com/liyown/ai-trend-publish/pkgs/container/ai-trend-publish"><img src="https://img.shields.io/badge/Docker-GHCR%20%7C%20Docker%20Hub-2496ED.svg" alt="Docker" /></a>
   <a href="https://twitterapi.io/?ref=0uos0u4v&utm_source=github&utm_medium=readme_sponsor&utm_campaign=ai_trend_publish"><img src="https://img.shields.io/badge/Sponsor-twitterapi.io%20(Prism%20Data%20API)-f59e0b.svg" alt="Sponsor: twitterapi.io" /></a>
 </p>
@@ -186,7 +186,7 @@ curl -X POST http://127.0.0.1:8000/api/connections \
 
 想同步知乎、稀土掘金、小红书、B 站、抖音、微信公众号网页版、Medium 等 20 个平台，**不需要开发环境**，4 步即可接好：
 
-1. **下载并加载扩展**：从 [官方直连扩展包](https://becomeopc.com/trendpublish/downloads/extension.zip) 下载扩展压缩包，解压到一个不会被误删的固定目录 → 打开 Chrome `chrome://extensions/`（或 Edge `edge://extensions/`、Ego Browser 扩展管理）→ 开启右上角「开发者模式」→ 点「加载已解压的扩展程序」选中解压目录，并把图标固定到工具栏。
+1. **安装扩展（推荐商店一键安装）**：直接前往 [Chrome Web Store 安装 TrendPublish Companion](https://chromewebstore.google.com/detail/trendpublish-companion/bchjgiadhmnjjhdnifelpbofoenhnkjo)（Chrome / Ego Browser / Edge 均可一键安装），安装后把图标固定到工具栏。如需离线安装或开发者侧载，可备选下载 [离线扩展包（extension.zip）](https://becomeopc.com/trendpublish/downloads/extension.zip) 解压到固定目录，打开 `chrome://extensions/`（或 Edge `edge://extensions/`、Ego Browser 扩展管理）开启右上角「开发者模式」→ 点「加载已解压的扩展程序」选中解压目录。
 2. **在 Dashboard 创建配对节点**：进入 **设置 → 连接 → 发布扩展与网关** → 新建 **官方浏览器扩展（Chrome / Edge）** → 填写节点名并自定义 16 位以上 `Pairing Token`（配对令牌）。
 3. **侧边栏配对与多账号加密入库**：点击浏览器工具栏的 TrendPublish 图标打开侧边栏 → 在 **设置** 页填入服务地址（一键安装 / Homebrew / npm CLI 默认 `http://127.0.0.1:53683`，Docker/源码默认 `http://127.0.0.1:8000`）与同一个配对令牌 → 测试连接并保存 → 切到 **平台** 页，点 **导入当前**（一键加密导入当前登录态）或 **+ 添加账号**（自动隔离主会话并打开官方登录页扫码，成功后自动入库并还原主会话）。
 4. **一键绑定隔离账号**：回到 Dashboard **发布 → 发布账号 → 新增发布账号**，选择任意扩展平台后，在顶部的「快速绑定浏览器扩展隔离账号」下拉框中直接选中槽位即可绑定。

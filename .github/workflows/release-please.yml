@@ -3,12 +3,12 @@ name: Release Please
 # Maintains an automated Release PR from Conventional Commits on `main`.
 # Merging the Release PR:
 #   1. Bumps root `package.json`, `apps/cli/package.json`, and `CHANGELOG.md`
-#   2. Creates the `vX.Y.Z` tag and GitHub Release
-#   3. Automatically runs the full release pipeline:
-#      - Release tarball & Chrome extension ZIP upload (`release.yml`)
+#   2. Creates the `vX.Y.Z` tag and GitHub Release (notes/tag only; no binary assets)
+#   3. Computes prerelease / platform channel / npm dist-tag in a single place
+#   4. Publishes release artifacts to BecomeOPC Releases via GitHub OIDC (`release.yml`)
+#   5. Only after BecomeOPC Releases succeeds, fans out to downstream channels:
 #      - npm `@becomeopc/trendpublish` OIDC publish (`npm-publish.yml`)
 #      - Multi-arch Docker release tags (`docker-image.yml`)
-#      - Cross-repo notification & edge ZIP verification for `becomeopc.com`
 
 on:
   push:
@@ -16,11 +16,11 @@ on:
       - main
   workflow_dispatch:
 
-permissions:
-  contents: write
-  pull-requests: write
-  packages: write
-  id-token: write
+# GitHub Actions intersects caller job permissions with reusable workflow job
+# permissions. Keep top-level permissions empty and grant least-privilege
+# permissions per job so `release.yml` (BecomeOPC OIDC), `npm-publish.yml`
+# (npm OIDC), and `docker-image.yml` (GHCR) receive only what each needs.
+permissions: {}
 
 concurrency:
   group: release-please
@@ -30,11 +30,16 @@ jobs:
   release-please:
     name: Create Release PR / GitHub Release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
       version: ${{ steps.release.outputs.version }}
-      prerelease: ${{ steps.release.outputs.prerelease }}
+      prerelease: ${{ steps.channel.outputs.prerelease }}
+      platform_channel: ${{ steps.channel.outputs.platform_channel }}
+      npm_dist_tag: ${{ steps.channel.outputs.npm_dist_tag }}
     steps:
       - uses: googleapis/release-please-action@v4
         id: release
@@ -42,76 +47,64 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
-  release-assets:
-    name: Build & Upload Release Assets
+      - name: Resolve release channel and npm dist-tag
+        id: channel
+        if: ${{ steps.release.outputs.release_created == 'true' }}
+        env:
+          IS_PRERELEASE: ${{ steps.release.outputs.prerelease }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$IS_PRERELEASE" = "true" ] || [[ "$RELEASE_VERSION" == *-* ]]; then
+            prerelease="true"
+            platform_channel="next"
+            npm_dist_tag="next"
+          else
+            prerelease="false"
+            platform_channel="stable"
+            npm_dist_tag="latest"
+          fi
+          echo "prerelease=${prerelease}" >> "$GITHUB_OUTPUT"
+          echo "platform_channel=${platform_channel}" >> "$GITHUB_OUTPUT"
+          echo "npm_dist_tag=${npm_dist_tag}" >> "$GITHUB_OUTPUT"
+          echo "Resolved channels for ${RELEASE_VERSION}: prerelease=${prerelease}, platform_channel=${platform_channel}, npm_dist_tag=${npm_dist_tag}"
+
+  release-platform:
+    name: Build & Publish to BecomeOPC Releases
     needs: release-please
     if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/release.yml
     with:
       tag: ${{ needs.release-please.outputs.tag_name }}
+      version: ${{ needs.release-please.outputs.version }}
+      channel: ${{ needs.release-please.outputs.platform_channel }}
     secrets: inherit
 
   npm-publish:
     name: Publish CLI to npm
-    needs: release-please
-    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    needs: [release-please, release-platform]
+    if: ${{ needs.release-please.outputs.release_created == 'true' && needs.release-platform.result == 'success' }}
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/npm-publish.yml
     with:
       tag: ${{ needs.release-please.outputs.tag_name }}
-      dist_tag: ${{ needs.release-please.outputs.prerelease == 'true' && 'next' || 'latest' }}
+      dist_tag: ${{ needs.release-please.outputs.npm_dist_tag }}
     secrets: inherit
 
   docker-release:
     name: Build & Push Docker Release Image
-    needs: release-please
-    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    needs: [release-please, release-platform]
+    if: ${{ needs.release-please.outputs.release_created == 'true' && needs.release-platform.result == 'success' }}
+    permissions:
+      contents: read
+      packages: write
     uses: ./.github/workflows/docker-image.yml
     with:
       tag: ${{ needs.release-please.outputs.tag_name }}
       prerelease: ${{ needs.release-please.outputs.prerelease == 'true' }}
     secrets: inherit
-
-  notify-becomeopc:
-    name: Sync & Verify becomeopc.com
-    needs: [release-please, release-assets, npm-publish]
-    if: ${{ needs.release-please.outputs.release_created == 'true' }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Verify uploaded extension ZIP
-        env:
-          RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
-        run: |
-          set -euo pipefail
-          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/trendpublish-extension-chrome.zip"
-          curl -fsSL -o /tmp/ext.zip "$url"
-          unzip -tq /tmp/ext.zip
-          echo "Verified ${url} ($(wc -c < /tmp/ext.zip) bytes)"
-
-      - name: Dispatch release event to liyown/becomeopc
-        env:
-          BECOMEOPC_SYNC_TOKEN: ${{ secrets.BECOMEOPC_SYNC_TOKEN }}
-          RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
-          RELEASE_VERSION: ${{ needs.release-please.outputs.version }}
-          IS_PRERELEASE: ${{ needs.release-please.outputs.prerelease }}
-        run: |
-          set -euo pipefail
-          dist_tag="latest"
-          if [ "$IS_PRERELEASE" = "true" ]; then
-            dist_tag="next"
-          fi
-          if [ -z "$BECOMEOPC_SYNC_TOKEN" ]; then
-            echo "::notice::BECOMEOPC_SYNC_TOKEN is not configured; skipping cross-repo dispatch. becomeopc.com/trendpublish/downloads/extension.zip still auto-updates via GitHub releases.atom within 30 minutes. See RELEASING.md to enable automated dist-tag sync PRs."
-            exit 0
-          fi
-          curl -fsSL -X POST \
-            -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer ${BECOMEOPC_SYNC_TOKEN}" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/repos/liyown/becomeopc/dispatches" \
-            -d "$(jq -n \
-              --arg tag "$RELEASE_TAG" \
-              --arg version "$RELEASE_VERSION" \
-              --arg dist_tag "$dist_tag" \
-              --argjson prerelease "$([ "$IS_PRERELEASE" = "true" ] && echo true || echo false)" \
-              '{event_type: "trendpublish-released", client_payload: {tag: $tag, version: $version, dist_tag: $dist_tag, prerelease: $prerelease}}')"
-          echo "Dispatched trendpublish-released (${RELEASE_TAG}, dist_tag=${dist_tag}) to liyown/becomeopc."

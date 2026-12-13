@@ -1,31 +1,56 @@
-name: Release Build
+name: Release Platform Publish
+
+# Builds TrendPublish release artifacts (CLI bundle tarball + Chrome/Edge/Ego
+# companion extension ZIP + SHA-256 checksums) and publishes them to BecomeOPC
+# Releases (`https://becomeopc.com/api/v1/releases`) via keyless GitHub OIDC.
+#
+# GitHub Release asset uploads are intentionally disabled; release-please still
+# creates the Git tag and GitHub Release entry (CHANGELOG notes) as archival
+# metadata, while BecomeOPC Releases is the single source of truth for binaries.
 
 on:
-  release:
-    types: [created]
   workflow_call:
     inputs:
       tag:
-        description: Release tag to upload assets to (e.g. v4.0.0-beta.4)
+        description: Release tag created by release-please (e.g. v4.0.0-beta.4)
+        required: true
+        type: string
+      version:
+        description: Semantic version without leading v (e.g. 4.0.0-beta.4)
+        required: false
+        default: ""
+        type: string
+      channel:
+        description: BecomeOPC Releases channel (next or stable)
         required: true
         type: string
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to upload assets to (optional)
+        description: Existing release tag to build and publish (e.g. v4.0.0-beta.4)
+        required: true
+        type: string
+      channel:
+        description: BecomeOPC Releases channel (next or stable; leave empty to derive from version)
         required: false
         default: ""
         type: string
 
 permissions:
-  contents: write
+  contents: read
+  id-token: write
+
+concurrency:
+  group: release-platform-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build and Upload Release Assets
+  publish:
+    name: Build and Publish to BecomeOPC Releases
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
+      id-token: write
 
     steps:
       - name: Checkout code
@@ -45,61 +70,96 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Verify
+      - name: Verify workspace
         run: pnpm run verify
+
+      - name: Build CLI bundle
+        run: pnpm --filter @becomeopc/trendpublish build
 
       - name: Package browser extension zip
         run: pnpm run zip:extension
 
-      - name: Resolve release tag
+      - name: Resolve release metadata
         id: meta
         env:
           INPUT_TAG: ${{ inputs.tag }}
-          EVENT_TAG: ${{ github.event.release.tag_name }}
-        run: |
-          version="${INPUT_TAG:-${EVENT_TAG:-$GITHUB_REF_NAME}}"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      - name: Build release bundle
-        env:
-          VERSION: ${{ steps.meta.outputs.version }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
         run: |
           set -euo pipefail
-          mkdir -p "dist/release/trendpublish-${VERSION}"
-          cp -R \
-            package.json \
-            pnpm-lock.yaml \
-            pnpm-workspace.yaml \
-            .env.example \
-            Dockerfile \
-            docker-compose.yml \
-            docker-compose.relay.yml \
-            README.md \
-            CHANGELOG.md \
-            apps \
-            dist/dashboard \
-            packages \
-            scripts \
-            tsconfig.json \
-            vitest.config.ts \
-            "dist/release/trendpublish-${VERSION}/"
-          tar -C dist/release -czf "dist/trendpublish-${VERSION}.tar.gz" "trendpublish-${VERSION}"
-          sha256sum "dist/trendpublish-${VERSION}.tar.gz" > "dist/trendpublish-${VERSION}.tar.gz.sha256"
-          EXT_ZIP=$(ls apps/extension/.output/*-chrome.zip | head -n 1)
-          cp "$EXT_ZIP" "dist/trendpublish-extension-${VERSION}-chrome.zip"
-          sha256sum "dist/trendpublish-extension-${VERSION}-chrome.zip" > "dist/trendpublish-extension-${VERSION}-chrome.zip.sha256"
-          cp "$EXT_ZIP" "dist/trendpublish-extension-chrome.zip"
-          sha256sum "dist/trendpublish-extension-chrome.zip" > "dist/trendpublish-extension-chrome.zip.sha256"
+          tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          version="${INPUT_VERSION:-${tag#v}}"
+          version="${version#v}"
+          if [ -z "$version" ]; then
+            echo "Unable to resolve release version from tag '${tag}'" >&2
+            exit 1
+          fi
 
-      - name: Upload Release Assets
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.meta.outputs.version }}
+          channel="${INPUT_CHANNEL}"
+          if [ -z "$channel" ]; then
+            if [[ "$version" == *-* ]]; then
+              channel="next"
+            else
+              channel="stable"
+            fi
+          fi
+          if [ "$channel" != "next" ] && [ "$channel" != "stable" ]; then
+            echo "Unsupported BecomeOPC release channel '${channel}' (expected 'next' or 'stable')" >&2
+            exit 1
+          fi
+
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "channel=${channel}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release metadata: tag=${tag}, version=${version}, channel=${channel}"
+
+      - name: Package release artifacts
         run: |
           set -euo pipefail
-          gh release upload "$VERSION" "dist/trendpublish-${VERSION}.tar.gz" --clobber
-          gh release upload "$VERSION" "dist/trendpublish-${VERSION}.tar.gz.sha256" --clobber
-          gh release upload "$VERSION" "dist/trendpublish-extension-${VERSION}-chrome.zip" --clobber
-          gh release upload "$VERSION" "dist/trendpublish-extension-${VERSION}-chrome.zip.sha256" --clobber
-          gh release upload "$VERSION" "dist/trendpublish-extension-chrome.zip" --clobber
-          gh release upload "$VERSION" "dist/trendpublish-extension-chrome.zip.sha256" --clobber
+          out_dir="dist/release-artifacts"
+          rm -rf "$out_dir"
+          mkdir -p "$out_dir"
+
+          (
+            cd apps/cli
+            npm pack --pack-destination "../../${out_dir}"
+          )
+          packed_tgz="$(find "$out_dir" -maxdepth 1 -name '*.tgz' | head -n 1)"
+          if [ -z "$packed_tgz" ] || [ ! -f "$packed_tgz" ]; then
+            echo "Failed to locate packed CLI bundle tarball" >&2
+            exit 1
+          fi
+          mv "$packed_tgz" "${out_dir}/trendpublish-bundle.tar.gz"
+          tar -tzf "${out_dir}/trendpublish-bundle.tar.gz" >/dev/null
+
+          ext_zip="$(find apps/extension/.output -maxdepth 1 -name '*-chrome.zip' | head -n 1)"
+          if [ -z "$ext_zip" ] || [ ! -f "$ext_zip" ]; then
+            echo "Failed to locate built Chrome extension zip" >&2
+            exit 1
+          fi
+          cp "$ext_zip" "${out_dir}/trendpublish-extension-chrome.zip"
+          unzip -tq "${out_dir}/trendpublish-extension-chrome.zip"
+
+          (
+            cd "$out_dir"
+            sha256sum trendpublish-bundle.tar.gz > trendpublish-bundle.tar.gz.sha256
+            sha256sum trendpublish-extension-chrome.zip > trendpublish-extension-chrome.zip.sha256
+            ls -lh
+            cat trendpublish-bundle.tar.gz.sha256 trendpublish-extension-chrome.zip.sha256
+          )
+
+      - name: Publish artifacts to BecomeOPC Releases (OIDC)
+        env:
+          BECOMEOPC_API_BASE: ${{ vars.BECOMEOPC_API_BASE || 'https://becomeopc.com' }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          CHANNEL: ${{ steps.meta.outputs.channel }}
+        run: |
+          set -euo pipefail
+          node scripts/publish-release.mjs \
+            --api-base "$BECOMEOPC_API_BASE" \
+            --product trendpublish \
+            --version "$VERSION" \
+            --channel "$CHANNEL" \
+            --source-dir dist/release-artifacts \
+            --latest-files "trendpublish-extension-chrome.zip,trendpublish-extension-chrome.zip.sha256,trendpublish-bundle.tar.gz,trendpublish-bundle.tar.gz.sha256" \
+            --promote

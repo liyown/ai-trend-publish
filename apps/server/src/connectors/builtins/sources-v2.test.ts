@@ -177,7 +177,7 @@ describe("Data Sources v2 search & feed connectors", () => {
                 name: "博查中文 AI 搜索评测",
                 url: "https://example.cn/bocha-review",
                 summary: "面向中文资讯的高召回语义搜索",
-                datePublished: "2026-12-04T02:00:00Z",
+                datePublished: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
               },
             ],
           },

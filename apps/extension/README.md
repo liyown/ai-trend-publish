@@ -42,7 +42,7 @@ pnpm --filter @trendpublish/extension build:firefox
 
 ### 方式一：直接下载预打包扩展（推荐，无需开发环境）
 
-1. 从 [GitHub Releases](https://github.com/liyown/ai-trend-publish/releases/latest) 下载 `trendpublish-extension-*-chrome.zip` 并解压到本地固定目录；
+1. 直接下载 [官方扩展压缩包（trendpublish-extension-chrome.zip）](https://becomeopc.com/trendpublish/downloads/extension.zip) 并解压到本地固定目录；
 2. 打开 Chrome 的 `chrome://extensions/`（或 Edge 的 `edge://extensions/`），开启右上角「开发者模式」；
 3. 点击「加载已解压的扩展程序」，选择刚才解压出来的目录（内含 `manifest.json`），并将插件图标固定到工具栏；
 4. 在 TrendPublish Dashboard 的 **设置 → 连接 → 发布扩展与网关** 新建「官方浏览器扩展（Chrome / Edge）」连接，设置节点名与高强度配对令牌（Pairing Token）；

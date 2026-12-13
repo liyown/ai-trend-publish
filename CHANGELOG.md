@@ -1,5 +1,18 @@
 # 更新日志
 
+## [4.0.0-beta.6](https://github.com/liyown/ai-trend-publish/compare/ai-trend-publish-v4.0.0-beta.5...ai-trend-publish-v4.0.0-beta.6) (2026-12-13)
+
+
+### Features
+
+* **publishing:** add WeChat default cover fallback, channel support tiers, and 4-step onboarding ([#97](https://github.com/liyown/ai-trend-publish/issues/97)) ([40d4f8a](https://github.com/liyown/ai-trend-publish/commit/40d4f8ae9452c55609dc8482d0f8929a64ef9f73))
+
+
+### Bug Fixes
+
+* **connectors:** retry truncated reasoning-only responses in connection probe ([#87](https://github.com/liyown/ai-trend-publish/issues/87)) ([a622190](https://github.com/liyown/ai-trend-publish/commit/a6221900f1d80f315117f3047df1247d5f02df6b))
+* **relay:** reset yearly subscription fair-use quota monthly (1,000 issues/month) ([#92](https://github.com/liyown/ai-trend-publish/issues/92)) ([7c3d80a](https://github.com/liyown/ai-trend-publish/commit/7c3d80a6119db8b118840421c5ae5f6d0ab3bb3d))
+
 ## [4.0.0-beta.5](https://github.com/liyown/ai-trend-publish/compare/ai-trend-publish-v4.0.0-beta.4...ai-trend-publish-v4.0.0-beta.5) (2026-12-13)
 
 

@@ -33,6 +33,16 @@ on:
         required: false
         default: true
         type: boolean
+      retag_source:
+        description: "Retag-only mode: existing source tag to alias (e.g. next or v4.0.0-beta.5) without rebuilding"
+        required: false
+        default: ""
+        type: string
+      retag_targets:
+        description: "Retag-only mode: comma-separated destination tags (e.g. latest,v4.0.0-beta.5,4.0.0-beta.5)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -41,7 +51,7 @@ permissions:
 jobs:
   docker:
     name: Build and Push Docker Image
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && (github.event_name != 'workflow_dispatch' || inputs.retag_source == '') }}
     runs-on: ubuntu-latest
 
     steps:
@@ -75,9 +85,16 @@ jobs:
 
           tag_names=()
           if [ -n "$release_tag" ]; then
-            clean="${release_tag#v}"
-            tag_names+=("$release_tag" "$clean")
-            if [ "$is_prerelease" = "true" ] || echo "$clean" | grep -q "-"; then
+            # Normalize both `v4.0.0` and release-please component tags like `ai-trend-publish-v4.0.0`
+            # so hyphens in the package prefix never trigger prerelease classification.
+            if [[ "$release_tag" =~ ^(.+-)?v?([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
+              clean="${BASH_REMATCH[2]}"
+            else
+              echo "Unsupported release tag format: '${release_tag}'" >&2
+              exit 1
+            fi
+            tag_names+=("v${clean}" "$clean")
+            if [ "$is_prerelease" = "true" ] || [[ "$clean" == *-* ]]; then
               tag_names+=("next")
             else
               major="${clean%%.*}"
@@ -139,3 +156,70 @@ jobs:
           tags: ${{ steps.resolve.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  retag:
+    name: Retag Existing Multi-Arch Docker Image
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.retag_source != '' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Retag multi-arch manifests in GHCR and Docker Hub
+        env:
+          RETAG_SOURCE: ${{ inputs.retag_source }}
+          RETAG_TARGETS: ${{ inputs.retag_targets }}
+        run: |
+          set -euo pipefail
+          tag_re='^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$'
+          if ! [[ "$RETAG_SOURCE" =~ $tag_re ]]; then
+            echo "Invalid retag_source tag: '${RETAG_SOURCE}'" >&2
+            exit 1
+          fi
+          if [ -z "$RETAG_TARGETS" ]; then
+            echo "retag_targets is required when retag_source is set" >&2
+            exit 1
+          fi
+
+          IFS=',' read -r -a raw_targets <<< "$RETAG_TARGETS"
+          targets=()
+          for t in "${raw_targets[@]}"; do
+            t="${t// /}"
+            [ -z "$t" ] && continue
+            if ! [[ "$t" =~ $tag_re ]]; then
+              echo "Invalid destination tag: '${t}'" >&2
+              exit 1
+            fi
+            targets+=("$t")
+          done
+          if [ "${#targets[@]}" -eq 0 ]; then
+            echo "No valid destination tags provided in retag_targets" >&2
+            exit 1
+          fi
+
+          for img in ghcr.io/liyown/ai-trend-publish docker.io/liuyaowen0925/ai-trend-publish; do
+            args=()
+            for t in "${targets[@]}"; do
+              args+=(-t "${img}:${t}")
+            done
+            echo "Retagging ${img}:${RETAG_SOURCE} -> ${targets[*]}"
+            docker buildx imagetools create "${args[@]}" "${img}:${RETAG_SOURCE}"
+            for t in "${targets[@]}"; do
+              docker buildx imagetools inspect "${img}:${t}" | head -n 5
+            done
+          done

@@ -1,5 +1,6 @@
 {
   "ignorePatterns": [
+    "CHANGELOG.md",
     "dist/**",
     "apps/dashboard/src/routeTree.gen.ts",
     "apps/docs/.source/**",

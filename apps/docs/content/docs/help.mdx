@@ -57,7 +57,7 @@ description: 启动失败、401 鉴权、浏览器插件配对与防串号拦截
   </Accordion>
 
 <Accordion title="浏览器扩展配对失败、显示离线，或提示 ACCOUNT_MISMATCH 防串号拦截">
-  - **测试连接报 401 / 无法连接**：确认服务地址端口正确（npm CLI 默认
+  - **测试连接报 401 / 无法连接**：确认服务地址端口正确（一键脚本 / Homebrew / npm CLI 默认
   `http://127.0.0.1:53683`，Docker/源码默认 `http://127.0.0.1:8000`，末尾不带
   `/dashboard`），且填写的是该扩展节点专属的 **Pairing Token**（不是全局 `TRENDPUBLISH_API_KEY`）；
   - **提示 `ACCOUNT_MISMATCH`**：说明扩展恢复隔离槽位后检测到实时 `platformUserId`

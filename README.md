@@ -76,7 +76,7 @@ TrendPublish 采用 **「官方 API 优先 + 官方浏览器插件补齐」** �
 
 ### 第一步：启动 TrendPublish 工作台
 
-#### 方式一：一行命令安装（最推荐，自动处理 Node 22 与国内镜像）
+#### 方式一：一行命令安装（主推，自动处理 Node 22 与国内镜像）
 
 无需手动安装 Node.js 或配置镜像，自动安装到隔离目录 `~/.trendpublish/app`（无需 `sudo`），自动避开 `better-sqlite3` 编译坑、配置开机自启并打开工作台：
 
@@ -90,7 +90,17 @@ curl -fsSL https://becomeopc.com/trendpublish/install.sh | sh
 irm https://becomeopc.com/trendpublish/install.ps1 | iex
 ```
 
-#### 方式二：npm CLI（已有 Node.js 20.11+ 环境）
+#### 方式二：Homebrew（偏好补充，macOS / Linux）
+
+如果你偏好用 Homebrew 管理本机命令行工具，可直接通过官方 Tap 安装：
+
+```bash
+brew install becomeopc/tap/trendpublish
+trendpublish init && trendpublish daemon start
+trendpublish open
+```
+
+#### 方式三：npm CLI（补充，已有 Node.js 20.11+ 环境）
 
 仅需 **Node.js 20.11+**，无需克隆仓库或手写 `.env`：
 
@@ -100,12 +110,12 @@ trendpublish init && trendpublish daemon start
 trendpublish open
 ```
 
-执行后自动初始化 `~/.trendpublish`、在后台常驻运行并自动打开浏览器工作台（默认 `http://127.0.0.1:53683/dashboard/`）：
+Homebrew 与 npm CLI 安装后都会自动初始化 `~/.trendpublish`、在后台常驻运行并自动打开浏览器工作台（默认 `http://127.0.0.1:53683/dashboard/`）：
 
 - 需要使用 BecomeOPC 托管微信公众号 Relay：运行 `trendpublish login`；
 - 需要开机自启：运行 `trendpublish service install`（用户级，无需 sudo；macOS 写入 `launchd` LaunchAgent，Linux 写入 `systemd` 用户单元）。
 
-#### 方式三：Docker 单容器（服务器 / NAS 24/7 运行）
+#### 方式四：Docker 单容器（补充，服务器 / NAS 24/7 运行）
 
 ```bash
 mkdir -p config data && cp .env.example config/.env
@@ -115,7 +125,7 @@ docker compose up -d
 
 打开 `http://localhost:8000/dashboard/` 即可进入工作台。官方多架构镜像（`linux/amd64`、`linux/arm64`）同步发布于 `ghcr.io/liyown/ai-trend-publish:latest` 与 `docker.io/liuyaowen0925/ai-trend-publish:latest`。
 
-#### 方式四：源码开发
+#### 方式五：源码开发
 
 需要 **Node.js 24+** 与 **pnpm 10**：
 
@@ -178,7 +188,7 @@ curl -X POST http://127.0.0.1:8000/api/connections \
 
 1. **下载并加载扩展**：从 [官方直连扩展包](https://becomeopc.com/trendpublish/downloads/extension.zip) 下载扩展压缩包，解压到一个不会被误删的固定目录 → 打开 Chrome `chrome://extensions/`（或 Edge `edge://extensions/`、Ego Browser 扩展管理）→ 开启右上角「开发者模式」→ 点「加载已解压的扩展程序」选中解压目录，并把图标固定到工具栏。
 2. **在 Dashboard 创建配对节点**：进入 **设置 → 连接 → 发布扩展与网关** → 新建 **官方浏览器扩展（Chrome / Edge）** → 填写节点名并自定义 16 位以上 `Pairing Token`（配对令牌）。
-3. **侧边栏配对与多账号加密入库**：点击浏览器工具栏的 TrendPublish 图标打开侧边栏 → 在 **设置** 页填入服务地址（npm CLI 默认 `http://127.0.0.1:53683`，Docker/源码默认 `http://127.0.0.1:8000`）与同一个配对令牌 → 测试连接并保存 → 切到 **平台** 页，点 **导入当前**（一键加密导入当前登录态）或 **+ 添加账号**（自动隔离主会话并打开官方登录页扫码，成功后自动入库并还原主会话）。
+3. **侧边栏配对与多账号加密入库**：点击浏览器工具栏的 TrendPublish 图标打开侧边栏 → 在 **设置** 页填入服务地址（一键安装 / Homebrew / npm CLI 默认 `http://127.0.0.1:53683`，Docker/源码默认 `http://127.0.0.1:8000`）与同一个配对令牌 → 测试连接并保存 → 切到 **平台** 页，点 **导入当前**（一键加密导入当前登录态）或 **+ 添加账号**（自动隔离主会话并打开官方登录页扫码，成功后自动入库并还原主会话）。
 4. **一键绑定隔离账号**：回到 Dashboard **发布 → 发布账号 → 新增发布账号**，选择任意扩展平台后，在顶部的「快速绑定浏览器扩展隔离账号」下拉框中直接选中槽位即可绑定。
 
 > **安全机制、Ego Browser 推荐与双向采集**：Cookie 仅以 WebCrypto AES-GCM-256 加密保存在你的本机 `chrome.storage.local`，绝不上传服务端；每次同步前强制校验实时 `platformUserId` 防串号并在结束后自动还原主会话。高风控平台（小红书 / 抖音 / 视频号 / 头条号）矩阵运营推荐配合 **[Ego Browser](https://lite.ego.app/)**（独立工作区与指纹环境隔离，天然契合 AI 内容工作流）或多 Chrome Profile + 多配对节点使用。同时扩展侧边栏内置 **一键网页剪藏（存入数据源或知识库）** 与 **登录态网页反向采集**。完整图文与排错见 [浏览器插件完整教程](https://becomeopc.com/trendpublish/zh/docs/browser-extension)。

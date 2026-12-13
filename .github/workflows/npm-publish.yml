@@ -25,6 +25,11 @@ on:
         required: false
         default: ""
         type: string
+      retag_version:
+        description: "Retag-only mode: existing published version to point dist_tag to (e.g. 4.0.0-beta.5)"
+        required: false
+        default: ""
+        type: string
 
 concurrency:
   group: npm-publish
@@ -33,6 +38,7 @@ concurrency:
 jobs:
   publish:
     name: Build & Publish @becomeopc/trendpublish
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.retag_version == '' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -84,3 +90,40 @@ jobs:
           fi
           echo "Publishing @becomeopc/trendpublish@${PKG_VERSION} with tag '${TAG}'..."
           npm publish --ignore-scripts --provenance --access public --tag "$TAG"
+
+  dist-tag:
+    name: Update npm dist-tag for @becomeopc/trendpublish
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.retag_version != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Ensure npm >= 11.5.1 for Trusted Publishing (OIDC)
+        run: |
+          npm install -g npm@latest
+          npm --version
+
+      - name: Update npm dist-tag via Trusted Publishing
+        env:
+          RETAG_VERSION: ${{ inputs.retag_version }}
+          INPUT_DIST_TAG: ${{ inputs.dist_tag }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$RETAG_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid semver version: '${RETAG_VERSION}'" >&2
+            exit 1
+          fi
+          if [ "$INPUT_DIST_TAG" != "latest" ] && [ "$INPUT_DIST_TAG" != "next" ]; then
+            echo "dist_tag must be 'latest' or 'next' (got '${INPUT_DIST_TAG}')" >&2
+            exit 1
+          fi
+          echo "Pointing @becomeopc/trendpublish dist-tag '${INPUT_DIST_TAG}' -> ${RETAG_VERSION}..."
+          npm dist-tag add "@becomeopc/trendpublish@${RETAG_VERSION}" "${INPUT_DIST_TAG}"
+          npm view @becomeopc/trendpublish dist-tags

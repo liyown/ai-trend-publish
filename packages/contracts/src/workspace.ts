@@ -4,6 +4,7 @@ import type { JobRecord, RunRecord } from "./execution.ts";
 import type { JsonValue } from "./json.ts";
 import type {
   ChannelGroup,
+  ChannelSupportTier,
   ChannelTransport,
   PublicationBatchResult,
   PublicationLayoutSelection,
@@ -509,6 +510,7 @@ export interface ChannelDefinition {
   description: string;
   group?: ChannelGroup;
   transports?: ChannelTransport[];
+  tier?: ChannelSupportTier;
   connectorIds: string[];
   defaultPublicationType: string;
 }

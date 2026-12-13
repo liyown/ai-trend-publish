@@ -169,7 +169,7 @@ export function createTemplateAssetTool(
       return { alt: value.alt ?? null, aspectRatio: value.aspectRatio ?? "1:1" };
     },
     async execute(value, context) {
-      const connection = await connectionFor("image", ["openai-compatible"]);
+      const connection = await connectionFor("image", ["minimax", "dashscope"]);
       if (!connection) throw new Error("没有可用的图片生成连接");
       const image = await connectors.get(connection.id, ImageCapability);
       const asset = await createWeixinGeneratedAsset({

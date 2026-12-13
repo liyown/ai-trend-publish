@@ -522,6 +522,147 @@ test("weixin refuses to upload asset bytes that do not match the package checksu
   expect(calls.draft).toBe(0);
 });
 
+test("weixin publishes with built-in default cover fallback when no image connector is configured", async () => {
+  expect(
+    WEIXIN_ARTICLE_PROFILE.definition.publisherTools?.find((tool) => tool.id === "cover-image")
+      ?.required,
+  ).toBe(false);
+
+  const objects = new MemoryObjectStorage();
+  const uploadedCovers: Uint8Array[] = [];
+  let drafts = 0;
+  const weixinClient: WeixinClient = {
+    async check() {
+      return "ok";
+    },
+    async uploadCover(asset) {
+      uploadedCovers.push(asset.bytes);
+      expect(asset.mimeType).toBe("image/jpeg");
+      const meta = await sharp(asset.bytes).metadata();
+      expect(meta.format).toBe("jpeg");
+      expect(meta.width).toBe(900);
+      expect(meta.height).toBe(383);
+      return "fallback-cover-media";
+    },
+    async uploadContentImage() {
+      return "https://weixin.example/unused.jpg";
+    },
+    async createDraft(input) {
+      drafts += 1;
+      expect(input.coverMediaId).toBe("fallback-cover-media");
+      return { mediaId: "draft-with-default-cover" };
+    },
+  };
+
+  const adapter = new WeixinChannelAdapter({
+    resolveClient: async () => weixinClient,
+    assetLoader: new FetchPublicationAssetLoader({ objects }),
+    objectStorage: objects,
+  });
+  const channels = new ChannelRegistry([
+    {
+      definition: WEIXIN_CHANNEL_DEFINITION,
+      profiles: [WEIXIN_ARTICLE_PROFILE],
+      adapters: [adapter],
+    },
+  ]);
+
+  const { checksum: _unused, ...rawPkg } = contentPackageWithoutAssets();
+  const sealedPackage: ContentPackage = {
+    ...rawPkg,
+    checksum: await computeContentPackageChecksum(rawPkg),
+  };
+
+  const runner = new PublicationRunner(channels, {
+    now: fixedNow,
+    resolveModel: async () => ({
+      async complete(input) {
+        const userPayload = JSON.parse(
+          input.messages.find((msg) => msg.role === "user")?.content ?? "{}",
+        ) as { assets?: Array<{ id: string; defaultCover?: boolean }> };
+        // Default cover is eagerly exposed in assets when no image connector is bound.
+        const defaultCover = userPayload.assets?.find((asset) => asset.defaultCover);
+        expect(defaultCover?.id).toMatch(/^default-cover-[a-f0-9]{16}$/);
+
+        // Even if the model calls create_cover_asset without an image connector, it resolves to the same fallback.
+        const coverObs = input.messages.find(
+          (msg) => msg.role === "tool" && msg.toolCallId === "fallback-cover",
+        );
+        if (!coverObs) {
+          return {
+            content: "",
+            toolCalls: [
+              {
+                id: "fallback-cover",
+                name: "create_cover_asset",
+                arguments: JSON.stringify({ prompt: "简约编辑封面", alt: "默认封面" }),
+              },
+            ],
+          };
+        }
+        const coverResult = JSON.parse(coverObs.content ?? "{}") as {
+          result?: { assetId?: string };
+        };
+        expect(coverResult.result?.assetId).toBe(defaultCover?.id);
+
+        const renderObs = input.messages.find(
+          (msg) => msg.role === "tool" && msg.toolCallId === "checkpoint-html",
+        );
+        if (!renderObs) {
+          return {
+            content: "",
+            toolCalls: [
+              {
+                id: "checkpoint-html",
+                name: "checkpoint_weixin_html",
+                arguments: JSON.stringify({ contentHtml: "<section><p>正文</p></section>" }),
+              },
+            ],
+          };
+        }
+        const renderResult = JSON.parse(renderObs.content ?? "{}") as {
+          result?: { renderId?: string };
+        };
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: "submit-weixin",
+              name: "submit_weixin_article",
+              arguments: JSON.stringify({
+                title: "无生图 Key 发文测试",
+                digest: "使用内置默认封面自动兜底",
+                renderId: renderResult.result?.renderId,
+                coverAssetId: defaultCover?.id,
+              }),
+            },
+          ],
+        };
+      },
+    }),
+    resolveImage: async () => undefined,
+  });
+
+  const batch = await runner.publish(
+    {
+      contentPackage: sealedPackage,
+      accounts: [channelAccount()],
+      destinations: [publicationDestination()],
+    },
+    new TaskRunner(new MemoryTaskStore()).forJob("publish-default-cover"),
+  );
+
+  expect(batch.status).toBe("succeeded");
+  expect(uploadedCovers).toHaveLength(1);
+  expect(drafts).toBe(1);
+  const preparedAssets = batch.destinations[0]?.prepared?.assets ?? [];
+  expect(preparedAssets).toHaveLength(1);
+  expect(preparedAssets[0]?.metadata).toMatchObject({
+    generatedBy: "default-cover-fallback",
+    fallback: true,
+  });
+});
+
 function adapterWithClient(weixin: WeixinClient): WeixinChannelAdapter {
   return new WeixinChannelAdapter({
     resolveClient: async () => weixin,

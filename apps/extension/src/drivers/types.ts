@@ -35,6 +35,7 @@ export interface PlatformMeta {
   category: PlatformCategory;
   engine: DriverEngine;
   engineLabel: string;
+  tier?: "stable" | "experimental";
   loginUrl: string;
   draftBoxUrl: string;
   editorUrl: string;

@@ -379,10 +379,17 @@ export function AccountDialog({
                     {workspace?.channelDefinitions.map((item) => (
                       <option key={item.id} value={item.id}>
                         {item.name}
+                        {item.tier === "experimental" ? "（实验性）" : ""}
                       </option>
                     ))}
                   </NativeSelect>
                 </FormField>
+                {channel?.tier === "experimental" ? (
+                  <p className="rounded-[var(--radius-sm)] border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs leading-5 text-[var(--warning)]">
+                    「{channel.name}
+                    」当前为实验性渠道（通用浏览器编辑器选择器注入），目标平台改版时可能临时失效，建议始终保持「草稿优先」并人工验收。
+                  </p>
+                ) : null}
                 <FormField label="状态">
                   <SwitchLabel
                     className="min-h-10"

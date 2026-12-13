@@ -8,6 +8,7 @@ import type {
 import {
   ChannelGroup,
   ChannelId,
+  ChannelSupportTier,
   ChannelTransport,
   PublicationTargetStatus,
   type ChannelDefinition,
@@ -45,6 +46,7 @@ export const WEBHOOK_CHANNEL_DEFINITION: ChannelDefinition = {
   description: "向自建站点、n8n、Make 或自定义 HTTP 端点推送标准化内容包。",
   group: ChannelGroup.Gateway,
   transports: [ChannelTransport.Api],
+  tier: ChannelSupportTier.Stable,
   connectorIds: [ChannelId.Webhook],
   defaultPublicationType: "article",
 };
@@ -151,6 +153,7 @@ export const GITHUB_MARKDOWN_CHANNEL_DEFINITION: ChannelDefinition = {
     "向 GitHub 仓库提交带 Frontmatter 的 Markdown 与静态图片（适配 Astro / Hugo / VitePress）。",
   group: ChannelGroup.Blog,
   transports: [ChannelTransport.Api],
+  tier: ChannelSupportTier.Stable,
   connectorIds: [ChannelId.GitHubMarkdown],
   defaultPublicationType: "article",
 };
@@ -386,6 +389,7 @@ export const GHOST_CHANNEL_DEFINITION: ChannelDefinition = {
   description: "通过 Ghost Admin API 创建独立博客文章与 Newsletter。",
   group: ChannelGroup.Blog,
   transports: [ChannelTransport.Api],
+  tier: ChannelSupportTier.Stable,
   connectorIds: [ChannelId.Ghost],
   defaultPublicationType: "article",
 };
@@ -521,6 +525,7 @@ export const WORDPRESS_CHANNEL_DEFINITION: ChannelDefinition = {
   description: "通过 WordPress REST API 上传媒体并发布博客文章。",
   group: ChannelGroup.Blog,
   transports: [ChannelTransport.Api],
+  tier: ChannelSupportTier.Stable,
   connectorIds: [ChannelId.WordPress],
   defaultPublicationType: "article",
 };

@@ -285,7 +285,7 @@ export async function createLocalApplicationRuntime(
         const connectionId = account.publisher?.toolConnectionIds.find((id) =>
           available.some((connection) => connection.id === id),
         );
-        if (!connectionId) throw new Error("发布账号未配置可用的图片生成连接");
+        if (!connectionId) return undefined;
         try {
           return await connectors.get(connectionId, ImageCapability);
         } catch (error) {

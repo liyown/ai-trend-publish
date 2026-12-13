@@ -113,6 +113,11 @@ export function PublishingPage({
               status={account.enabled ? "ready" : "disabled"}
               meta={
                 <span className="flex flex-wrap gap-1">
+                  {channel?.tier === "experimental" ? (
+                    <Badge tone="warning">实验性</Badge>
+                  ) : (
+                    <Badge tone="success">稳定</Badge>
+                  )}
                   {profiles?.map((profile) => (
                     <Badge key={profile.type}>{profile.name}</Badge>
                   ))}

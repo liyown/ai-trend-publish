@@ -164,18 +164,19 @@ description: 通过 Chrome Web Store 一键安装 Chrome / Ego / Edge MV3 插件
 
 当扩展检测到小红书、抖音图文、微信视频号或头条号在同一浏览器内配置了超过 1 个槽位时，界面会自动展示温和提醒，建议矩阵规模扩大后改用多 Chrome Profile 物理隔离。
 
-## 支持的 20 个扩展平台清单
+## 支持的 20 个扩展平台清单（8 稳定专用驱动 + 12 实验性通用注入）
 
-| 分类                       | 平台                                                                                                                   | 执行引擎                            | 特点说明                                                           |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------ |
-| **内容大站（Web API）**    | 知乎专栏 (`zhihu`)、哔哩哔哩专栏 (`bilibili`)                                                                          | Web API 直写（MV3 DNR 同源 Header） | 自动转存配图并直写草稿箱，无需打开编辑器页面                       |
-| **内容大站（编辑器注入）** | 小红书 (`xiaohongshu`)、抖音图文 (`douyin`)                                                                            | 创作者编辑器注入                    | 自动适配短标题、话题标签与多图上传（高风控平台）                   |
-| **内容大站（编辑器注入）** | 微信公众号网页版 (`weixin-web`)、今日头条 (`toutiao`)、微博头条文章 (`weibo`)、百家号 (`baijiahao`)、搜狐号 (`sohu`)   | 创作者编辑器注入                    | 公众号网页版免 AppSecret 与 IP 白名单，直接扫码进草稿箱            |
-| **技术社区（Web API）**    | 稀土掘金 (`juejin`)、简书 (`jianshu`)、博客园 (`cnblogs`)                                                              | Web API 直写（MV3 DNR 同源 Header） | 原生写入 Markdown 草稿，稳定高速                                   |
-| **技术社区（编辑器注入）** | CSDN (`csdn`)、思否 SegmentFault (`segmentfault`)、开源中国 (`oschina`)                                                | Markdown 编辑器注入                 | 自动注入标准 Markdown 并触发保存草稿                               |
-| **垂类与海外**             | 豆瓣日记 (`douban`)、雪球专栏 (`xueqiu`)、微信视频号图文 (`weixin-channels`)、Medium (`medium`)、Substack (`substack`) | 创作者 / 海外编辑器注入             | Medium 绕过已关闭的 Integration Token，Substack 直接同步富文本草稿 |
+| 支持级别   | 分类                       | 平台                                                                                                          | 执行引擎                            | 特点说明                                                           |
+| ---------- | -------------------------- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------ |
+| **稳定**   | **内容大站（专用驱动）**   | 知乎专栏 (`zhihu`)、哔哩哔哩专栏 (`bilibili`)                                                                 | 专用 Web API 直写（MV3 DNR 同源头） | 自动转存配图并直写草稿箱，无需打开编辑器页面                       |
+| **稳定**   | **内容大站（专用驱动）**   | 小红书 (`xiaohongshu`)、今日头条 (`toutiao`)                                                                  | 专用编辑器驱动                      | 针对平台专门维护的上传与编辑器适配（小红书支持 20 字短标题与多图） |
+| **稳定**   | **技术社区（专用驱动）**   | 稀土掘金 (`juejin`)、简书 (`jianshu`)、博客园 (`cnblogs`)                                                     | 专用 Web API 直写（MV3 DNR 同源头） | 原生写入 Markdown 草稿，稳定高速                                   |
+| **稳定**   | **技术社区（专用驱动）**   | CSDN (`csdn`)                                                                                                 | 专用编辑器驱动                      | 标准 Markdown 注入 CSDN 编辑器并触发保存草稿                       |
+| **实验性** | **内容大站（通用注入）**   | 微信公众号网页版 (`weixin-web`)、微博 (`weibo`)、抖音图文 (`douyin`)、百家号 (`baijiahao`)、搜狐号 (`sohu`)   | 通用选择器编辑器注入                | 依赖页面选择器且测试较薄，平台改版时可能临时失效；建议草稿箱复核   |
+| **实验性** | **技术与垂类（通用注入）** | 思否 (`segmentfault`)、开源中国 (`oschina`)、豆瓣 (`douban`)、雪球 (`xueqiu`)、视频号图文 (`weixin-channels`) | 通用选择器编辑器注入                | 依赖页面选择器，平台改版时可能临时失效；建议草稿箱复核             |
+| **实验性** | **海外平台（通用注入）**   | Medium (`medium`)、Substack (`substack`)                                                                      | 通用选择器编辑器注入                | 绕过已停发的 Integration Token，依赖页面选择器，改版可能临时失效   |
 
-> 除了这 20 个浏览器扩展渠道，TrendPublish 服务端还原生内置了 **14 个稳定官方 API 渠道**（微信公众号直连/Relay、GitHub Markdown、Ghost、WordPress、Telegram、Discord、语雀、Notion、Webhook、Postiz、Bluesky、Mastodon、Dev.to、Hashnode），总计 **34 个发布渠道**。详见 [Connector 扩展](/docs/connectors)。
+> 除了这 20 个浏览器扩展渠道（8 稳定 + 12 实验性），TrendPublish 服务端还原生内置了 **14 个稳定官方 API 渠道**（微信公众号直连/Relay、GitHub Markdown、Ghost、WordPress、Telegram、Discord、语雀、Notion、Webhook、Postiz、Bluesky、Mastodon、Dev.to、Hashnode），总计 **34 个发布渠道（22 稳定 + 12 实验性）**。详见 [Connector 扩展](/docs/connectors)。
 
 ## 常见问题排查
 

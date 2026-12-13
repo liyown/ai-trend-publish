@@ -33,7 +33,7 @@ export function SetupChecklist() {
         </div>
         <Button variant="primary" size="sm" onClick={() => onboardingActions.reopen()}>
           <Sparkles className="size-3.5" />
-          打开 3 分钟向导
+          打开 4 步首发向导
         </Button>
       </div>
       <ol className="mt-3 grid gap-1.5">

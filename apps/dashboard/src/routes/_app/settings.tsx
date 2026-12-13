@@ -31,8 +31,15 @@ function SettingsPage() {
               .filter((profile) => profile.channel === item.id)
               .map((profile) => profile.name)
               .join(" / ")}`}
-            status="ready"
-            meta={<Badge>channel</Badge>}
+            status={item.tier === "experimental" ? "warning" : "ready"}
+            meta={
+              <span className="flex flex-wrap gap-1">
+                <Badge tone={item.tier === "experimental" ? "warning" : "success"}>
+                  {item.tier === "experimental" ? "实验性" : "稳定"}
+                </Badge>
+                <Badge>channel</Badge>
+              </span>
+            }
           />
         ))}
       </EntityList>

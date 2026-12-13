@@ -688,6 +688,9 @@ function PlatformVaultCard({
               style={{ backgroundColor: platform.accentColor }}
             />
             <strong className="text-xs font-semibold text-[var(--ink)]">{platform.name}</strong>
+            {platform.tier === "experimental" ? (
+              <Badge tone="warning">{t("sp.platform.tier.experimental")}</Badge>
+            ) : null}
             <Badge tone={session?.loggedIn ? "success" : "neutral"}>
               {session?.loggedIn
                 ? t("sp.platform.sessionOn", { username: session.username ?? "" })

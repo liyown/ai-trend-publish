@@ -56,6 +56,12 @@ export const ChannelTransport = {
 } as const;
 export type ChannelTransport = ValueOf<typeof ChannelTransport>;
 
+export const ChannelSupportTier = {
+  Stable: "stable",
+  Experimental: "experimental",
+} as const;
+export type ChannelSupportTier = ValueOf<typeof ChannelSupportTier>;
+
 export const PublicationTargetStatus = {
   Succeeded: "succeeded",
   Failed: "failed",

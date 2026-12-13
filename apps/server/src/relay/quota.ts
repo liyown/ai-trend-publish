@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import type { RelayEntitlement } from "./entitlement.ts";
 
-/** Fair-use ceiling per subscription period (anti-abuse, not tight metering). */
+/** Fair-use ceiling per month (anti-abuse, not tight metering). */
 export const RELAY_QUOTA_LIMIT = 1000;
 /** Trial ceiling (7-day no-card trial). */
 export const RELAY_TRIAL_QUOTA_LIMIT = 50;
@@ -18,7 +18,26 @@ export interface QuotaStatus extends QuotaWindow {
   allowed: boolean;
 }
 
-/** Derives the quota window from the entitlement: trial vs paid period. Pure/testable. */
+function utcMonthKey(nowMs: number): string {
+  const date = new Date(nowMs);
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  return `${year}-${month}`;
+}
+
+function isYearlyEntitlement(entitlement: RelayEntitlement): boolean {
+  if (entitlement.billingPeriod === "yearly") return true;
+  if (entitlement.billingPeriod === "monthly") return false;
+  return entitlement.plan.endsWith("-yearly");
+}
+
+/**
+ * Derives the quota window from the entitlement:
+ * - Running trial: 50 issues across the trial window (`trial:<trialEnd>`).
+ * - Yearly subscription (or undated paid plan): 1,000 issues per UTC calendar month (`month:YYYY-MM`),
+ *   resetting monthly rather than sharing one 1,000-issue bucket for the entire year.
+ * - Monthly subscription: 1,000 issues per monthly billing period (`period:<periodEnd>`).
+ */
 export function quotaWindow(entitlement: RelayEntitlement, nowMs: number): QuotaWindow {
   const trialEndMs = entitlement.trialEnd ? Date.parse(entitlement.trialEnd) : Number.NaN;
   const isTrial = Number.isFinite(trialEndMs) && trialEndMs > nowMs;
@@ -29,9 +48,16 @@ export function quotaWindow(entitlement: RelayEntitlement, nowMs: number): Quota
       isTrial: true,
     };
   }
+  if (isYearlyEntitlement(entitlement) || !entitlement.periodEnd) {
+    return {
+      limit: RELAY_QUOTA_LIMIT,
+      periodKey: `month:${utcMonthKey(nowMs)}`,
+      isTrial: false,
+    };
+  }
   return {
     limit: RELAY_QUOTA_LIMIT,
-    periodKey: `period:${entitlement.periodEnd ?? "open"}`,
+    periodKey: `period:${entitlement.periodEnd}`,
     isTrial: false,
   };
 }

@@ -8,6 +8,7 @@ export interface RelayEntitlement {
   product: string;
   plan: string;
   status: string;
+  billingPeriod?: string | null;
   periodEnd: string | null;
   trialEnd: string | null;
 }
@@ -66,6 +67,7 @@ export function createEntitlementVerifier(options: EntitlementVerifierOptions) {
       product,
       plan: typeof payload.plan === "string" ? payload.plan : "",
       status,
+      billingPeriod: typeof payload.billing_period === "string" ? payload.billing_period : null,
       periodEnd: typeof payload.period_end === "string" ? payload.period_end : null,
       trialEnd: typeof payload.trial_end === "string" ? payload.trial_end : null,
     };

@@ -108,7 +108,9 @@ const server = serveFetch({ port }, async (request) => {
             {
               success: false,
               error: "quota_exhausted",
-              message: `本${status.isTrial ? "试用" : "订阅"}周期配额已用尽（${status.limit} 篇），请升级或续订`,
+              message: status.isTrial
+                ? `本试用周期配额已用尽（${status.limit} 篇），请订阅正式套餐`
+                : `本月配额已用尽（${status.limit} 篇），下月自动重置`,
               quota: { limit: status.limit, used: status.used, isTrial: status.isTrial },
             },
             { status: 402 },

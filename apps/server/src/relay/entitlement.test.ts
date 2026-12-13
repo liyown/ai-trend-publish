@@ -36,12 +36,18 @@ async function sign(
 
 test("verifies a valid becomeopc entitlement offline against JWKS", async () => {
   const verify = createEntitlementVerifier({ issuer: ISSUER, audience: "trendpublish" });
-  const entitlement = await verify(await sign({ trial_end: "2026-12-08T00:00:00.000Z" }));
+  const entitlement = await verify(
+    await sign({ billing_period: "yearly", trial_end: "2026-12-08T00:00:00.000Z" }),
+  );
   expect(entitlement.sub).toBe("user-1");
   expect(entitlement.product).toBe("trendpublish");
   expect(entitlement.plan).toBe("trendpublish-monthly");
+  expect(entitlement.billingPeriod).toBe("yearly");
   expect(entitlement.periodEnd).toBe("2026-12-31T00:00:00.000Z");
   expect(entitlement.trialEnd).toBe("2026-12-08T00:00:00.000Z");
+
+  const withoutBillingPeriod = await verify(await sign());
+  expect(withoutBillingPeriod.billingPeriod).toBeNull();
 });
 
 test("rejects an entitlement for a different product", async () => {

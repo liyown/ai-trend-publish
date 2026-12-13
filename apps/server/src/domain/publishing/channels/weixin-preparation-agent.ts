@@ -14,6 +14,7 @@ import { optionalText, requiredText } from "#shared/validation";
 import type { ChannelAccount, PublicationDestination } from "../domain.ts";
 import { generateImageWithPolling } from "../image-asset.ts";
 import type { ResolvedPublicationLayout } from "../layout-policy.ts";
+import { createDefaultWeixinCoverAsset } from "./weixin-default-cover.ts";
 import { WEIXIN_ARTICLE_PROFILE, type WeixinArticleVariantPayload } from "./weixin-profile.ts";
 import {
   WEIXIN_HTML_MAX_BYTES,
@@ -77,6 +78,29 @@ export class WeixinArticlePreparationAgent {
     const generatedAssets = new Map<string, ContentAsset>();
     const renders = new Map<string, WeixinLayoutRender>();
     const templateAssets = layout.dsl?.assets.map(templateAssetToContentAsset) ?? [];
+    let defaultCoverAsset: ContentAsset | undefined;
+    const ensureDefaultCover = async (
+      signal?: AbortSignal,
+      alt?: string,
+    ): Promise<ContentAsset> => {
+      if (!defaultCoverAsset) {
+        defaultCoverAsset = await createDefaultWeixinCoverAsset({
+          title: contentPackage.document.title,
+          digest: contentPackage.document.digest,
+          alt,
+          objectStorage: this.options.objectStorage,
+          signal,
+        });
+      }
+      generatedAssets.set(defaultCoverAsset.id, defaultCoverAsset);
+      return defaultCoverAsset;
+    };
+    const hasPackageImage = contentPackage.assets.some(
+      (asset) => asset.mediaType === ContentAssetMediaType.Image,
+    );
+    if (!this.options.image && !hasPackageImage) {
+      await ensureDefaultCover();
+    }
     const availableAssets = () => [
       ...contentPackage.assets,
       ...templateAssets,
@@ -87,7 +111,9 @@ export class WeixinArticlePreparationAgent {
       version: "2",
       description:
         name === "create_cover_asset"
-          ? "生成并冻结本次微信图文封面。返回的 assetId 必须原样提交。"
+          ? this.options.image
+            ? "生成并冻结本次微信图文封面。返回的 assetId 必须原样提交。"
+            : "获取并冻结内置默认微信图文封面（当前未配置生图连接）。返回的 assetId 必须原样提交。"
           : "为当前布局生成并冻结背景、纹理、插图或装饰素材。DSL 模式可将 assetId 绑定到动态槽位；动态 HTML 模式可在 HTML 中使用对应 asset:// URI。",
       inputSchema: {
         type: "object",
@@ -101,20 +127,24 @@ export class WeixinArticlePreparationAgent {
         },
       },
       execute: async (value, toolContext) => {
-        const asset = await createWeixinGeneratedAsset({
-          image: this.options.image,
-          prompt: requiredText(value.prompt, "图片提示词"),
-          alt: requiredText(value.alt, "图片替代文本"),
-          aspectRatio:
-            optionalText(value.aspectRatio) ?? (name === "create_cover_asset" ? "16:9" : "1:1"),
-          signal: toolContext.signal,
-          traceId: toolContext.task.jobId,
-          taskId: toolContext.task.taskId,
-          task: toolContext.task,
-          fetcher: this.options.fetcher ?? fetch,
-          objectStorage: this.options.objectStorage,
-          source: name,
-        });
+        const asset =
+          name === "create_cover_asset" && !this.options.image
+            ? await ensureDefaultCover(toolContext.signal, optionalText(value.alt))
+            : await createWeixinGeneratedAsset({
+                image: this.options.image,
+                prompt: requiredText(value.prompt, "图片提示词"),
+                alt: requiredText(value.alt, "图片替代文本"),
+                aspectRatio:
+                  optionalText(value.aspectRatio) ??
+                  (name === "create_cover_asset" ? "16:9" : "1:1"),
+                signal: toolContext.signal,
+                traceId: toolContext.task.jobId,
+                taskId: toolContext.task.taskId,
+                task: toolContext.task,
+                fetcher: this.options.fetcher ?? fetch,
+                objectStorage: this.options.objectStorage,
+                source: name,
+              });
         return {
           assetId: asset.id,
           assetUri: `asset://${encodeURIComponent(asset.id)}`,
@@ -236,7 +266,7 @@ export class WeixinArticlePreparationAgent {
           ];
 
     const payload = await new ReactAgent(this.options.model).run({
-      system: buildSystemPrompt(layout),
+      system: buildSystemPrompt(layout, Boolean(this.options.image)),
       user: JSON.stringify({
         article: {
           title: contentPackage.document.title,
@@ -252,6 +282,7 @@ export class WeixinArticlePreparationAgent {
           alt: asset.alt,
           caption: asset.caption,
           templateAsset: asset.metadata?.templateAsset === true,
+          defaultCover: asset.metadata?.fallback === true,
         })),
         destination: {
           id: destination.id,
@@ -308,7 +339,7 @@ export class WeixinArticlePreparationAgent {
   }
 }
 
-function buildSystemPrompt(layout: ResolvedPublicationLayout): string {
+function buildSystemPrompt(layout: ResolvedPublicationLayout, hasImageClient: boolean): string {
   const mode =
     layout.outputMode === "prompt_only"
       ? [
@@ -321,11 +352,14 @@ function buildSystemPrompt(layout: ResolvedPublicationLayout): string {
           "当前是固定 DSL 模式。先读取模板，再生成递归布局树和素材绑定并调用 render_weixin_template。",
           "不得改写正文；展平后的正文节点必须完整、唯一且顺序不变。",
         ];
+  const assetGuidance = hasImageClient
+    ? "背景、纹理或装饰需要新素材时调用 create_layout_asset；缺少封面时调用 create_cover_asset。"
+    : "当前发布账号未配置图片生成连接：系统已提供内置默认封面素材（标记 defaultCover: true；若调用 create_cover_asset 也会返回默认封面），请直接使用默认封面或文章已有图片作为 coverAssetId，不要调用 create_layout_asset。";
   return [
     "你是独立的微信公众号内容准备 ReAct Agent。只准备当前目的地，不执行外部上传或真实发布。",
     ...mode,
     `固定排版约束：${layout.prompt}`,
-    "背景、纹理或装饰需要新素材时调用 create_layout_asset；缺少封面时调用 create_cover_asset。",
+    assetGuidance,
     "完成渲染后必须调用 submit_weixin_article，且只能提交 renderId、标题、摘要、封面和发布字段。",
     "没有内置模板或 HTML 回退；任一必要步骤失败时如实失败。",
   ].join("\n");

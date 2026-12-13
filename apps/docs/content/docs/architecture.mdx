@@ -22,11 +22,11 @@ ArticleCompiler（确定性 AST 编译 + evidence:// 证据核验 + 冻结 check
 ContentPackage v5（不可变母稿，入库复用）
    │
    ▼  PublicationRunner（有界并发扇出，默认 maxConcurrency = 3）
-   ├──▶ 官方 API 渠道（微信 / GitHub / Ghost / WordPress / Telegram / Bluesky / Dev.to 等 14 个）
+   ├──▶ 官方 API 渠道（稳定 · 14 个：微信 / GitHub / Ghost / WordPress / Telegram / Bluesky / Dev.to 等）
    │      1. WritingStyle 受控改写 ──▶ ArticleCompiler 证据重校验
-   │      2. 渠道适配与异步生图（submit/poll 检查点）
+   │      2. 渠道适配与可选异步生图（微信无生图 Key 自动走默认封面兜底）
    │      3. 确定性上传素材并调用官方 API（TaskEffect.Unsafe）──▶ 写回执台账
-   └──▶ 官方浏览器扩展渠道（知乎 / 掘金 / 小红书 / B站 / 公众号网页版 / Medium 等 20 个）
+   └──▶ 官方浏览器扩展渠道（8 专用驱动稳定 + 12 通用注入实验性）
           1. 入队 publish_deliveries（含 targetAccount 槽位与防串号 userId）
           2. 本机扩展拉取租约 + AES-GCM Session Vault 事务切换 + 身份校验 + 写入草稿箱
           3. 回传发布回执 ──▶ 实时更新 StoredPublication 幂等台账
@@ -106,7 +106,7 @@ TrendPublish 把准备和投递彻底切开：
 
 ### 4. 为什么生图要拆成「Connector 一调用 + Runtime 检查点轮询」？
 
-不同生图厂商脾气完全不同：MiniMax、OpenAI 是同步返回，通义万相（DashScope `wanx-*`）则是先返回一个 `taskId`，要等几十秒不断轮询。
+不同生图厂商脾气完全不同：内置生图 Connector 中，**MiniMax** 是同步直出，**通义万相（DashScope `wanx-*`）** 则是先返回一个 `taskId`，要等几十秒不断轮询（内置仅提供这两个生图 Connector，不包含 OpenAI 兼容生图；未配置生图连接时微信公众号会自动使用内置默认封面兜底）。
 
 如果把轮询写死在 Connector 里，一旦轮询到第 20 秒服务重启，恢复时就会重新调一次生图接口，花两份钱。拆开之后：
 

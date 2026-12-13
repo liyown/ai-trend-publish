@@ -67,6 +67,14 @@ export function createEditorInjectDriver(spec: EditorPlatformSpec): PlatformDriv
     }
   }
 
+  if (!spec.meta.tier) {
+    Object.defineProperty(spec.meta, "tier", {
+      value: "experimental",
+      enumerable: true,
+      configurable: true,
+    });
+  }
+
   return {
     meta: spec.meta,
 

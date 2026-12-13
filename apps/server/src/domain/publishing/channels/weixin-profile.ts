@@ -1,6 +1,7 @@
 import {
   ChannelGroup,
   ChannelId,
+  ChannelSupportTier,
   ChannelTransport,
   type ChannelDefinition,
   type JsonObject,
@@ -25,6 +26,7 @@ export const WEIXIN_CHANNEL_DEFINITION: ChannelDefinition = {
   description: "通过公众号 API 创建 HTML 图文草稿。",
   group: ChannelGroup.Blog,
   transports: [ChannelTransport.Api],
+  tier: ChannelSupportTier.Stable,
   connectorIds: [ChannelId.WeixinOfficialAccount, "weixin-relay"],
   defaultPublicationType: "article",
 };
@@ -42,10 +44,11 @@ export const WEIXIN_ARTICLE_PROFILE: PublicationTypeProfile<WeixinArticleVariant
     publisherTools: [
       {
         id: "cover-image",
-        name: "封面图片生成",
-        description: "为本次微信图文生成发布所需的封面图片。",
+        name: "封面图片生成（可选）",
+        description:
+          "可选配置 MiniMax / DashScope 图片生成连接以生成 AI 定制封面；未配置时自动使用内置默认封面兜底。",
         capability: "image",
-        required: true,
+        required: false,
       },
     ],
     layout: {

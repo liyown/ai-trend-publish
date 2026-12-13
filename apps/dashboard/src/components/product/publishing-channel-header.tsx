@@ -52,6 +52,11 @@ export function PublishingChannelHeader({
                 <button
                   type="button"
                   aria-current={active ? "page" : undefined}
+                  title={
+                    channel.tier === "experimental"
+                      ? `${channel.name}（实验性 · 通用编辑器注入，平台改版时可能失效）`
+                      : channel.name
+                  }
                   className={cn(
                     "relative flex shrink-0 cursor-pointer items-center gap-1.5 px-3 text-sm font-medium text-[var(--muted)] transition-colors duration-[var(--motion-fast)] ease-[var(--ease-standard)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus)]",
                     active && "font-semibold text-[var(--ink)]",
@@ -59,6 +64,11 @@ export function PublishingChannelHeader({
                   onClick={() => onChange(channel.id)}
                 >
                   <span>{channel.name}</span>
+                  {channel.tier === "experimental" ? (
+                    <span className="rounded bg-[var(--warning-bg)] px-1 py-0.5 text-[10px] font-medium leading-none text-[var(--warning)]">
+                      实验
+                    </span>
+                  ) : null}
                   {accountCount > 0 ? (
                     <span className="text-[11px] font-normal tabular-nums text-[var(--muted)]">
                       {accountCount}

@@ -66,13 +66,11 @@ description: 启动失败、401 鉴权、浏览器插件配对与防串号拦截
   `EDITOR_NOT_FOUND`**：多为平台触发了滑块/短信验证或小红书/抖音缺少封面图，请先打开对应平台完成验证或补充封面图后重试。
 </Accordion>
 
-  <Accordion title="保存或运行来源时提示「来源类型不受支持」">
-    两种来源需要对应授权的工具：
+  <Accordion title="保存或运行来源时提示连接不可用或抓取受限">
+    Datasource v2 已内置零 Key 网页抓取（`auto`）与免 Key 搜索（`duckduckgo`），普通公开网页与 RSS 无需额外配置即可运行；仅在以下情况需要检查连接：
 
-    - **URL 来源** → 内容方案里至少授权一个支持 `source-fetch` 的抓取连接（如 Jina Reader / Firecrawl）；
-    - **查询词来源** → 至少授权一个支持 `source-search` 的搜索连接（如 Tavily）。
-
-    系统不会把没配抓取工具静默当成“什么都没抓到”，而是明确拦下来报错。
+    - **明确指定了首选搜索引擎 / 自建 RSSHub** → 确认该连接在 **设置 → 连接 → 信息来源增强** 中已启用且测试通过；
+    - **目标网站反爬或需要登录** → 配对本机浏览器扩展开启登录态代采，或在连接页按需补充 `Firecrawl` / `Jina Reader` / `Tavily` / `博查` 作为增强回退。
 
   </Accordion>
 </Accordions>

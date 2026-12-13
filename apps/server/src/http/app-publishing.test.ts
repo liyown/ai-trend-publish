@@ -355,12 +355,13 @@ test("channel accounts reference eligible generic connectors as publisher tools"
   assertEquals(createdBody.channelAccount.publisher?.toolConnectionIds, ["publisher-image"]);
   assert(createdBody.channelAccount.credentialState);
 
-  const missingRequired = await app.request("/api/channel-accounts", {
+  // WeChat Official Account supports default cover fallback, so omitting image tools succeeds.
+  const withoutImageTool = await app.request("/api/channel-accounts", {
     method: "POST",
     headers: { ...auth, "Content-Type": "application/json" },
-    body: JSON.stringify(accountBody),
+    body: JSON.stringify({ ...accountBody, name: "无生图兜底号" }),
   });
-  assertEquals(missingRequired.status, 400);
+  assertEquals(withoutImageTool.status, 201);
 
   const rejected = await app.request("/api/channel-accounts", {
     method: "POST",

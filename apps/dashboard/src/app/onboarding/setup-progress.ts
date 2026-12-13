@@ -37,13 +37,13 @@ export function deriveSetupSteps(snapshot: WorkspaceSnapshot): SetupStep[] {
       (connection) =>
         connection.enabled && connectionCapabilities(snapshot, connection).includes(capability),
     );
-  const trialed = snapshot.jobs.some(
-    (job) =>
-      (job.type === JobType.GenerateArticle ||
-        job.type === JobType.PublishContent ||
-        job.type === JobType.RunAutomation) &&
-      job.status === JobStatus.Succeeded,
-  );
+  const published =
+    snapshot.publications.length > 0 ||
+    snapshot.jobs.some(
+      (job) =>
+        (job.type === JobType.PublishContent || job.type === JobType.RunAutomation) &&
+        job.status === JobStatus.Succeeded,
+    );
   return [
     {
       id: "model",
@@ -55,16 +55,17 @@ export function deriveSetupSteps(snapshot: WorkspaceSnapshot): SetupStep[] {
     },
     {
       id: "image",
-      title: "连接图片来源",
-      description: "封面与正文配图需要图片生成连接（如 MiniMax / DashScope）。可跳过，后续再配。",
+      title: "连接生图模型",
+      description:
+        "可选配置 MiniMax / DashScope 生图连接以生成 AI 定制封面；不配也能用内置默认封面直接发微信公众号草稿。",
       to: "/connections",
       done: hasCapability("image"),
       optional: true,
     },
     {
       id: "channel",
-      title: "配置发布渠道",
-      description: "添加微信公众号等发布账号，选择托管 Relay / 直连 / 自部署。",
+      title: "配置发布账号",
+      description: "添加微信公众号（托管 Relay / 直连）或浏览器扩展发布账号，准备首次草稿投递。",
       to: "/publishing",
       done: snapshot.channelAccounts.length > 0,
     },
@@ -77,10 +78,10 @@ export function deriveSetupSteps(snapshot: WorkspaceSnapshot): SetupStep[] {
     },
     {
       id: "trial",
-      title: "试跑一篇",
-      description: "运行一次内容方案，产出真实草稿，验证整条链路。",
-      to: "/automations",
-      done: trialed,
+      title: "完成首次草稿投递",
+      description: "生成首篇母稿并投递到发布账号草稿箱，验证完整发稿链路。",
+      to: "/library",
+      done: published,
     },
   ];
 }

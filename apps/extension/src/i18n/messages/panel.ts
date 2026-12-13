@@ -99,6 +99,7 @@ export const panelMessages = defineMessages(
     "sp.history.open": "打开",
 
     // Side panel: platform card
+    "sp.platform.tier.experimental": "实验性",
     "sp.platform.sessionOn": "主会话 · {username}",
     "sp.platform.sessionOff": "主会话未登录",
     "sp.platform.slots.one": "{count} 隔离账号",
@@ -216,6 +217,7 @@ export const panelMessages = defineMessages(
     "sp.history.mismatch": "Blocked by account-mismatch protection",
     "sp.history.open": "Open",
 
+    "sp.platform.tier.experimental": "Experimental",
     "sp.platform.sessionOn": "Main session · {username}",
     "sp.platform.sessionOff": "Main session not logged in",
     "sp.platform.slots.one": "{count} isolated account",

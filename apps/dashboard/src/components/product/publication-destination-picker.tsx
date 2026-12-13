@@ -11,6 +11,7 @@ import type {
 import { PublicationLayoutMode, WritingStyleMode } from "#platform/api/types.ts";
 import { useNavigate } from "@tanstack/react-router";
 import { ExternalLink } from "lucide-react";
+import { Badge } from "#components/ui/badge.tsx";
 import { Button } from "#components/ui/button.tsx";
 import { NativeSelect } from "#components/ui/select.tsx";
 import { Switch } from "#components/ui/switch.tsx";
@@ -56,7 +57,12 @@ export function PublicationDestinationPicker({
         return (
           <section key={channel.id} className="py-4">
             <div className="mb-2 px-1">
-              <h4 className="text-sm font-semibold">{channel.name}</h4>
+              <div className="flex items-center gap-2">
+                <h4 className="text-sm font-semibold">{channel.name}</h4>
+                <Badge tone={channel.tier === "experimental" ? "warning" : "success"}>
+                  {channel.tier === "experimental" ? "实验性" : "稳定"}
+                </Badge>
+              </div>
               <p className="mt-0.5 text-xs text-[var(--muted)]">{channel.description}</p>
             </div>
             <div className="divide-y divide-[var(--border)]">

@@ -43,10 +43,10 @@ Datasource v2 把「采集引擎」与「业务数据源」彻底解耦：
 
 ## 生图契约：同步直出 vs 异步 `submit / poll`
 
-`ImageClient` 用同一套接口同时承接同步与异步生图供应商：
+`ImageClient` 用同一套接口同时承接同步与异步生图供应商；当前内置的生图 Connector 为 **MiniMax**（同步直出）与 **DashScope 通义万相**（异步 `submit / poll`），`openai-compatible` 与 `gemini` 仅提供 `chat` / `tool-calling` / `embedding` 能力，不包含生图接口。未配置生图连接时，微信公众号发布会自动使用内置默认封面兜底。
 
-<Tabs items={["同步供应商（MiniMax / OpenAI 兼容）", "异步供应商（DashScope Wanx 等）"]}>
-  <Tab value="同步供应商（MiniMax / OpenAI 兼容）">
+<Tabs items={["同步供应商（内置 MiniMax）", "异步供应商（内置 DashScope Wanx）"]}>
+  <Tab value="同步供应商（内置 MiniMax）">
     在 `submit()` 里直接发起一次生图请求并返回结果：
 
     ```ts
@@ -59,7 +59,7 @@ Datasource v2 把「采集引擎」与「业务数据源」彻底解耦：
     Runtime 收到 `completed` 后直接下载字节并落盘到对象存储，不会进入轮询循环。像微信公众号常用的 `2.35:1` 封面比例，MiniMax Connector 会在协议映射层自动规整到其原生支持的 `21:9`（`image-01`）或 `16:9`（`image-01-live`）。
 
   </Tab>
-  <Tab value="异步供应商（DashScope Wanx 等）">
+  <Tab value="异步供应商（内置 DashScope Wanx）">
     拆成两个互不嵌套的纯一调用方法：
 
     ```ts
@@ -87,14 +87,12 @@ Datasource v2 把「采集引擎」与「业务数据源」彻底解耦：
   - **多模态与文档解析（4 个）**：`pdf-document`（纯 JS 解析研报/论文 PDF，25MB 上限 + SSRF 防护）、`youtube-transcript`（YouTube 公开 CC/自动字幕）、`bilibili-subtitle`（B 站视频信息与公开 CC 字幕）、`audio-transcribe`（OpenAI Whisper 兼容接口转写播客 RSS 音频与直链）
 - **通知推送（`notification`）**：`dingtalk`、`feishu`、`bark`
 - **发布扩展与网关（`delivery`）**：`browser-extension`（官方 Chrome / Edge 浏览器发布伴侣配对节点，支持多 Chrome Profile 物理隔离与本地加密多账号槽位同步）、`postiz-gateway`（共享 Postiz 社媒网关；单平台账号仍在 **发布 → 发布账号** 管理）
-- **发布渠道（`channel`）**：由 **发布 → 发布账号** 内聚管理的 **34 个发布渠道**（14 个稳定官方 API + 20 个官方浏览器扩展渠道）：
-  - **博客与独立站（API）**：`weixin-official-account` / `weixin-relay`、`github-markdown`（直推分支或自动提 PR）、`ghost`（Admin API JWT + Newsletter）、`wordpress`（REST API + 应用程序密码）、`devto`（Forem REST API）、`hashnode`（GraphQL v2）
-  - **频道与海外社交（API）**：`telegram-channel`（Bot API 图文与自动分段）、`discord`（Webhook 普通频道与 Forum 帖）、`bluesky`（AT Protocol + 媒体上传）、`mastodon`（REST API + 媒体上传）
-  - **知识库与通用出口（API）**：`yuque`（语雀 Open API）、`notion`（Database Page + AST 自动转 Notion Blocks）、`webhook`（标准 JSON + `X-Idempotency-Key` + 可选 HMAC-SHA256 签名）、`postiz`（对接 X / LinkedIn / Threads 等，支持复用共享 `postiz-gateway`）
-  - **官方浏览器扩展渠道（20 个）**：
-    - 内容大站：`zhihu`、`xiaohongshu`、`toutiao`、`bilibili`、`weixin-web`、`weibo`、`douyin`、`baijiahao`、`sohu`
-    - 技术社区：`juejin`、`csdn`、`jianshu`、`cnblogs`、`segmentfault`、`oschina`
-    - 垂类与海外：`douban`、`xueqiu`、`weixin-channels`、`medium`、`substack`
+- **发布渠道（`channel`）**：由 **发布 → 发布账号** 内聚管理的 **34 个发布渠道**（**22 稳定**：14 个官方 API + 8 个浏览器扩展专用驱动；**12 实验性**：扩展通用编辑器注入）：
+  - **稳定 · 博客与独立站（API）**：`weixin-official-account` / `weixin-relay`（支持内置默认封面兜底与可选 AI 生图）、`github-markdown`（直推分支或自动提 PR）、`ghost`（Admin API JWT + Newsletter）、`wordpress`（REST API + 应用程序密码）、`devto`（Forem REST API）、`hashnode`（GraphQL v2）
+  - **稳定 · 频道与海外社交（API）**：`telegram-channel`（Bot API 图文与自动分段）、`discord`（Webhook 普通频道与 Forum 帖）、`bluesky`（AT Protocol + 媒体上传）、`mastodon`（REST API + 媒体上传）
+  - **稳定 · 知识库与通用出口（API）**：`yuque`（语雀 Open API）、`notion`（Database Page + AST 自动转 Notion Blocks）、`webhook`（标准 JSON + `X-Idempotency-Key` + 可选 HMAC-SHA256 签名）、`postiz`（对接 X / LinkedIn / Threads 等，支持复用共享 `postiz-gateway`）
+  - **稳定 · 官方浏览器扩展专用驱动（8 个）**：`zhihu`、`juejin`、`jianshu`、`cnblogs`、`bilibili`、`xiaohongshu`、`toutiao`、`csdn`
+  - **实验性 · 官方浏览器扩展通用编辑器注入（12 个，平台改版可能失效）**：`weixin-web`、`weibo`、`douyin`、`baijiahao`、`sohu`、`segmentfault`、`oschina`、`douban`、`xueqiu`、`weixin-channels`、`medium`、`substack`
 
 ## 内置模型与通知 Connector 要点
 

@@ -26,11 +26,11 @@ import { baseOptions } from "~/lib/layout.shared";
 
 export function meta() {
   return [
-    { title: "TrendPublish — 一次深度查证写作，一键分发到 34 个内容平台" },
+    { title: "TrendPublish — 一次深度查证写作，一键分发到 34 个内容平台（22 稳定 + 12 实验性）" },
     {
       name: "description",
       content:
-        "开源自托管 AI 内容生产与多平台分发工作台：14 个稳定官方 API + 官方浏览器插件覆盖 20 个国内外大站，内置本地 AES-GCM 多账号加密隔离与防串号校验。",
+        "开源自托管 AI 内容生产与多平台分发工作台：22 个稳定渠道（14 官方 API + 8 扩展专用驱动）+ 12 个实验性扩展通用注入渠道，内置本地 AES-GCM 多账号加密隔离与防串号校验。",
     },
   ];
 }
@@ -119,9 +119,9 @@ const INSTALL_MODES: ReadonlyArray<{
 
 const HERO_METRICS = [
   {
-    value: "34 个",
-    label: "全平台发布渠道",
-    detail: "14 官方 API 无人值守 + 20 官方插件覆盖国内外大站",
+    value: "22 稳定",
+    label: "+ 12 实验性渠道",
+    detail: "14 官方 API + 8 扩展专用驱动稳定可用，12 通用注入实验性支持",
     icon: Globe,
   },
   {
@@ -145,12 +145,14 @@ const HERO_METRICS = [
 ];
 
 type ChannelCategory = "all" | "cn-major" | "tech-blog" | "vertical-kb" | "global-auto";
-type ChannelDeliveryMode = "api" | "ext-api" | "ext-editor";
+type ChannelDeliveryMode = "api" | "ext-dedicated" | "ext-generic";
+type ChannelTier = "stable" | "experimental";
 
 interface ChannelShowcaseItem {
   name: string;
   category: Exclude<ChannelCategory, "all">;
   mode: ChannelDeliveryMode;
+  tier: ChannelTier;
   highlight: string;
 }
 
@@ -163,213 +165,248 @@ const CHANNEL_CATEGORIES: ReadonlyArray<{ id: ChannelCategory; label: string; co
 ];
 
 const ALL_CHANNELS: ReadonlyArray<ChannelShowcaseItem> = [
-  // 国内内容大站 (10)
+  // 国内内容大站 (10: 5 稳定 / 5 实验性)
   {
     name: "微信公众号（API）",
     category: "cn-major",
     mode: "api",
-    highlight: "AI 动态排版 / 固定模板、自动配封面图、支持托管 Relay 与住宅代理",
-  },
-  {
-    name: "微信公众号（网页版）",
-    category: "cn-major",
-    mode: "ext-editor",
-    highlight: "免 AppSecret、免固定 IP 白名单，扫码即同步至公众号草稿箱",
+    tier: "stable",
+    highlight:
+      "AI 动态排版 / 固定模板、内置默认封面兜底（可选 AI 生图）、支持托管 Relay 与住宅代理",
   },
   {
     name: "知乎专栏",
     category: "cn-major",
-    mode: "ext-api",
-    highlight: "自动转存图片到知乎图床，原生 Web API 高速直写草稿箱",
+    mode: "ext-dedicated",
+    tier: "stable",
+    highlight: "专用驱动：自动转存图片到知乎图床，原生 Web API 高速直写草稿箱",
   },
   {
     name: "小红书",
     category: "cn-major",
-    mode: "ext-editor",
-    highlight: "自动适配 20 字短标题、卡片分段、话题标签与最多 9 张配图",
+    mode: "ext-dedicated",
+    tier: "stable",
+    highlight: "专用驱动：自动适配 20 字短标题、卡片分段、话题标签与最多 9 张配图",
   },
   {
     name: "哔哩哔哩专栏",
     category: "cn-major",
-    mode: "ext-api",
-    highlight: "自动上传封面与正图，原生直写 B 站专栏草稿箱",
+    mode: "ext-dedicated",
+    tier: "stable",
+    highlight: "专用驱动：自动上传封面与正图，原生直写 B 站专栏草稿箱",
   },
   {
     name: "今日头条",
     category: "cn-major",
-    mode: "ext-editor",
-    highlight: "富文本图文填充并自动触发头条号保存草稿",
+    mode: "ext-dedicated",
+    tier: "stable",
+    highlight: "专用驱动：富文本图文填充并自动触发头条号保存草稿",
+  },
+  {
+    name: "微信公众号（网页版）",
+    category: "cn-major",
+    mode: "ext-generic",
+    tier: "experimental",
+    highlight: "实验性通用注入：免 AppSecret 与白名单，但平台改版可能失效",
   },
   {
     name: "抖音图文",
     category: "cn-major",
-    mode: "ext-editor",
-    highlight: "短标题 + 多图上传 + 话题标签，暂存创作者中心草稿",
+    mode: "ext-generic",
+    tier: "experimental",
+    highlight: "实验性通用注入：短标题 + 多图上传暂存草稿，依赖页面选择器",
   },
   {
     name: "微博头条文章",
     category: "cn-major",
-    mode: "ext-editor",
-    highlight: "长文与配图同步填入微博头条文章草稿箱",
+    mode: "ext-generic",
+    tier: "experimental",
+    highlight: "实验性通用注入：长文与配图同步填入微博头条草稿箱，平台改版可能失效",
   },
   {
     name: "百家号",
     category: "cn-major",
-    mode: "ext-editor",
-    highlight: "复用百度登录态，自动填入图文并存草稿",
+    mode: "ext-generic",
+    tier: "experimental",
+    highlight: "实验性通用注入：复用百度登录态填入草稿，平台改版可能失效",
   },
   {
     name: "搜狐号",
     category: "cn-major",
-    mode: "ext-editor",
-    highlight: "富文本图文同步至搜狐号草稿箱",
+    mode: "ext-generic",
+    tier: "experimental",
+    highlight: "实验性通用注入：富文本图文同步至搜狐号草稿箱，平台改版可能失效",
   },
-  // 技术社区与博客 (12)
+  // 技术社区与博客 (12: 9 稳定 / 3 实验性)
   {
     name: "稀土掘金",
     category: "tech-blog",
-    mode: "ext-api",
-    highlight: "自动传图到掘金图床，原生 Markdown 直写草稿箱",
+    mode: "ext-dedicated",
+    tier: "stable",
+    highlight: "专用驱动：自动传图到掘金图床，原生 Markdown 直写草稿箱",
   },
   {
     name: "GitHub Markdown",
     category: "tech-blog",
     mode: "api",
+    tier: "stable",
     highlight: "直推分支或自动创建 PR，完美适配 Astro / Hexo / Hugo 博客",
   },
   {
     name: "Ghost",
     category: "tech-blog",
     mode: "api",
+    tier: "stable",
     highlight: "Admin API JWT 认证、自动传图，支持 Newsletter 邮件推送",
   },
   {
     name: "WordPress",
     category: "tech-blog",
     mode: "api",
+    tier: "stable",
     highlight: "官方 REST API 自动上传特色图、正文图并设置分类标签",
   },
   {
     name: "Dev.to",
     category: "tech-blog",
     mode: "api",
+    tier: "stable",
     highlight: "Forem 官方 API 原生提交英文技术 Markdown 与系列文章",
   },
   {
     name: "Hashnode",
     category: "tech-blog",
     mode: "api",
+    tier: "stable",
     highlight: "GraphQL v2 自动创建英文技术博客草稿或正式发布",
   },
   {
     name: "CSDN",
     category: "tech-blog",
-    mode: "ext-editor",
-    highlight: "标准 Markdown 注入编辑器并触发保存草稿",
+    mode: "ext-dedicated",
+    tier: "stable",
+    highlight: "专用驱动：标准 Markdown 注入编辑器并触发保存草稿",
   },
   {
     name: "简书",
     category: "tech-blog",
-    mode: "ext-api",
-    highlight: "自动定位默认文集并直写 Markdown 草稿",
+    mode: "ext-dedicated",
+    tier: "stable",
+    highlight: "专用驱动：自动定位默认文集并直写 Markdown 草稿",
   },
   {
     name: "博客园",
     category: "tech-blog",
-    mode: "ext-api",
-    highlight: "原生后台接口直写 Markdown 随笔草稿",
+    mode: "ext-dedicated",
+    tier: "stable",
+    highlight: "专用驱动：原生后台接口直写 Markdown 随笔草稿",
   },
   {
     name: "思否 SegmentFault",
     category: "tech-blog",
-    mode: "ext-editor",
-    highlight: "标准 Markdown 注入思否写作页并保存草稿",
+    mode: "ext-generic",
+    tier: "experimental",
+    highlight: "实验性通用注入：Markdown 注入思否写作页，平台改版可能失效",
   },
   {
     name: "开源中国 OSChina",
     category: "tech-blog",
-    mode: "ext-editor",
-    highlight: "技术 Markdown 注入 OSChina 博客草稿",
+    mode: "ext-generic",
+    tier: "experimental",
+    highlight: "实验性通用注入：Markdown 注入 OSChina 草稿，平台改版可能失效",
   },
   {
     name: "豆瓣日记",
     category: "tech-blog",
-    mode: "ext-editor",
-    highlight: "深度长文与配图注入豆瓣日记草稿箱",
+    mode: "ext-generic",
+    tier: "experimental",
+    highlight: "实验性通用注入：长文与配图注入豆瓣日记草稿箱，平台改版可能失效",
   },
-  // 知识库与垂类 (6)
+  // 知识库与垂类 (6: 4 稳定 / 2 实验性)
   {
     name: "语雀",
     category: "vertical-kb",
     mode: "api",
+    tier: "stable",
     highlight: "Open API 自动写入团队或个人知识库文档",
   },
   {
     name: "Notion",
     category: "vertical-kb",
     mode: "api",
+    tier: "stable",
     highlight: "文章自动转为原生 Notion Blocks 写入指定 Database",
   },
   {
     name: "Telegram 频道",
     category: "vertical-kb",
     mode: "api",
+    tier: "stable",
     highlight: "Bot API 图文播报，长文自动智能分段发送",
   },
   {
     name: "Discord",
     category: "vertical-kb",
     mode: "api",
+    tier: "stable",
     highlight: "支持普通频道 Embed 与 Forum 社区论坛自动开帖",
   },
   {
     name: "雪球专栏",
     category: "vertical-kb",
-    mode: "ext-editor",
-    highlight: "财经研报与深度观点注入雪球专栏草稿箱",
+    mode: "ext-generic",
+    tier: "experimental",
+    highlight: "实验性通用注入：长文注入雪球专栏草稿箱，平台改版可能失效",
   },
   {
     name: "微信视频号图文",
     category: "vertical-kb",
-    mode: "ext-editor",
-    highlight: "自动切图文模式、传配图并填入短标题与正文",
+    mode: "ext-generic",
+    tier: "experimental",
+    highlight: "实验性通用注入：图文短文案与多图上传，高风控且平台改版可能失效",
   },
-  // 海外与自动化 (6)
+  // 海外与自动化 (6: 4 稳定 / 2 实验性)
   {
     name: "Bluesky",
     category: "global-auto",
     mode: "api",
+    tier: "stable",
     highlight: "AT Protocol 官方直发，长文自动拆条连续 Thread",
   },
   {
     name: "Mastodon",
     category: "global-auto",
     mode: "api",
+    tier: "stable",
     highlight: "支持任意实例，图片直传与长文串推",
-  },
-  {
-    name: "Medium",
-    category: "global-auto",
-    mode: "ext-editor",
-    highlight: "绕过已停发的 Integration Token，复用浏览器直写草稿",
-  },
-  {
-    name: "Substack",
-    category: "global-auto",
-    mode: "ext-editor",
-    highlight: "Newsletter 富文本草稿一键同步至 Substack 编辑器",
   },
   {
     name: "Postiz 网关",
     category: "global-auto",
     mode: "api",
+    tier: "stable",
     highlight: "复用一套网关扩展对接 X / LinkedIn / Threads 等海外社媒",
   },
   {
     name: "通用 Webhook",
     category: "global-auto",
     mode: "api",
+    tier: "stable",
     highlight: "带幂等键与 HMAC-SHA256 签名，轻松串联 n8n / 自研 CMS",
+  },
+  {
+    name: "Medium",
+    category: "global-auto",
+    mode: "ext-generic",
+    tier: "experimental",
+    highlight: "实验性通用注入：复用浏览器直写草稿，平台改版可能失效",
+  },
+  {
+    name: "Substack",
+    category: "global-auto",
+    mode: "ext-generic",
+    tier: "experimental",
+    highlight: "实验性通用注入：Newsletter 富文本草稿同步，平台改版可能失效",
   },
 ];
 
@@ -387,7 +424,7 @@ const COMPARISON_ROWS = [
   {
     dimension: "覆盖平台广度",
     others: "只支持公众号或少数国外平台，国内大站接不进来",
-    ours: "34 个全渠道：14 个官方 API 无人值守 + 20 个官方浏览器插件全覆盖",
+    ours: "34 个渠道明确分级：22 个稳定渠道（14 官方 API + 8 扩展专用驱动）+ 12 个实验性通用注入渠道",
   },
   {
     dimension: "多账号与 Cookie 安全",
@@ -541,7 +578,7 @@ export default function Home() {
               <div className="inline-flex flex-wrap items-center gap-2 rounded-full border border-fd-border bg-fd-background/90 px-3 py-1 text-xs text-fd-muted-foreground shadow-2xs backdrop-blur-xs">
                 <span className="size-1.5 rounded-full bg-fd-primary" />
                 <span className="font-semibold text-fd-foreground">TrendPublish v4</span>
-                <span>开源自托管 · 34 个发布渠道 · 官方浏览器插件本地加密多账号</span>
+                <span>开源自托管 · 22 稳定 + 12 实验性发布渠道 · 本地加密多账号插件</span>
               </div>
 
               <h1 className="text-3xl font-bold leading-[1.15] tracking-tight text-fd-foreground sm:text-5xl">
@@ -553,7 +590,7 @@ export default function Home() {
               <p className="max-w-2xl text-base leading-relaxed text-fd-muted-foreground sm:text-lg">
                 从全网追踪资讯、抓取原文逐句核验出处，到按每个平台的调性自动改写与排版配图，再通过{" "}
                 <strong className="font-semibold text-fd-foreground">
-                  14 个稳定官方 API + 20 个官方浏览器插件渠道
+                  22 个稳定渠道（14 官方 API + 8 扩展专用驱动）与 12 个实验性通用注入渠道
                 </strong>{" "}
                 安全送达各平台草稿箱。
                 <span className="text-fd-foreground">
@@ -915,17 +952,16 @@ export default function Home() {
             <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
               <div className="max-w-2xl space-y-2">
                 <p className="font-mono text-xs font-semibold tracking-wider text-fd-primary uppercase">
-                  34 Publishing Channels
+                  34 Publishing Channels · 22 Stable + 12 Experimental
                 </p>
                 <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
-                  国内外 34 个主流内容平台，一套工作台全打通
+                  34 个国内外内容平台，稳定与实验性透明分级
                 </h2>
                 <p className="text-sm leading-relaxed text-fd-muted-foreground">
-                  有开放接口的 14 个平台走
-                  <strong className="text-fd-foreground">官方 API 无人值守直发</strong>；无个人 API
-                  的 20 个国内外大站走
-                  <strong className="text-fd-foreground">官方 Chrome / Edge 浏览器插件</strong>
-                  ，复用本机登录态并支持本地加密多账号切换。
+                  <strong className="text-fd-foreground">22 个稳定渠道</strong>包含 14 个官方 API
+                  专用实现与 8 个浏览器扩展专用驱动；其余{" "}
+                  <strong className="text-fd-foreground">12 个实验性渠道</strong>
+                  采用通用编辑器选择器注入，受目标平台改版影响，建议草稿箱复核。
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -937,13 +973,13 @@ export default function Home() {
                   <ArrowRight className="size-3.5" />
                 </Link>
                 <a
-                  href="https://github.com/liyown/ai-trend-publish/releases/latest"
+                  href="https://becomeopc.com/trendpublish/downloads/extension.zip"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 rounded-lg border border-fd-border bg-fd-background px-4 py-2 text-xs font-medium text-fd-foreground transition hover:bg-fd-accent"
                 >
                   <Download className="size-3.5" />
-                  下载浏览器插件 (.zip)
+                  下载离线扩展包 (.zip)
                 </a>
               </div>
             </div>
@@ -987,7 +1023,7 @@ export default function Home() {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <h3 className="text-sm font-semibold text-fd-foreground">{item.name}</h3>
-                    <ChannelModeBadge mode={item.mode} />
+                    <ChannelModeBadge mode={item.mode} tier={item.tier} />
                   </div>
                   <p className="text-xs leading-relaxed text-fd-muted-foreground">
                     {item.highlight}
@@ -1209,24 +1245,24 @@ export default function Home() {
   );
 }
 
-function ChannelModeBadge({ mode }: { mode: ChannelDeliveryMode }) {
+function ChannelModeBadge({ mode, tier }: { mode: ChannelDeliveryMode; tier: ChannelTier }) {
   if (mode === "api") {
     return (
       <span className="shrink-0 rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300">
-        官方 API
+        稳定 · 官方 API
       </span>
     );
   }
-  if (mode === "ext-api") {
+  if (tier === "stable") {
     return (
       <span className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-        插件直写
+        稳定 · 专用驱动
       </span>
     );
   }
   return (
     <span className="shrink-0 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
-      插件注入
+      实验性 · 通用注入
     </span>
   );
 }

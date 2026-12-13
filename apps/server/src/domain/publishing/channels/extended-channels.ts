@@ -10,6 +10,7 @@ import type {
 import {
   ChannelGroup,
   ChannelId,
+  ChannelSupportTier,
   ChannelTransport,
   PublicationTargetStatus,
   type ChannelDefinition,
@@ -47,6 +48,7 @@ export const TELEGRAM_CHANNEL_DEFINITION: ChannelDefinition = {
   description: "通过 Telegram Bot API 向频道推送图文与自动分段 HTML 长文。",
   group: ChannelGroup.Broadcast,
   transports: [ChannelTransport.Api],
+  tier: ChannelSupportTier.Stable,
   connectorIds: [ChannelId.TelegramChannel],
   defaultPublicationType: "post",
 };
@@ -174,6 +176,7 @@ export const DISCORD_CHANNEL_DEFINITION: ChannelDefinition = {
   description: "通过 Discord Webhook 向文字频道或论坛（Forum）发送趋势内容。",
   group: ChannelGroup.Broadcast,
   transports: [ChannelTransport.Api],
+  tier: ChannelSupportTier.Stable,
   connectorIds: [ChannelId.Discord],
   defaultPublicationType: "post",
 };
@@ -303,6 +306,7 @@ export const YUQUE_CHANNEL_DEFINITION: ChannelDefinition = {
   description: "通过语雀 Open API 将 Markdown 文档写入指定知识库。",
   group: ChannelGroup.Knowledge,
   transports: [ChannelTransport.Api],
+  tier: ChannelSupportTier.Stable,
   connectorIds: [ChannelId.Yuque],
   defaultPublicationType: "article",
 };
@@ -395,6 +399,7 @@ export const NOTION_CHANNEL_DEFINITION: ChannelDefinition = {
   description: "通过 Notion Open API 将结构化内容写入指定 Database 页面。",
   group: ChannelGroup.Knowledge,
   transports: [ChannelTransport.Api],
+  tier: ChannelSupportTier.Stable,
   connectorIds: [ChannelId.Notion],
   defaultPublicationType: "article",
 };
@@ -487,6 +492,7 @@ export const POSTIZ_CHANNEL_DEFINITION: ChannelDefinition = {
   description: "通过 Postiz Public API 统一分发至 X / LinkedIn / Bluesky / Threads 等海外社媒。",
   group: ChannelGroup.Gateway,
   transports: [ChannelTransport.Api],
+  tier: ChannelSupportTier.Stable,
   connectorIds: [ChannelId.Postiz],
   defaultPublicationType: "post",
 };

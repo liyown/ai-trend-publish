@@ -8,6 +8,7 @@ import type {
 import {
   ChannelGroup,
   ChannelId,
+  ChannelSupportTier,
   ChannelTransport,
   PublicationTargetStatus,
   type ChannelDefinition,
@@ -49,6 +50,7 @@ export const BLUESKY_CHANNEL_DEFINITION: ChannelDefinition = {
   description: "通过 AT Protocol 官方协议发布动态、封面图并自动拆分为连推 Thread。",
   group: ChannelGroup.Broadcast,
   transports: [ChannelTransport.Api],
+  tier: ChannelSupportTier.Stable,
   connectorIds: [ChannelId.Bluesky],
   defaultPublicationType: "post",
 };
@@ -187,6 +189,7 @@ export const MASTODON_CHANNEL_DEFINITION: ChannelDefinition = {
   description: "通过 Mastodon 官方 REST API 发布嘟文、图片与分段连帖。",
   group: ChannelGroup.Broadcast,
   transports: [ChannelTransport.Api],
+  tier: ChannelSupportTier.Stable,
   connectorIds: [ChannelId.Mastodon],
   defaultPublicationType: "post",
 };
@@ -316,6 +319,7 @@ export const DEVTO_CHANNEL_DEFINITION: ChannelDefinition = {
   description: "通过 Dev.to 官方 REST API 原生提交 Markdown 技术文章。",
   group: ChannelGroup.Blog,
   transports: [ChannelTransport.Api],
+  tier: ChannelSupportTier.Stable,
   connectorIds: [ChannelId.Devto],
   defaultPublicationType: "article",
 };
@@ -407,6 +411,7 @@ export const HASHNODE_CHANNEL_DEFINITION: ChannelDefinition = {
   description: "通过 Hashnode 官方 GraphQL API v2 创建开发者博客草稿或正式文章。",
   group: ChannelGroup.Blog,
   transports: [ChannelTransport.Api],
+  tier: ChannelSupportTier.Stable,
   connectorIds: [ChannelId.Hashnode],
   defaultPublicationType: "article",
 };

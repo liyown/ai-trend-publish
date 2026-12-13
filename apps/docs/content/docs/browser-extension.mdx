@@ -1,6 +1,6 @@
 ---
 title: 官方浏览器发布伴侣
-description: 零开发环境直接安装 Chrome / Edge MV3 插件、配对接入、引导扫码登录、本地 AES-GCM 多账号隔离与排错全指南
+description: 通过 Chrome Web Store 一键安装 Chrome / Ego / Edge MV3 插件（支持离线 ZIP 备选）、配对接入、引导扫码登录、本地 AES-GCM 多账号隔离与排错全指南
 ---
 
 对于没有稳定开放 API 的国内主流内容与技术平台（知乎、掘金、小红书、B 站专栏、微信公众号网页版、抖音图文、今日头条、CSDN、思否等），以及已停止发放个人 Integration Token 的海外平台（Medium、Substack），TrendPublish 提供官方 **Manifest V3 浏览器发布伴侣（TrendPublish Companion）**。
@@ -17,27 +17,44 @@ description: 零开发环境直接安装 Chrome / Edge MV3 插件、配对接入
   服务端**。扩展与服务端之间的心跳只同步脱敏后的账号元数据（`slotId`、`platformUserId`、`username`、`status`）。
 </Callout>
 
-## 第一步：安装浏览器插件（Chrome / Edge）
+## 第一步：安装浏览器插件（Chrome / Ego / Edge）
 
-无需克隆仓库或安装 Node.js，推荐直接下载官方预打包好的扩展压缩包：
+无需克隆仓库或安装 Node.js，推荐直接通过 Chrome Web Store 一键安装（Chrome、Ego Browser、Edge 均支持）；如处于离线环境或需开发者调试，也可使用离线压缩包侧载或源码构建：
 
-<Tabs items={["直接下载安装（推荐，无需开发环境）", "从源码自行构建"]}>
-  <Tab value="直接下载安装（推荐，无需开发环境）">
+<Tabs items={["Chrome Web Store 一键安装（推荐）", "离线包侧载（备选）", "从源码自行构建"]}>
+  <Tab value="Chrome Web Store 一键安装（推荐）">
     <Steps>
       <Step>
-        ### 下载官方扩展包
+        ### 打开商店页面并一键安装
 
-        直接下载 [官方扩展压缩包（trendpublish-extension-chrome.zip）](https://becomeopc.com/trendpublish/downloads/extension.zip)。
+        前往 [Chrome Web Store 安装 TrendPublish Companion](https://chromewebstore.google.com/detail/trendpublish-companion/bchjgiadhmnjjhdnifelpbofoenhnkjo)，点击「添加至 Chrome」完成安装。在 **Ego Browser** 或 **Microsoft Edge** 中打开同一链接亦可直接安装。
+      </Step>
+      <Step>
+        ### 固定到浏览器工具栏
+
+        点击浏览器右上角拼图图标，把 **TrendPublish Companion** 固定（Pin）到工具栏，方便随时打开侧边栏工作台。
+      </Step>
+    </Steps>
+
+  </Tab>
+  <Tab value="离线包侧载（备选）">
+    适合无法访问 Chrome 商店的离线环境或开发者手动加载：
+
+    <Steps>
+      <Step>
+        ### 下载官方离线扩展包
+
+        直接下载 [官方离线扩展压缩包（extension.zip）](https://becomeopc.com/trendpublish/downloads/extension.zip)。
       </Step>
       <Step>
         ### 解压到固定目录
 
-        将压缩包解压到一个**不会被误删或清理的固定目录**（例如 `~/Applications/trendpublish-extension` 或 `D:\trendpublish-extension`）。Chrome 加载已解压扩展后会持续读取该目录。
+        将压缩包解压到一个**不会被误删或清理的固定目录**（例如 `~/Applications/trendpublish-extension` 或 `D:\trendpublish-extension`）。浏览器加载已解压扩展后会持续读取该目录。
       </Step>
       <Step>
-        ### 加载到 Chrome / Edge
+        ### 加载到 Chrome / Ego / Edge
 
-        1. 在浏览器地址栏打开 `chrome://extensions/`（Edge 打开 `edge://extensions/`）；
+        1. 在浏览器地址栏打开 `chrome://extensions/`（Edge 打开 `edge://extensions/`，Ego Browser 打开扩展管理页）；
         2. 打开右上角的 **开发者模式** 开关；
         3. 点击左上角 **加载已解压的扩展程序**，选中刚才解压出来的目录（内含 `manifest.json`）；
         4. 点击浏览器右上角拼图图标，把 **TrendPublish Companion** 固定（Pin）到工具栏，方便随时打开侧边栏工作台。

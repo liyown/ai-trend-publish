@@ -2,6 +2,8 @@ const DASHBOARD_SOURCE = "trendpublish-dashboard";
 const EXTENSION_SOURCE = "trendpublish-extension";
 
 export const EGO_BROWSER_OFFICIAL_URL = "https://lite.ego.app/";
+export const EXTENSION_CHROME_STORE_URL =
+  "https://chromewebstore.google.com/detail/trendpublish-companion/bchjgiadhmnjjhdnifelpbofoenhnkjo";
 export const EXTENSION_DIRECT_ZIP_URL =
   "https://becomeopc.com/trendpublish/downloads/extension.zip";
 export const EXTENSION_DOCS_URL = "https://becomeopc.com/trendpublish/zh/docs/browser-extension";
@@ -96,7 +98,7 @@ export function pairCompanionExtension(
         finish({
           ok: false,
           error:
-            "未检测到扩展响应（若未安装扩展或使用自定义域名，请先下载安装扩展或复制下方 60 秒配对码粘贴到扩展「设置」页）。",
+            "未检测到扩展响应（若未安装扩展或使用自定义域名，请先从 Chrome 商店安装扩展或用离线 ZIP 侧载，或复制下方 60 秒配对码粘贴到扩展「设置」页）。",
         }),
       timeoutMs,
     );

@@ -32,6 +32,7 @@ import { applySourcePack } from "#platform/api/sources.ts";
 import { useWorkspaceSnapshot } from "#platform/api/use-workspace-snapshot.ts";
 import {
   EGO_BROWSER_OFFICIAL_URL,
+  EXTENSION_CHROME_STORE_URL,
   EXTENSION_DIRECT_ZIP_URL,
   EXTENSION_DOCS_URL,
   formatQuickPairCode,
@@ -57,7 +58,7 @@ type WizardPhase = "model" | "starter" | "extension";
  * 3-minute inline onboarding wizard:
  * 1. Pick a model preset + paste 1 API key (verified with real Tool Calling probe)
  * 2. One-click install a zero-key Starter Pack & generate the first grounded draft
- * 3. Optional 1-click browser extension pairing (or Ego Browser + ZIP download)
+ * 3. Optional 1-click browser extension pairing (Chrome Web Store primary, offline ZIP fallback, or Ego Browser)
  */
 export function OnboardingWizard() {
   const navigate = useNavigate();
@@ -566,6 +567,15 @@ export function OnboardingWizard() {
               </div>
               <div className="flex flex-wrap gap-2">
                 <a
+                  href={EXTENSION_CHROME_STORE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-2)]"
+                >
+                  <ExternalLink className="size-3.5" />
+                  Chrome 商店一键安装
+                </a>
+                <a
                   href={EGO_BROWSER_OFFICIAL_URL}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -578,10 +588,10 @@ export function OnboardingWizard() {
                   href={EXTENSION_DIRECT_ZIP_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-2)]"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] px-2 text-xs text-[var(--muted-strong)] hover:text-[var(--ink)]"
                 >
                   <Download className="size-3.5" />
-                  下载扩展包（国内直连）
+                  离线 ZIP（备选）
                 </a>
                 <a
                   href={EXTENSION_DOCS_URL}

@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { formatQuickPairCode, EGO_BROWSER_OFFICIAL_URL } from "./extension-bridge.ts";
+import {
+  EGO_BROWSER_OFFICIAL_URL,
+  EXTENSION_CHROME_STORE_URL,
+  EXTENSION_DIRECT_ZIP_URL,
+  formatQuickPairCode,
+} from "./extension-bridge.ts";
 import { buildPresetConnectionPayload, MODEL_PROVIDER_PRESETS } from "./model-presets.ts";
 import {
   buildStarterContentPlanPayload,
@@ -62,5 +67,11 @@ describe("onboarding model presets, starter packs, and extension bridge helpers"
       "http://127.0.0.1:53683|tp_pair_abc",
     );
     expect(EGO_BROWSER_OFFICIAL_URL).toBe("https://lite.ego.app/");
+    expect(EXTENSION_CHROME_STORE_URL).toBe(
+      "https://chromewebstore.google.com/detail/trendpublish-companion/bchjgiadhmnjjhdnifelpbofoenhnkjo",
+    );
+    expect(EXTENSION_DIRECT_ZIP_URL).toBe(
+      "https://becomeopc.com/trendpublish/downloads/extension.zip",
+    );
   });
 });

@@ -12,6 +12,7 @@ import {
 import { Button } from "#components/ui/button.tsx";
 import {
   EGO_BROWSER_OFFICIAL_URL,
+  EXTENSION_CHROME_STORE_URL,
   EXTENSION_DIRECT_ZIP_URL,
   EXTENSION_DOCS_URL,
 } from "#platform/extension-bridge.ts";
@@ -67,13 +68,22 @@ export function SetupChecklist() {
       </ol>
       <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-[var(--border)] pt-3 text-xs text-[var(--muted-strong)]">
         <a
+          href={EXTENSION_CHROME_STORE_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 font-medium text-[var(--ink)] hover:underline"
+        >
+          <ExternalLink className="size-3.5" />
+          Chrome 商店安装扩展
+        </a>
+        <a
           href={EXTENSION_DIRECT_ZIP_URL}
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex items-center gap-1 hover:text-[var(--ink)]"
         >
           <Download className="size-3.5" />
-          下载浏览器扩展（国内直连）
+          离线 ZIP（备选）
         </a>
         <a
           href={EGO_BROWSER_OFFICIAL_URL}

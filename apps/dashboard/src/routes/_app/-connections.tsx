@@ -44,6 +44,7 @@ import { suggestConnectionName } from "./-connection-naming.ts";
 export { suggestConnectionName } from "./-connection-naming.ts";
 import {
   EGO_BROWSER_OFFICIAL_URL,
+  EXTENSION_CHROME_STORE_URL,
   EXTENSION_DIRECT_ZIP_URL,
   formatQuickPairCode,
   pairCompanionExtension,
@@ -337,13 +338,22 @@ export function ConnectionsPage({
                 {extBridge?.detected ? "一键配对浏览器扩展" : "生成 60 秒配对码"}
               </Button>
               <a
-                href={EXTENSION_DIRECT_ZIP_URL}
+                href={EXTENSION_CHROME_STORE_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface)]"
               >
+                <ExternalLink className="size-3.5" />
+                Chrome 商店安装
+              </a>
+              <a
+                href={EXTENSION_DIRECT_ZIP_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] px-2.5 text-xs text-[var(--muted-strong)] hover:bg-[var(--surface)] hover:text-[var(--ink)]"
+              >
                 <Download className="size-3.5" />
-                下载扩展 ZIP
+                离线 ZIP（备选）
               </a>
               <a
                 href={EGO_BROWSER_OFFICIAL_URL}

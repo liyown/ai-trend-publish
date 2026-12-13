@@ -40,16 +40,20 @@ pnpm --filter @trendpublish/extension build:firefox
 
 ## 安装、配对与接入步骤
 
-### 方式一：直接下载预打包扩展（推荐，无需开发环境）
+### 方式一：Chrome Web Store 一键安装（推荐，无需开发环境）
 
-1. 直接下载 [官方扩展压缩包（trendpublish-extension-chrome.zip）](https://becomeopc.com/trendpublish/downloads/extension.zip) 并解压到本地固定目录；
-2. 打开 Chrome 的 `chrome://extensions/`（或 Edge 的 `edge://extensions/`），开启右上角「开发者模式」；
-3. 点击「加载已解压的扩展程序」，选择刚才解压出来的目录（内含 `manifest.json`），并将插件图标固定到工具栏；
-4. 在 TrendPublish Dashboard 的 **设置 → 连接 → 发布扩展与网关** 新建「官方浏览器扩展（Chrome / Edge）」连接，设置节点名与高强度配对令牌（Pairing Token）；
-5. 点击工具栏上的 TrendPublish 图标打开侧边栏工作台，在「设置」页填入服务地址（CLI 默认 `http://127.0.0.1:53683`，Docker/源码默认 `http://127.0.0.1:8000`）与同一配对令牌，点击「测试连接」并保存；
-6. 切换到侧边栏「平台」页，点击 **导入当前** 或 **+ 添加账号** 将平台账号加密存入本机保险库，随后在 Dashboard **发布 → 发布账号** 中即可下拉一键绑定指定隔离账号。
+1. 前往 [Chrome Web Store 安装 TrendPublish Companion](https://chromewebstore.google.com/detail/trendpublish-companion/bchjgiadhmnjjhdnifelpbofoenhnkjo)（Chrome、Ego Browser、Edge 均支持直接安装），并将插件图标固定到工具栏；
+2. 在 TrendPublish Dashboard 的 **设置 → 连接 → 发布扩展与网关** 新建「官方浏览器扩展（Chrome / Edge）」连接（或使用一键配对），设置节点名与高强度配对令牌（Pairing Token）；
+3. 点击工具栏上的 TrendPublish 图标打开侧边栏工作台，在「设置」页填入服务地址（CLI 默认 `http://127.0.0.1:53683`，Docker/源码默认 `http://127.0.0.1:8000`）与同一配对令牌，点击「测试连接」并保存；
+4. 切换到侧边栏「平台」页，点击 **导入当前** 或 **+ 添加账号** 将平台账号加密存入本机保险库，随后在 Dashboard **发布 → 发布账号** 中即可下拉一键绑定指定隔离账号。
 
-### 方式二：从源码本地构建
+### 方式二：离线扩展包侧载（备选：离线环境 / 开发者）
+
+1. 直接下载 [官方离线扩展压缩包（extension.zip）](https://becomeopc.com/trendpublish/downloads/extension.zip) 并解压到本地固定目录；
+2. 打开 Chrome 的 `chrome://extensions/`（或 Edge 的 `edge://extensions/`、Ego Browser 扩展管理），开启右上角「开发者模式」；
+3. 点击「加载已解压的扩展程序」，选择刚才解压出来的目录（内含 `manifest.json`），并将插件图标固定到工具栏；后续配对与多账号入库步骤同方式一。
+
+### 方式三：从源码本地构建
 
 1. 在仓库根目录执行 `pnpm install && pnpm run build:extension`；
 2. 加载 `apps/extension/.output/chrome-mv3` 目录，后续配对与多账号入库步骤同上。

@@ -626,6 +626,10 @@ function ConnectionDialog({
         .filter((field) => field.defaultValue !== undefined)
         .map((field) => [field.key, field.defaultValue!]),
     );
+    // Connections saved before the provider selector used TwitterAPI.io credentials.
+    if (editor.definition.id === "twitter" && editor.connection) {
+      defaults.provider = "twitterapi-io";
+    }
     setValues({ ...defaults, ...editor.connection?.settings });
     setClearedCredentials([]);
     setHeaders(JSON.stringify(editor.connection?.overrides?.headers ?? {}, null, 2));
@@ -678,7 +682,7 @@ function ConnectionDialog({
   if (!editor) return null;
   const fields = [...editor.definition.fields].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const isTwitter = editor.definition.id === "twitter";
-  const twitterProvider = values.provider ?? "twitterapi-io";
+  const twitterProvider = values.provider ?? (editor.connection ? "twitterapi-io" : "blipbird");
   const resolveField = (field: ConnectorDefinition["fields"][number]) => {
     if (!isTwitter || field.key !== "bearerToken") return field;
     if (twitterProvider === "blipbird") {

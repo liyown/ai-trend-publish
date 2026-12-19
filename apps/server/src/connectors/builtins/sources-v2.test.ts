@@ -257,13 +257,13 @@ describe("Data Sources v2 search & feed connectors", () => {
     expect(rssList[0]?.title).toBe("Story 1");
   });
 
-  test("twitter connector exposes provider select and uses twitterapi.io by default", async () => {
+  test("new Twitter forms default to Blipbird without redirecting legacy connections", async () => {
     const twitterConnector = sourceConnectors.find((c) => c.id === "twitter")!;
     const providerField = twitterConnector.fields.find((f) => f.key === "provider");
     expect(providerField).toMatchObject({
       location: "settings",
       input: "select",
-      defaultValue: "twitterapi-io",
+      defaultValue: "blipbird",
       options: [
         { value: "twitterapi-io", label: "twitterapi.io（已停服）" },
         { value: "official", label: "官方 X API（api.x.com）" },
@@ -316,7 +316,7 @@ describe("Data Sources v2 search & feed connectors", () => {
     );
     const clients = createStandaloneConnectorClients(twitter, {
       id: "conn-twitter-blipbird",
-      settings: { provider: "blipbird" },
+      settings: { provider: twitter.fields.find((field) => field.key === "provider")!.defaultValue! },
       credentials: { bearerToken: "blipbird_test_example" },
       transport,
     });

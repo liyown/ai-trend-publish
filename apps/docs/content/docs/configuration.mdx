@@ -76,20 +76,13 @@ OTEL_SERVICE_NAME=trendpublish
   自己只做“一次请求、一次协议映射”，这样排错时你永远清楚到底发出了什么请求。
 </Callout>
 
-### X / Twitter 数据源配置（`twitterapi.io` / 官方 X API）
+### X / Twitter 数据源配置（官方 X API / Blipbird）
 
 在 **设置 → 连接 → 信息来源增强** 中添加 **X / Twitter**（`connectorId: "twitter"`）时，可在「接口服务商（`settings.provider`）」下拉框中按需选择：
 
-- **`twitterapi-io`（默认）**：通过 **[twitterapi.io（Prism Data API）](https://twitterapi.io/?ref=0uos0u4v&utm_source=github&utm_medium=readme_sponsor&utm_campaign=ai_trend_publish)** 的 `https://api.twitterapi.io/twitter/tweet/advanced_search` 接口发起检索（使用 `X-API-Key` 请求头）；
+- **`blipbird`（新建连接时默认选择）**：使用 Blipbird 的新密钥，通过 `X-API-Key` 请求头调用 `https://api.blipbird.com/twitter/tweet/advanced_search`。可先使用测试密钥验证示例数据。
+- **`twitterapi-io`（原默认配置）**：[twitterapi.io（Prism Data API）](https://twitterapi.io/?ref=0uos0u4v&utm_source=github&utm_medium=readme_sponsor&utm_campaign=ai_trend_publish) 已停服。已有连接不会自动切换或转发旧密钥。请手动更换服务商和密钥，再测试连接。
 - **`official`**：直接调用官方 X API（`https://api.x.com/2/tweets/search/recent`，使用 `Authorization: Bearer` 请求头），不会将官方 Bearer Token 发送给第三方接口。
-
-<Callout type="info" title="Sponsor · Prism Data API（twitterapi.io）推荐福利">
-  通过推荐链接注册并获取 `twitterapi.io` API Key：[前往 twitterapi.io
-  注册并领取福利](https://twitterapi.io/?ref=0uos0u4v&utm_source=github&utm_medium=readme_sponsor&utm_campaign=ai_trend_publish)
-</Callout>
-
-- 新用户免费 $0.10 启动额度 = 10,000 credits，约 660 条推文，免信用卡，机器人验证后即得。
-- 通过推荐链接注册的用户，首次充值额外 +10% credits，31 天内有效。
 
 #### 主配置示例
 
@@ -98,13 +91,13 @@ OTEL_SERVICE_NAME=trendpublish
 ```json
 {
   "connectorId": "twitter",
-  "name": "X / Twitter (twitterapi.io)",
+  "name": "X / Twitter (Blipbird)",
   "enabled": true,
   "settings": {
-    "provider": "twitterapi-io"
+    "provider": "blipbird"
   },
   "credentials": {
-    "bearerToken": "<your-twitterapi-io-api-key>"
+    "bearerToken": "<your-blipbird-api-key>"
   }
 }
 ```

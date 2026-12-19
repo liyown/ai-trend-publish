@@ -626,6 +626,10 @@ function ConnectionDialog({
         .filter((field) => field.defaultValue !== undefined)
         .map((field) => [field.key, field.defaultValue!]),
     );
+    // Connections saved before the provider selector used TwitterAPI.io credentials.
+    if (editor.definition.id === "twitter" && editor.connection) {
+      defaults.provider = "twitterapi-io";
+    }
     setValues({ ...defaults, ...editor.connection?.settings });
     setClearedCredentials([]);
     setHeaders(JSON.stringify(editor.connection?.overrides?.headers ?? {}, null, 2));
@@ -678,9 +682,16 @@ function ConnectionDialog({
   if (!editor) return null;
   const fields = [...editor.definition.fields].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const isTwitter = editor.definition.id === "twitter";
-  const twitterProvider = values.provider === "official" ? "official" : "twitterapi-io";
+  const twitterProvider = values.provider ?? (editor.connection ? "twitterapi-io" : "blipbird");
   const resolveField = (field: ConnectorDefinition["fields"][number]) => {
     if (!isTwitter || field.key !== "bearerToken") return field;
+    if (twitterProvider === "blipbird") {
+      return {
+        ...field,
+        label: "Blipbird API Key",
+        description: "使用新建的 Blipbird 密钥。请求会发送到 api.blipbird.com。",
+      };
+    }
     return twitterProvider === "official"
       ? {
           ...field,
@@ -713,7 +724,9 @@ function ConnectionDialog({
       size="medium"
     >
       <div className="grid gap-4">
-        {isTwitter && twitterProvider !== "official" ? <TwitterApiSponsorCard compact /> : null}
+        {isTwitter && twitterProvider === "twitterapi-io" ? (
+          <TwitterApiSponsorCard compact />
+        ) : null}
         {!editor.connection &&
         (editor.definition.id === "openai-compatible" || editor.definition.id === "gemini") ? (
           <div className="grid gap-2 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] p-3">

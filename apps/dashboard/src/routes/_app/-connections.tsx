@@ -427,7 +427,9 @@ export function ConnectionsPage({
               meta={
                 <span className="flex flex-wrap items-center gap-1">
                   {connection.connectorId === "twitter" ? (
-                    connection.settings.provider === "official" ? (
+                    connection.settings.provider === "blipbird" ? (
+                      <Badge>Blipbird</Badge>
+                    ) : connection.settings.provider === "official" ? (
                       <Badge>官方 X API</Badge>
                     ) : (
                       <>
@@ -682,14 +684,16 @@ function ConnectionDialog({
   if (!editor) return null;
   const fields = [...editor.definition.fields].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const isTwitter = editor.definition.id === "twitter";
-  const twitterProvider = values.provider ?? (editor.connection ? "twitterapi-io" : "blipbird");
+  const twitterProvider = values.provider;
+  const previousProvider = editor.connection?.settings.provider ?? "twitterapi-io";
   const resolveField = (field: ConnectorDefinition["fields"][number]) => {
     if (!isTwitter || field.key !== "bearerToken") return field;
+    if (!twitterProvider) return field;
     if (twitterProvider === "blipbird") {
       return {
         ...field,
         label: "Blipbird API Key",
-        description: "使用新建的 Blipbird 密钥。请求会发送到 api.blipbird.com。",
+        description: "请填写独立密钥。测试密钥返回示例数据，正式密钥发往 api.blipbird.com 的成功查询即使没有结果也会计费。",
       };
     }
     return twitterProvider === "official"
@@ -713,6 +717,9 @@ function ConnectionDialog({
     if (!field.required) return false;
     const value = values[field.key];
     if (value !== undefined && value !== "") return false;
+    if (isTwitter && field.key === "bearerToken" && twitterProvider !== previousProvider) {
+      return true;
+    }
     return !(field.location === "credentials" && editor.connection?.credentialState[field.key]);
   });
   return (
@@ -965,6 +972,11 @@ function ConnectionField({
           value={connectionFieldValue(value)}
           onChange={(event) => onChange(event.target.value)}
         >
+          {field.key === "provider" && field.required && !connectionFieldValue(value) ? (
+            <option value="" disabled>
+              请选择{field.label}
+            </option>
+          ) : null}
           {field.options?.map((option) => (
             <option key={option.value} value={option.value}>
               {option.label}

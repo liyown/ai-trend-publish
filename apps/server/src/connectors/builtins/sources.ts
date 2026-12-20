@@ -182,7 +182,6 @@ const baseSourceConnectors = providers.map((provider) => {
               label: "接口服务商",
               input: "select" as const,
               required: true,
-              defaultValue: "blipbird",
               options: [
                 { value: "twitterapi-io", label: "twitterapi.io（已停服）" },
                 { value: "official", label: "官方 X API（api.x.com）" },

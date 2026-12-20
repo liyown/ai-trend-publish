@@ -80,7 +80,7 @@ OTEL_SERVICE_NAME=trendpublish
 
 在 **设置 → 连接 → 信息来源增强** 中添加 **X / Twitter**（`connectorId: "twitter"`）时，可在「接口服务商（`settings.provider`）」下拉框中按需选择：
 
-- **`blipbird`（新建连接时默认选择）**：使用 Blipbird 的新密钥，通过 `X-API-Key` 请求头调用 `https://api.blipbird.com/twitter/tweet/advanced_search`。可先使用测试密钥验证示例数据。
+- **`blipbird`（需主动选择）**：使用 Blipbird 的新密钥，通过 `X-API-Key` 请求头调用 `https://api.blipbird.com/twitter/tweet/advanced_search`。可先使用测试密钥验证示例数据。正式密钥按整页计费，成功的空搜索也会收取最低费用。
 - **`twitterapi-io`（原默认配置）**：[twitterapi.io（Prism Data API）](https://twitterapi.io/?ref=0uos0u4v&utm_source=github&utm_medium=readme_sponsor&utm_campaign=ai_trend_publish) 已停服。已有连接不会自动切换或转发旧密钥。请手动更换服务商和密钥，再测试连接。
 - **`official`**：直接调用官方 X API（`https://api.x.com/2/tweets/search/recent`，使用 `Authorization: Bearer` 请求头），不会将官方 Bearer Token 发送给第三方接口。
 

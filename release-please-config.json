@@ -7,7 +7,6 @@
       "changelog-path": "CHANGELOG.md",
       "draft": false,
       "prerelease": false,
-      "release-as": "4.0.0",
       "extra-files": [
         {
           "type": "json",

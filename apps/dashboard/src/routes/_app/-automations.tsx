@@ -162,7 +162,12 @@ export function AutomationsPage({
       <AutomationDialog
         value={editing}
         open={Boolean(editing)}
-        onOpenChange={(open) => !open && setEditing(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            save.reset();
+            setEditing(null);
+          }
+        }}
         onSave={(body) =>
           save.mutate(
             { id: editing === "new" ? undefined : (editing as Automation).id, body },
@@ -443,8 +448,12 @@ function RunDialog({
   onOpenChange(open: boolean): void;
 }) {
   const [topic, setTopic] = useState("");
-  useEffect(() => setTopic(""), [automation]);
   const run = useStartAutomationRun();
+  const resetRun = run.reset;
+  useEffect(() => {
+    setTopic("");
+    resetRun();
+  }, [automation, resetRun]);
   return (
     <AppDialog
       open={Boolean(automation)}

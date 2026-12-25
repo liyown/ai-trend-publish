@@ -135,7 +135,12 @@ export function PublishingPage({
         workspace={workspace}
         initialChannel={activeChannel}
         open={Boolean(editor)}
-        onOpenChange={(open) => !open && setEditor(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            save.reset();
+            setEditor(null);
+          }
+        }}
         onSave={(body) =>
           save.mutate(
             { id: editor === "new" ? undefined : editor!.id, body },

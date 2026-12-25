@@ -120,7 +120,12 @@ function IdentitiesPage() {
       <IdentityDialog
         identity={editing}
         open={Boolean(editing)}
-        onOpenChange={(open) => !open && setEditing(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            save.reset();
+            setEditing(null);
+          }
+        }}
         onSave={(payload) =>
           save.mutate(
             { id: editing === "new" ? undefined : editing!.id, body: payload },

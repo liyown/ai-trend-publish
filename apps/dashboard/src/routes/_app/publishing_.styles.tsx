@@ -237,7 +237,10 @@ function WritingStylesPage() {
           saving={save.isPending}
           error={save.error}
           onOpenChange={(open) => {
-            if (!open) setEditor(null);
+            if (!open) {
+              save.reset();
+              setEditor(null);
+            }
           }}
           onSave={(body) => save.mutate({ id: editor.id, body })}
         />

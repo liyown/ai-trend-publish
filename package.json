@@ -9,7 +9,7 @@
     "dev:dashboard": "pnpm --filter @trendpublish/dashboard dev",
     "dev:docs": "pnpm --filter @trendpublish/docs dev",
     "dev:extension": "pnpm --filter @trendpublish/extension dev",
-    "doctor": "pnpm --filter @trendpublish/server doctor",
+    "doctor": "tsx apps/server/src/ops/doctor.ts",
     "db:generate": "pnpm --filter @trendpublish/server db:generate",
     "db:studio": "pnpm --filter @trendpublish/server db:studio",
     "relay": "tsx apps/server/src/relay/server.ts",

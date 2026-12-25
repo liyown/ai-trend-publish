@@ -112,7 +112,12 @@ function KnowledgePage() {
       <KnowledgeDialog
         value={editing}
         open={Boolean(editing)}
-        onOpenChange={(open) => !open && setEditing(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            save.reset();
+            setEditing(null);
+          }
+        }}
         onSave={(body) =>
           save.mutate(
             { id: editing !== "new" ? editing!.id : undefined, body },

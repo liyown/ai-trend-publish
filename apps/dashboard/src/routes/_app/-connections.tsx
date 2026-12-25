@@ -625,7 +625,13 @@ function ConnectionDialog({
   const [body, setBody] = useState("{}");
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [result, setResult] = useState<{ success: boolean; message: string; latencyMs: number }>();
+  const save = useSaveConnection();
+  const test = useTestConnection();
+  const resetSave = save.reset;
+  const resetTest = test.reset;
   useEffect(() => {
+    resetSave();
+    resetTest();
     if (!editor) return;
     setName(editor.connection?.name ?? editor.suggestedName ?? editor.definition.displayName);
     setEnabled(editor.connection?.enabled ?? true);
@@ -641,7 +647,7 @@ function ConnectionDialog({
     setBody(JSON.stringify(editor.connection?.overrides?.body ?? {}, null, 2));
     setAdvancedOpen(false);
     setResult(undefined);
-  }, [editor]);
+  }, [editor, resetSave, resetTest]);
   const updateFieldValue = (field: ConnectorDefinition["fields"][number], value: JsonValue) => {
     setValues((current) => ({ ...current, [field.key]: value }));
     if (field.location === "credentials" && typeof value === "string" && value.trim()) {
@@ -681,8 +687,6 @@ function ConnectionDialog({
         }
       : undefined,
   });
-  const save = useSaveConnection();
-  const test = useTestConnection();
   if (!editor) return null;
   const fields = [...editor.definition.fields].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const isTwitter = editor.definition.id === "twitter";

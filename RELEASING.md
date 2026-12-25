@@ -28,7 +28,8 @@
    3. **下游渠道分发（仅在 `release-platform` 成功后并行触发）**：
       - [npm-publish.yml](.github/workflows/npm-publish.yml)：通过 npm OIDC Trusted Publishing 发布 `@becomeopc/trendpublish`（供开发者使用）。
       - [docker-image.yml](.github/workflows/docker-image.yml)：推送多架构 Docker 镜像（`ghcr.io/liyown/ai-trend-publish` 与 `docker.io/liuyaowen0925/ai-trend-publish`）。
-   4. **首发与日常验收校验**：目前流水线未内置跨渠道漂移校验 job，发版后可核对 `/api/v1/releases/public/products/trendpublish/latest?channel=<channel>`、npm dist-tag 与 Docker tag 是否指向同一版本；下游渠道失败不会回滚已发布的平台版本。
+      - **Homebrew Tap（`becomeopc/homebrew-tap`）**：由 `becomeopc/homebrew-tap` 仓库内无密钥自同步工作流 `.github/workflows/update-formulae.yml` 每 6 小时自动拉取 BecomeOPC Releases（优先 `stable` 通道，无稳定版时回退 `next`），并将 `Formula/trendpublish.rb` 指向版本化 `/dl/trendpublish/v<version>/trendpublish-bundle.tar.gz`；正式版发版后如需立刻生效，可在 `becomeopc/homebrew-tap` 手动触发一次 `update-formulae.yml` 的 `workflow_dispatch`。
+   4. **首发与日常验收校验**：目前流水线未内置跨渠道漂移校验 job，发版后可核对 `/api/v1/releases/public/products/trendpublish/latest?channel=<channel>`、npm dist-tag、Homebrew `Formula/trendpublish.rb` 与 Docker tag 是否指向同一版本；下游渠道失败不会回滚已发布的平台版本。
 
 ## 3. Channel / npm dist-tag / Docker 标签对照
 

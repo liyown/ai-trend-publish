@@ -43,4 +43,4 @@ USER node
 
 EXPOSE 8000
 
-CMD ["node_modules/.bin/tsx", "apps/server/src/server.ts"]
+CMD ["node_modules/.bin/tsx", "apps/server/src/index.ts"]

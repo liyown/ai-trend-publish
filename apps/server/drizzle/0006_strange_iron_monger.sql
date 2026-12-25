@@ -1,0 +1,1 @@
+ALTER TABLE `writing_styles` ADD `samples` text;

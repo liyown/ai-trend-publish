@@ -234,6 +234,7 @@ export function toWritingStyle(row: typeof writingStyles.$inferSelect): WritingS
     enabled: row.enabled,
     ...(row.channel ? { channel: row.channel } : {}),
     rules: row.rules,
+    ...(row.samples?.length ? { samples: row.samples } : {}),
     revision: row.revision,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

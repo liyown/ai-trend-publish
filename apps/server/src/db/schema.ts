@@ -40,6 +40,7 @@ import type {
   SourceSignalOrigin,
   WorkspaceJson,
   WritingStyleRules,
+  WritingStyleSample,
   WritingStyleSelection,
 } from "@trendpublish/contracts";
 import type { RequestOverrides } from "#connectors";
@@ -238,6 +239,7 @@ export const writingStyles = sqliteTable(
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
     channel: text("channel"),
     rules: text("rules", { mode: "json" }).$type<WritingStyleRules>().notNull(),
+    samples: text("samples", { mode: "json" }).$type<WritingStyleSample[]>(),
     revision: integer("revision").notNull(),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),

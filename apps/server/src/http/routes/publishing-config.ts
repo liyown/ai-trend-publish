@@ -292,8 +292,22 @@ const activateChannelTemplate = factory.createHandlers(
 );
 
 const uploadChannelTemplateAsset = factory.createHandlers(async (c) => {
+  const contentType = c.req.header("content-type") ?? "";
+  if (!contentType.toLowerCase().includes("multipart/form-data")) {
+    throw new HttpError("固定素材上传必须使用 multipart/form-data", 400);
+  }
+  const declaredLength = Number(c.req.header("content-length") ?? "");
+  const maxMultipartBytes = WEIXIN_TEMPLATE_ASSET_MAX_BYTES + 1024 * 1024;
+  if (Number.isFinite(declaredLength) && declaredLength > maxMultipartBytes) {
+    throw new HttpError("固定素材图片不能超过 10MB", 413);
+  }
   const runtime = await c.var.deps.getRuntime();
-  const form = await c.req.raw.formData();
+  let form: FormData;
+  try {
+    form = await c.req.raw.formData();
+  } catch {
+    throw new HttpError("固定素材上传表单解析失败", 400);
+  }
   const file = form.get("file");
   const alt = formText(form.get("alt"));
   const channel = formText(form.get("channel"));

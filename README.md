@@ -20,7 +20,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
-  <a href="package.json"><img src="https://img.shields.io/badge/Node.js-20.11%2B%20%7C%2024%2B-339933.svg" alt="Node.js" /></a>
+  <a href="package.json"><img src="https://img.shields.io/badge/Node.js-22%2B%20%7C%2024%2B-339933.svg" alt="Node.js" /></a>
   <a href="https://www.npmjs.com/package/@becomeopc/trendpublish"><img src="https://img.shields.io/npm/v/@becomeopc/trendpublish.svg?label=%40becomeopc%2Ftrendpublish" alt="npm" /></a>
   <a href="https://chromewebstore.google.com/detail/trendpublish-companion/bchjgiadhmnjjhdnifelpbofoenhnkjo"><img src="https://img.shields.io/badge/Chrome%20Web%20Store-MV3%20Extension-ea580c.svg" alt="Chrome Web Store" /></a>
   <a href="https://github.com/liyown/ai-trend-publish/pkgs/container/ai-trend-publish"><img src="https://img.shields.io/badge/Docker-GHCR%20%7C%20Docker%20Hub-2496ED.svg" alt="Docker" /></a>
@@ -110,9 +110,9 @@ trendpublish init && trendpublish daemon start
 trendpublish open
 ```
 
-#### 方式三：npm CLI（补充，已有 Node.js 20.11+ 环境）
+#### 方式三：npm CLI（补充，已有 Node.js 22+ 环境）
 
-仅需 **Node.js 20.11+**，无需克隆仓库或手写 `.env`：
+仅需 **Node.js 22+**，无需克隆仓库或手写 `.env`：
 
 ```bash
 npm install -g @becomeopc/trendpublish
@@ -324,7 +324,7 @@ TrendPublish v4.0 彻底移除 Cloudflare Workers / D1 / R2 与 `vite-plus`，�
 - [官方浏览器发布伴侣安装与多账号隔离教程](https://becomeopc.com/trendpublish/zh/docs/browser-extension)
 - [工作台配置与写作风格 / 排版模板](https://becomeopc.com/trendpublish/zh/docs/configuration)
 - [服务器 Docker 部署与微信固定 IP 方案](https://becomeopc.com/trendpublish/zh/docs/deployment)
-- [常见问题与排错手册](https://becomeopc.com/trendpublish/zh/docs/troubleshooting)
+- [常见问题与排错手册](https://becomeopc.com/trendpublish/zh/docs/help)
 - [系统架构与核心机制](https://becomeopc.com/trendpublish/zh/docs/architecture)
 - 开发者参考：[Connector 扩展](apps/docs/content/docs/connectors.mdx) · [REST API 与 SSE 流](apps/docs/content/docs/api/rest-api.mdx) · [更新日志](CHANGELOG.md)
 

@@ -123,7 +123,11 @@ export function useDeleteConnection() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => deleteConnection(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: connectionsKey() }),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: connectionsKey() }),
+        qc.invalidateQueries({ queryKey: ["workspace"] }),
+      ]),
   });
 }
 
@@ -132,7 +136,11 @@ export function useSaveConnection() {
   return useMutation({
     mutationFn: ({ id, body }: { id?: string; body: SaveConnectionPayload }) =>
       id ? updateConnection(id, body) : createConnection(body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: connectionsKey() }),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: connectionsKey() }),
+        qc.invalidateQueries({ queryKey: ["workspace"] }),
+      ]),
   });
 }
 
@@ -407,7 +415,7 @@ export function ConnectionsPage({
           <Pagination
             page={page}
             pageSize={PAGE_SIZE}
-            total={data?.total ?? 0}
+            total={data?.total}
             onChange={onPageChange}
           />
         }
@@ -617,7 +625,13 @@ function ConnectionDialog({
   const [body, setBody] = useState("{}");
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [result, setResult] = useState<{ success: boolean; message: string; latencyMs: number }>();
+  const save = useSaveConnection();
+  const test = useTestConnection();
+  const resetSave = save.reset;
+  const resetTest = test.reset;
   useEffect(() => {
+    resetSave();
+    resetTest();
     if (!editor) return;
     setName(editor.connection?.name ?? editor.suggestedName ?? editor.definition.displayName);
     setEnabled(editor.connection?.enabled ?? true);
@@ -633,7 +647,7 @@ function ConnectionDialog({
     setBody(JSON.stringify(editor.connection?.overrides?.body ?? {}, null, 2));
     setAdvancedOpen(false);
     setResult(undefined);
-  }, [editor]);
+  }, [editor, resetSave, resetTest]);
   const updateFieldValue = (field: ConnectorDefinition["fields"][number], value: JsonValue) => {
     setValues((current) => ({ ...current, [field.key]: value }));
     if (field.location === "credentials" && typeof value === "string" && value.trim()) {
@@ -673,8 +687,6 @@ function ConnectionDialog({
         }
       : undefined,
   });
-  const save = useSaveConnection();
-  const test = useTestConnection();
   if (!editor) return null;
   const fields = [...editor.definition.fields].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const isTwitter = editor.definition.id === "twitter";
@@ -897,9 +909,17 @@ function ConnectionDialog({
             variant="primary"
             loading={save.isPending}
             disabled={!name.trim() || missingRequiredField}
-            onClick={() =>
+            onClick={() => {
+              let bodyPayload: SaveConnectionPayload;
+              try {
+                bodyPayload = payload();
+              } catch (error) {
+                setResult({ success: false, message: describeError(error), latencyMs: 0 });
+                notifications.error("保存连接失败", error);
+                return;
+              }
               save.mutate(
-                { id: editor.connection?.id, body: payload() },
+                { id: editor.connection?.id, body: bodyPayload },
                 {
                   onSuccess: () => {
                     onSaved();
@@ -907,8 +927,8 @@ function ConnectionDialog({
                   },
                   onError: (error) => notifications.error("保存连接失败", error),
                 },
-              )
-            }
+              );
+            }}
           >
             保存连接
           </Button>

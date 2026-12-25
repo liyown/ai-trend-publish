@@ -6,7 +6,7 @@ export interface OriginPermissionResult {
   error?: string;
 }
 
-export function getExtensionVersion(fallback = "1.2.0"): string {
+export function getExtensionVersion(fallback = "1.2.1"): string {
   try {
     const version = chrome.runtime?.getManifest?.()?.version?.trim();
     return version || fallback;

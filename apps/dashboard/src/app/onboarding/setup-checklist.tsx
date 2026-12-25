@@ -57,10 +57,21 @@ export function SetupChecklist() {
                 {skipped && !step.done ? <span className="text-xs opacity-60">已跳过</span> : null}
               </span>
               {!step.done ? (
-                <Button variant="ghost" size="sm" onClick={() => void navigate({ to: step.to })}>
-                  去配置
-                  <ArrowRight className="size-3.5" />
-                </Button>
+                <div className="flex items-center gap-1">
+                  {step.optional && !skipped ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onboardingActions.skip(step.id)}
+                    >
+                      跳过
+                    </Button>
+                  ) : null}
+                  <Button variant="ghost" size="sm" onClick={() => void navigate({ to: step.to })}>
+                    去配置
+                    <ArrowRight className="size-3.5" />
+                  </Button>
+                </div>
               ) : null}
             </li>
           );

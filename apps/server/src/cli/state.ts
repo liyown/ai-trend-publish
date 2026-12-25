@@ -153,6 +153,7 @@ export function applyConfigToEnv(config: CliConfig): void {
   const dir = stateDir();
   process.env.TRENDPUBLISH_API_KEY = config.apiKey;
   process.env.TRENDPUBLISH_PORT = String(config.port);
+  process.env.TRENDPUBLISH_HOST ||= "127.0.0.1";
   process.env.TRENDPUBLISH_SQLITE_PATH = path.join(dir, "trendpublish.sqlite3");
   process.env.TRENDPUBLISH_OBJECT_STORAGE = "local";
   process.env.TRENDPUBLISH_OBJECT_STORAGE_PATH = path.join(dir, "objects");

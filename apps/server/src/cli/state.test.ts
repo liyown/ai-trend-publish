@@ -44,12 +44,24 @@ test("initConfig creates a fixed-port config with a generated key, idempotently"
 });
 
 test("applyConfigToEnv loads CLI config into the env-based app config", () => {
-  const config = initConfig();
-  applyConfigToEnv(config);
-  expect(process.env.TRENDPUBLISH_API_KEY).toBe(config.apiKey);
-  expect(process.env.TRENDPUBLISH_PORT).toBe(String(CLI_PORT));
-  expect(process.env.TRENDPUBLISH_SQLITE_PATH).toBe(path.join(home, "trendpublish.sqlite3"));
-  expect(process.env.TRENDPUBLISH_OBJECT_STORAGE).toBe("local");
+  const prevHost = process.env.TRENDPUBLISH_HOST;
+  delete process.env.TRENDPUBLISH_HOST;
+  try {
+    const config = initConfig();
+    applyConfigToEnv(config);
+    expect(process.env.TRENDPUBLISH_API_KEY).toBe(config.apiKey);
+    expect(process.env.TRENDPUBLISH_PORT).toBe(String(CLI_PORT));
+    expect(process.env.TRENDPUBLISH_HOST).toBe("127.0.0.1");
+    expect(process.env.TRENDPUBLISH_SQLITE_PATH).toBe(path.join(home, "trendpublish.sqlite3"));
+    expect(process.env.TRENDPUBLISH_OBJECT_STORAGE).toBe("local");
+
+    process.env.TRENDPUBLISH_HOST = "0.0.0.0";
+    applyConfigToEnv(config);
+    expect(process.env.TRENDPUBLISH_HOST).toBe("0.0.0.0");
+  } finally {
+    if (prevHost === undefined) delete process.env.TRENDPUBLISH_HOST;
+    else process.env.TRENDPUBLISH_HOST = prevHost;
+  }
 });
 
 test("readConfig keeps the key but falls back to the fixed port when the port is invalid", () => {

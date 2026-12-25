@@ -54,7 +54,7 @@ function SelectContent({
       <SelectPrimitive.Content
         data-slot="select-content"
         className={cn(
-          "dropdown-content-motion relative z-50 max-h-(--radix-select-content-available-height) min-w-[8rem] origin-(--radix-select-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-[10px] border border-[rgba(17,24,39,0.09)] bg-[rgba(255,255,255,0.96)] text-[var(--ink)] shadow-[0_12px_32px_-4px_rgba(17,24,39,0.14),0_2px_6px_rgba(17,24,39,0.06)] backdrop-blur-xl",
+          "dropdown-content-motion relative z-[var(--z-popover)] max-h-(--radix-select-content-available-height) min-w-[8rem] origin-(--radix-select-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-[10px] border border-[rgba(17,24,39,0.09)] bg-[rgba(255,255,255,0.96)] text-[var(--ink)] shadow-[0_12px_32px_-4px_rgba(17,24,39,0.14),0_2px_6px_rgba(17,24,39,0.06)] backdrop-blur-xl",
           position === "popper" &&
             "data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1",
           className,
@@ -159,6 +159,8 @@ function SelectScrollDownButton({
   );
 }
 
+const EMPTY_SELECT_OPTION_VALUE = "__tp_select_empty__";
+
 function NativeSelect({
   className,
   children,
@@ -188,20 +190,33 @@ function NativeSelect({
       },
     ];
   });
-  const placeholder = options.find((option) => option.value === "")?.label;
-  const selectableOptions = options.filter((option) => option.value !== "");
+  const emptyOption = options.find((option) => option.value === "");
+  const hasSelectableEmptyOption = Boolean(emptyOption && !emptyOption.disabled);
+  const placeholder = emptyOption?.label;
+  const selectableOptions = options.flatMap((option) => {
+    if (option.value !== "") return [option];
+    if (option.disabled) return [];
+    return [{ ...option, value: EMPTY_SELECT_OPTION_VALUE }];
+  });
+  const mapToRadixValue = (raw: React.SelectHTMLAttributes<HTMLSelectElement>["value"]) => {
+    if (raw == null) return undefined;
+    const text = String(raw);
+    if (text === "" && hasSelectableEmptyOption) return EMPTY_SELECT_OPTION_VALUE;
+    return text;
+  };
 
   return (
     <SelectPrimitive.Root
       name={name}
-      value={value == null ? undefined : String(value)}
-      defaultValue={defaultValue == null ? undefined : String(defaultValue)}
+      value={mapToRadixValue(value)}
+      defaultValue={mapToRadixValue(defaultValue)}
       disabled={disabled}
       required={required}
       onValueChange={(nextValue) => {
+        const resolved = nextValue === EMPTY_SELECT_OPTION_VALUE ? "" : nextValue;
         onChange?.({
-          target: { value: nextValue },
-          currentTarget: { value: nextValue },
+          target: { value: resolved },
+          currentTarget: { value: resolved },
         } as React.ChangeEvent<HTMLSelectElement>);
       }}
     >

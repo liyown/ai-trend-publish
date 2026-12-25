@@ -680,6 +680,7 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
           enabled: value.enabled,
           channel: value.channel ?? null,
           rules: value.rules,
+          samples: value.samples?.length ? value.samples : null,
           revision: value.revision,
           createdAt: value.createdAt,
           updatedAt: value.updatedAt,

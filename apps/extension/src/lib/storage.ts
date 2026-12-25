@@ -57,7 +57,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   serverUrl: "http://127.0.0.1:53683",
   pairingToken: "",
   autoSync: true,
-  pollIntervalSec: 20,
+  pollIntervalSec: 30,
   draftOnlyOverride: true,
   desktopNotifications: true,
 };
@@ -80,14 +80,16 @@ const MAX_HISTORY_ITEMS = 100;
 export async function getSettings(): Promise<ExtensionSettings> {
   const data = await chrome.storage.local.get(KEYS.settings);
   const stored = data[KEYS.settings] as Partial<ExtensionSettings> | undefined;
-  return { ...DEFAULT_SETTINGS, ...stored };
+  const merged = { ...DEFAULT_SETTINGS, ...stored };
+  merged.pollIntervalSec = Math.min(300, Math.max(30, Math.round(merged.pollIntervalSec || 30)));
+  return merged;
 }
 
 export async function saveSettings(patch: Partial<ExtensionSettings>): Promise<ExtensionSettings> {
   const next = { ...(await getSettings()), ...patch };
   next.serverUrl = normalizeServerUrl(next.serverUrl);
   next.pairingToken = next.pairingToken.trim();
-  next.pollIntervalSec = Math.min(300, Math.max(10, Math.round(next.pollIntervalSec || 20)));
+  next.pollIntervalSec = Math.min(300, Math.max(30, Math.round(next.pollIntervalSec || 30)));
   await chrome.storage.local.set({ [KEYS.settings]: next });
   return next;
 }

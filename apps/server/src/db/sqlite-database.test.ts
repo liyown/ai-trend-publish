@@ -44,6 +44,22 @@ test("Drizzle SQLite state persists normalized entities, cascades child tables, 
     });
     await first.workspace.save(WorkspaceKind.KnowledgeBase, kb);
 
+    const style = createWorkspaceEntity({
+      id: "style-1",
+      name: "Custom Voice",
+      enabled: true,
+      rules: {
+        register: "conversational",
+        sentenceRhythm: "balanced",
+        structure: "narrative",
+        emojiDensity: "none",
+        lengthTarget: "medium",
+        titlePattern: "结论先行",
+      },
+      samples: [{ title: "样文一", text: "第一段保留原文语感的样本摘录。" }],
+    });
+    await first.workspace.save(WorkspaceKind.WritingStyle, style);
+
     const initial = await first.tasks.claim({
       jobId: "job-1",
       taskId: "external-publish",
@@ -64,6 +80,11 @@ test("Drizzle SQLite state persists normalized entities, cascades child tables, 
     const restoredKb = await reopened.workspace.get(WorkspaceKind.KnowledgeBase, kb.id);
     expect(restoredKb?.documents).toHaveLength(2);
     expect(restoredKb?.documents[1]?.fileName).toBe("b.md");
+
+    const restoredStyle = await reopened.workspace.get(WorkspaceKind.WritingStyle, style.id);
+    expect(restoredStyle?.samples).toEqual([
+      { title: "样文一", text: "第一段保留原文语感的样本摘录。" },
+    ]);
 
     // Removing parent knowledge base cascades child documents cleanly
     expect(await reopened.workspace.remove(WorkspaceKind.KnowledgeBase, kb.id)).toBe(true);

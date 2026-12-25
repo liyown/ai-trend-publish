@@ -37,11 +37,10 @@ export const settingsMessages = defineMessages(
     "settings.notify.label": "桌面完成通知",
     "settings.notify.desc": "草稿同步成功或登录态过期时弹出系统通知提醒。",
     "settings.poll.label": "后台轮询周期",
-    "settings.poll.15": "每 15 秒",
-    "settings.poll.20": "每 20 秒（推荐）",
-    "settings.poll.30": "每 30 秒",
+    "settings.poll.30": "每 30 秒（推荐）",
     "settings.poll.60": "每 1 分钟",
     "settings.poll.180": "每 3 分钟",
+    "settings.poll.300": "每 5 分钟",
 
     "settings.privacy": "所有登录态仅留存在本机浏览器，不上传至任何服务器。",
     "settings.exportDiagnostics": "导出诊断",
@@ -85,11 +84,10 @@ export const settingsMessages = defineMessages(
     "settings.notify.desc":
       "Show a system notification when a draft sync succeeds or a login session expires.",
     "settings.poll.label": "Background polling interval",
-    "settings.poll.15": "Every 15 seconds",
-    "settings.poll.20": "Every 20 seconds (recommended)",
-    "settings.poll.30": "Every 30 seconds",
+    "settings.poll.30": "Every 30 seconds (recommended)",
     "settings.poll.60": "Every 1 minute",
     "settings.poll.180": "Every 3 minutes",
+    "settings.poll.300": "Every 5 minutes",
 
     "settings.privacy":
       "All login sessions stay in this browser on your device and are never uploaded to any server.",

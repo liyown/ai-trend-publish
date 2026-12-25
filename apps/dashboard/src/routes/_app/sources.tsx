@@ -303,7 +303,7 @@ function SourcesPage() {
           <Pagination
             page={page}
             pageSize={PAGE_SIZE}
-            total={data?.total ?? 0}
+            total={data?.total}
             onChange={(p) => navigate({ search: { page: p } })}
           />
         }
@@ -459,8 +459,14 @@ function SourceEditorDialog({
   const previewMut = useMutation({
     mutationFn: (body: SaveSourcePayload) => previewDraftSource(body),
   });
+  const resetSave = save.reset;
+  const resetProbe = probe.reset;
+  const resetPreview = previewMut.reset;
 
   useEffect(() => {
+    resetSave();
+    resetProbe();
+    resetPreview();
     if (!source) return;
     setProbeInput("");
     setProbeNote(null);
@@ -501,7 +507,7 @@ function SourceEditorDialog({
           : "{}",
       );
     }
-  }, [source]);
+  }, [source, resetSave, resetProbe, resetPreview]);
 
   const switchKind = (nextKind: SourceKind) => {
     if (draft.kind === nextKind) return;

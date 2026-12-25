@@ -199,7 +199,10 @@ export function buildLocalDeps(): HttpDeps {
   };
 }
 
-export default async function startServer(port = 8000): Promise<void> {
+export default async function startServer(
+  port = 8000,
+  hostname = process.env.TRENDPUBLISH_HOST?.trim() || "0.0.0.0",
+): Promise<void> {
   const config = getAppConfig();
   if (!config.server.apiKey.trim()) {
     throw new Error("server.apiKey 未配置，拒绝启动未受保护的服务");
@@ -209,7 +212,7 @@ export default async function startServer(port = 8000): Promise<void> {
   runtime.scheduler.start();
   const stopEntitlementSync = startEntitlementSync(runtime.connectionManager);
   const app = createHttpApp(deps);
-  const server = serveFetch({ port }, (req) => app.fetch(req));
+  const server = serveFetch({ port, hostname }, (req) => app.fetch(req));
   try {
     await waitForListening(server, port);
   } catch (error) {
@@ -248,7 +251,7 @@ export default async function startServer(port = 8000): Promise<void> {
   };
   process.on("SIGINT", () => shutdown("SIGINT"));
   process.on("SIGTERM", () => shutdown("SIGTERM"));
-  logger.info(`服务监听在 http://0.0.0.0:${port}`);
+  logger.info(`服务监听在 http://${hostname}:${port}`);
   logger.info(`dashboard 地址: http://localhost:${port}/dashboard`);
   if (process.env.TRENDPUBLISH_DASHBOARD_DEV_SERVER_URL) {
     logger.info(`dashboard 开发代理: ${process.env.TRENDPUBLISH_DASHBOARD_DEV_SERVER_URL}`);

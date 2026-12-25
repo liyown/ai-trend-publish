@@ -49,7 +49,7 @@ export function LibraryPage({
           <Pagination
             page={page}
             pageSize={PAGE_SIZE}
-            total={data?.total ?? 0}
+            total={data?.total}
             onChange={onPageChange}
           />
         }
@@ -117,7 +117,6 @@ function PublishDialog({
   const { data: workspace } = useWorkspaceSnapshot({ live: false });
   const refresh = useWorkspaceRefresh();
   const [destinations, setDestinations] = useState<PublicationDestinationSelection[]>([]);
-  useEffect(() => setDestinations([]), [value?.id]);
   const publish = useMutation({
     mutationFn: () => startPublication({ packageId: value!.id, destinations }),
     onSuccess: () => {
@@ -127,6 +126,11 @@ function PublishDialog({
     },
     onError: (error) => notifications.error("启动发布失败", error),
   });
+  const resetPublish = publish.reset;
+  useEffect(() => {
+    setDestinations([]);
+    resetPublish();
+  }, [value?.id, resetPublish]);
   if (!value) return null;
   return (
     <AppDialog

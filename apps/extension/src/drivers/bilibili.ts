@@ -1,5 +1,6 @@
 import { ExtensionPlatformId, type ExtensionPlatformSession } from "@trendpublish/contracts";
 import { t } from "../i18n/index.ts";
+import { stripUnresolvedAssetHtml } from "./asset-resolver.ts";
 import { PlatformDriverError, type DriverExecutionContext, type PlatformDriver } from "./types.ts";
 
 async function readBiliCsrf(): Promise<string> {
@@ -129,6 +130,7 @@ export const bilibiliDriver: PlatformDriver = {
         }
       }
     }
+    html = stripUnresolvedAssetHtml(html);
 
     context.reportProgress(t("drv.bilibili.createDraft"), 75);
     const body = new URLSearchParams({

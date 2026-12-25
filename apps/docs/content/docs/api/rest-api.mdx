@@ -3,7 +3,7 @@ title: REST API 与实时流
 description: HTTP 接口总览、乐观锁规则、多轮 ChatBot 与断线续传 SSE 协议
 ---
 
-所有 `/api/*` 路由（除 `/api/health` 外）都必须带上 Bearer Token：
+所有 `/api/*` 业务路由（除带独立签名的 `/api/executors/*` 与 `/api/webhooks/*` 外）都必须带上 Bearer Token：
 
 ```http
 Authorization: Bearer <TRENDPUBLISH_API_KEY>
@@ -21,7 +21,7 @@ Authorization: Bearer <TRENDPUBLISH_API_KEY>
 
 | 资源         | 路径                                                                            | 说明                                                                     |
 | ------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| 健康检查     | `GET /api/health`                                                               | 服务存活检查（无需鉴权）                                                 |
+| 健康检查     | `GET /api/health`                                                               | 服务存活检查（需 Bearer Token 鉴权）                                     |
 | 工作区快照   | `GET /api/workspace`                                                            | 一次拉取全部配置摘要                                                     |
 | 连接与连通性 | `GET\|POST\|PATCH\|DELETE /api/connections[/:id]`                               | 另提供 `POST /api/connections/test`                                      |
 | 内容准备对象 | `/api/identities`、`/api/knowledge-bases`、`/api/sources`、`/api/content-plans` | 标准 CRUD 与数据源试拉/探测/OPML 导入                                    |

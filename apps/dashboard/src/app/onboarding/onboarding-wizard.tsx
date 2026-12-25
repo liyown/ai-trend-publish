@@ -16,7 +16,7 @@ import {
   Send,
   Sparkles,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AppDialog, AppDialogFooter } from "#components/product/app-dialog.tsx";
 import { describeError, FormError } from "#components/product/form-error.tsx";
 import { notifications } from "#components/product/notifications.ts";
@@ -100,9 +100,7 @@ export function OnboardingWizard() {
     snapshot &&
     (snapshot.publications.length > 0 ||
       snapshot.jobs.some(
-        (job) =>
-          (job.type === JobType.PublishContent || job.type === JobType.RunAutomation) &&
-          job.status === JobStatus.Succeeded,
+        (job) => job.type === JobType.PublishContent && job.status === JobStatus.Succeeded,
       )),
   );
   const initialPhase = resolveInitialWizardPhase({ hasModel, hasPlan, hasAccount });
@@ -150,8 +148,9 @@ export function OnboardingWizard() {
   const [generatingInFinalStep, setGeneratingInFinalStep] = useState(false);
 
   const managedRelayUrl = becomeOpc?.managedRelayUrl ?? "https://weixin.liuyaowen.cn";
+  const relayUrlInitialized = useRef(false);
   const normalizeUrl = (value: string) => value.trim().replace(/\/+$/, "").toLowerCase();
-  const effectiveRelayUrl = relayUrl.trim() || (becomeOpc?.entitled ? managedRelayUrl : "");
+  const effectiveRelayUrl = relayUrl.trim();
   const usesManagedRelayToken =
     weixinMode === "relay" &&
     Boolean(becomeOpc?.entitled) &&
@@ -179,17 +178,38 @@ export function OnboardingWizard() {
     () =>
       snapshot?.jobs.find(
         (job) =>
-          job.type === JobType.GenerateArticle &&
+          (job.type === JobType.GenerateArticle || job.type === JobType.RunAutomation) &&
           (job.status === JobStatus.Queued || job.status === JobStatus.Running),
       ) ?? null,
     [snapshot?.jobs],
   );
+  const trackedGenerationJob = useMemo(
+    () =>
+      startedGenRunId
+        ? (snapshot?.jobs.find((job) => job.runId === startedGenRunId) ?? null)
+        : null,
+    [snapshot?.jobs, startedGenRunId],
+  );
+  const isGeneratingDraft = Boolean(
+    activeGenerationJob ||
+    (startedGenRunId &&
+      (!trackedGenerationJob ||
+        trackedGenerationJob.status === JobStatus.Queued ||
+        trackedGenerationJob.status === JobStatus.Running)),
+  );
+  const generationTerminalError =
+    trackedGenerationJob &&
+    (trackedGenerationJob.status === JobStatus.Failed ||
+      trackedGenerationJob.status === JobStatus.NeedsAttention)
+      ? trackedGenerationJob.error || "首篇母稿生成未成功，请重试或查看运行详情。"
+      : null;
 
   useEffect(() => {
-    if (becomeOpc?.entitled && !relayUrl) {
-      setRelayUrl(managedRelayUrl);
+    if (!relayUrlInitialized.current && becomeOpc?.entitled) {
+      relayUrlInitialized.current = true;
+      setRelayUrl((current) => current || managedRelayUrl);
     }
-  }, [becomeOpc?.entitled, managedRelayUrl, relayUrl]);
+  }, [becomeOpc?.entitled, managedRelayUrl]);
 
   useEffect(() => {
     if (phase === "publish-account" && accountTab === "extension") {
@@ -214,12 +234,12 @@ export function OnboardingWizard() {
 
   useEffect(() => {
     if (phase !== "first-publish" || sortedPackages.length > 0) return;
-    if (!activeGenerationJob && !startedGenRunId) return;
+    if (!isGeneratingDraft) return;
     const timer = window.setInterval(() => {
       void qc.invalidateQueries({ queryKey: ["workspace"] });
     }, 3_000);
     return () => window.clearInterval(timer);
-  }, [phase, sortedPackages.length, activeGenerationJob, startedGenRunId, qc]);
+  }, [phase, sortedPackages.length, isGeneratingDraft, qc]);
 
   if (!pending.length) return null;
 
@@ -1126,11 +1146,13 @@ export function OnboardingWizard() {
                 </strong>
                 {sortedPackages.length > 0 ? (
                   <Badge tone="success">已就绪 {sortedPackages.length} 篇</Badge>
-                ) : activeGenerationJob || startedGenRunId ? (
+                ) : isGeneratingDraft ? (
                   <Badge>
                     <Loader2 className="mr-1 size-3 animate-spin" />
                     首篇母稿生成中…
                   </Badge>
+                ) : generationTerminalError ? (
+                  <Badge tone="danger">生成未成功</Badge>
                 ) : (
                   <Badge tone="warning">尚未生成母稿</Badge>
                 )}
@@ -1166,7 +1188,7 @@ export function OnboardingWizard() {
                     );
                   })}
                 </div>
-              ) : activeGenerationJob || startedGenRunId ? (
+              ) : isGeneratingDraft ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5 text-xs text-[var(--muted-strong)]">
                   <span>母稿正在后台抓取查证并成稿，完成后会自动出现在此处（每 3 秒刷新）。</span>
                   <div className="flex gap-2">
@@ -1194,16 +1216,35 @@ export function OnboardingWizard() {
                 </div>
               ) : (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5 text-xs text-[var(--muted-strong)]">
-                  <span>还没有已生成的母稿，可立即基于当前内容方案试跑一篇。</span>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    loading={generatingInFinalStep}
-                    onClick={() => void handleGenerateFirstDraftInFinalStep()}
-                  >
-                    {!generatingInFinalStep && <Play className="size-3.5" />}
-                    立即生成首篇母稿
-                  </Button>
+                  <span className={generationTerminalError ? "text-[var(--danger)]" : undefined}>
+                    {generationTerminalError ??
+                      (startedGenRunId
+                        ? "上次运行未产出新母稿，可查看运行详情或重新试跑一篇。"
+                        : "还没有已生成的母稿，可立即基于当前内容方案试跑一篇。")}
+                  </span>
+                  <div className="flex gap-2">
+                    {startedGenRunId ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          onboardingActions.dismiss();
+                          void navigate({ to: "/jobs/$runId", params: { runId: startedGenRunId } });
+                        }}
+                      >
+                        查看运行详情
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      loading={generatingInFinalStep}
+                      onClick={() => void handleGenerateFirstDraftInFinalStep()}
+                    >
+                      {!generatingInFinalStep && <Play className="size-3.5" />}
+                      立即生成首篇母稿
+                    </Button>
+                  </div>
                 </div>
               )}
             </div>

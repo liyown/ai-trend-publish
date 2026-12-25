@@ -68,17 +68,32 @@ test("cannot refresh without a refresh token", async () => {
   expect(result.token).toBe("old-jwt");
 });
 
-test("syncRelayConnections updates only weixin-relay connections", async () => {
-  const saved: Array<{ id: string; revision?: number; credentials?: Record<string, unknown> }> = [];
+test("syncRelayConnections updates only managed weixin-relay connections and preserves overrides", async () => {
+  const saved: Array<{
+    id: string;
+    revision?: number;
+    credentials?: Record<string, unknown>;
+    overrides?: Record<string, unknown>;
+  }> = [];
   const connections = {
     list: async () => [
       {
         id: "c1",
         connectorId: "weixin-relay",
         revision: 3,
-        name: "relay",
+        name: "managed-relay",
         enabled: true,
-        settings: {},
+        settings: { relayUrl: "https://weixin.liuyaowen.cn/" },
+        overrides: { headers: { "X-Custom": "1" } },
+        metadata: {},
+      },
+      {
+        id: "c-self",
+        connectorId: "weixin-relay",
+        revision: 2,
+        name: "self-hosted-relay",
+        enabled: true,
+        settings: { relayUrl: "https://my-relay.example.com" },
         metadata: {},
       },
       {
@@ -95,6 +110,7 @@ test("syncRelayConnections updates only weixin-relay connections", async () => {
       id: string;
       revision?: number;
       credentials?: Record<string, unknown>;
+      overrides?: Record<string, unknown>;
     }) => {
       saved.push(input);
       return input;
@@ -105,5 +121,6 @@ test("syncRelayConnections updates only weixin-relay connections", async () => {
   expect(count).toBe(1);
   expect(saved[0]?.id).toBe("c1");
   expect(saved[0]?.credentials?.relayToken).toBe("new-jwt");
+  expect(saved[0]?.overrides).toEqual({ headers: { "X-Custom": "1" } });
   expect(saved[0]?.revision).toBe(3);
 });

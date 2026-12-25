@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import {
   createAutomation,
   deleteAutomation,
@@ -6,7 +7,7 @@ import {
   startAutomationRun,
   updateAutomation,
 } from "#platform/api/automations.ts";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Play, Plus } from "lucide-react";
 
 import { useWorkspaceSnapshot } from "#platform/api/use-workspace-snapshot.ts";
@@ -41,7 +42,11 @@ export function useDeleteAutomation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => deleteAutomation(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: automationsKey() }),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: automationsKey() }),
+        qc.invalidateQueries({ queryKey: ["workspace"] }),
+      ]),
   });
 }
 
@@ -50,7 +55,11 @@ export function useSaveAutomation() {
   return useMutation({
     mutationFn: ({ id, body }: { id?: string; body: SaveAutomationPayload }) =>
       id ? updateAutomation(id, body) : createAutomation(body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: automationsKey() }),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: automationsKey() }),
+        qc.invalidateQueries({ queryKey: ["workspace"] }),
+      ]),
   });
 }
 
@@ -77,6 +86,7 @@ export function AutomationsPage({
   page: number;
   onPageChange(page: number): void;
 }) {
+  const navigate = useNavigate();
   const { data, error } = useAutomations(page);
   const { data: workspace } = useWorkspaceSnapshot({ live: false });
   const [editing, setEditing] = useState<Automation | "new" | null>(null);
@@ -110,7 +120,7 @@ export function AutomationsPage({
         }
         emptyAction={
           !hasEnabledPlan ? (
-            <Button onClick={() => (window.location.href = "/dashboard/content-plans")}>
+            <Button onClick={() => void navigate({ to: "/content-plans", search: { page: 1 } })}>
               前往内容方案
             </Button>
           ) : undefined
@@ -119,7 +129,7 @@ export function AutomationsPage({
           <Pagination
             page={page}
             pageSize={PAGE_SIZE}
-            total={data?.total ?? 0}
+            total={data?.total}
             onChange={onPageChange}
           />
         }
@@ -152,7 +162,12 @@ export function AutomationsPage({
       <AutomationDialog
         value={editing}
         open={Boolean(editing)}
-        onOpenChange={(open) => !open && setEditing(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            save.reset();
+            setEditing(null);
+          }
+        }}
         onSave={(body) =>
           save.mutate(
             { id: editing === "new" ? undefined : (editing as Automation).id, body },
@@ -191,10 +206,20 @@ function AutomationDialog({
   const { data: workspace } = useWorkspaceSnapshot({ live: false });
   const [form, setForm] = useState<SaveAutomationPayload>(emptyAutomation());
   const [keywords, setKeywords] = useState("");
+  const initializedKey = useRef<string | null>(null);
   useEffect(() => {
-    if (!value) return;
+    if (!value) {
+      initializedKey.current = null;
+      return;
+    }
+    const editorKey = value === "new" ? "new" : value.id;
+    if (value === "new" && !workspace) return;
+    if (initializedKey.current === editorKey) return;
+    initializedKey.current = editorKey;
     const next = value === "new" ? emptyAutomation() : { ...value, revision: value.revision };
-    if (value === "new") next.contentPlanId = workspace?.contentPlans[0]?.id ?? "";
+    if (value === "new") {
+      next.contentPlanId = workspace?.contentPlans.find((item) => item.enabled)?.id ?? "";
+    }
     setForm(next);
     setKeywords(next.keywords.join("\n"));
   }, [value, workspace]);
@@ -423,8 +448,12 @@ function RunDialog({
   onOpenChange(open: boolean): void;
 }) {
   const [topic, setTopic] = useState("");
-  useEffect(() => setTopic(""), [automation]);
   const run = useStartAutomationRun();
+  const resetRun = run.reset;
+  useEffect(() => {
+    setTopic("");
+    resetRun();
+  }, [automation, resetRun]);
   return (
     <AppDialog
       open={Boolean(automation)}

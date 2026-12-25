@@ -20,7 +20,7 @@ await build({
   outfile: resolve(here, "dist/app.js"),
   bundle: true,
   platform: "node",
-  target: "node20",
+  target: "node22",
   format: "esm",
   external: ["better-sqlite3", "pm2", "sharp", "undici", "@aws-sdk/client-s3"],
   // The bundle has no package.json next to it at runtime, so bake the version in.

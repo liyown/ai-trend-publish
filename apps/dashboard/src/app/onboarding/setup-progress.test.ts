@@ -37,13 +37,17 @@ test("derives path-to-first-publish steps from the workspace snapshot", () => {
   expect(empty.map((step) => step.id)).toEqual(["model", "image", "channel", "plan", "trial"]);
   expect(empty.every((step) => !step.done)).toBe(true);
 
-  // Generating a master draft alone does not satisfy first draft delivery.
+  // Generating a master draft alone (whether GenerateArticle or draft-only RunAutomation)
+  // does not satisfy first draft delivery when no publication exists.
   const onlyGenerated = deriveSetupSteps(
     snapshot({
       connections: [connection("chat-c")],
       channelAccounts: [{ id: "acc" } as never],
       contentPlans: [{ id: "plan" } as never],
-      jobs: [{ type: JobType.GenerateArticle, status: JobStatus.Succeeded } as never],
+      jobs: [
+        { type: JobType.GenerateArticle, status: JobStatus.Succeeded } as never,
+        { type: JobType.RunAutomation, status: JobStatus.Succeeded } as never,
+      ],
     }),
   );
   expect(onlyGenerated.find((step) => step.id === "trial")?.done).toBe(false);
@@ -87,7 +91,7 @@ test("wizard shows while incomplete and not dismissed, hides when dismissed or c
       connections: [connection("chat-c"), connection("image-c")],
       channelAccounts: [{ id: "acc" } as never],
       contentPlans: [{ id: "plan" } as never],
-      jobs: [{ type: JobType.RunAutomation, status: JobStatus.Succeeded } as never],
+      publications: [{ id: "pub-1" } as never],
     }),
   );
   expect(shouldShowWizard(done, { skipped: [], dismissed: false })).toBe(false);
@@ -148,7 +152,7 @@ test("buildOnboardingWeixinAccountPayload supports managed relay, custom relay, 
   expect(directWithProxy.credentials).toEqual({
     appId: "wx999",
     appSecret: "sec999",
-    httpProxy: "http://u:p@proxy.local:8080",
+    proxyUrl: "http://u:p@proxy.local:8080",
   });
 });
 

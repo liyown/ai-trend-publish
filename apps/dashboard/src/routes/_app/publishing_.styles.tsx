@@ -189,7 +189,7 @@ function WritingStylesPage() {
           <Pagination
             page={search.page}
             pageSize={PAGE_SIZE}
-            total={styles.data?.total ?? 0}
+            total={styles.data?.total}
             onChange={(page) => void navigate({ search: (previous) => ({ ...previous, page }) })}
           />
         }
@@ -237,7 +237,10 @@ function WritingStylesPage() {
           saving={save.isPending}
           error={save.error}
           onOpenChange={(open) => {
-            if (!open) setEditor(null);
+            if (!open) {
+              save.reset();
+              setEditor(null);
+            }
           }}
           onSave={(body) => save.mutate({ id: editor.id, body })}
         />

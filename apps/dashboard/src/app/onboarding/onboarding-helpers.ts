@@ -66,7 +66,7 @@ export function buildOnboardingWeixinAccountPayload(input: {
     credentials: {
       appId,
       appSecret,
-      ...(httpProxy ? { httpProxy } : {}),
+      ...(httpProxy ? { proxyUrl: httpProxy } : {}),
     },
     publisher: {
       toolConnectionIds: [],

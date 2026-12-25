@@ -43,6 +43,13 @@
       "when": 1796386926335,
       "tag": "0005_pale_doctor_spectrum",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798195021127,
+      "tag": "0006_strange_iron_monger",
+      "breakpoints": true
     }
   ]
 }

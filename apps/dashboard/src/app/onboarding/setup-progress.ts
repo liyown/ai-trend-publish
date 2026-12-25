@@ -40,9 +40,7 @@ export function deriveSetupSteps(snapshot: WorkspaceSnapshot): SetupStep[] {
   const published =
     snapshot.publications.length > 0 ||
     snapshot.jobs.some(
-      (job) =>
-        (job.type === JobType.PublishContent || job.type === JobType.RunAutomation) &&
-        job.status === JobStatus.Succeeded,
+      (job) => job.type === JobType.PublishContent && job.status === JobStatus.Succeeded,
     );
   return [
     {

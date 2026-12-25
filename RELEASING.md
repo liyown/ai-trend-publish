@@ -28,7 +28,8 @@
    3. **下游渠道分发（仅在 `release-platform` 成功后并行触发）**：
       - [npm-publish.yml](.github/workflows/npm-publish.yml)：通过 npm OIDC Trusted Publishing 发布 `@becomeopc/trendpublish`（供开发者使用）。
       - [docker-image.yml](.github/workflows/docker-image.yml)：推送多架构 Docker 镜像（`ghcr.io/liyown/ai-trend-publish` 与 `docker.io/liuyaowen0925/ai-trend-publish`）。
-   4. **首发与日常验收校验**：目前流水线未内置跨渠道漂移校验 job，发版后可核对 `/api/v1/releases/public/products/trendpublish/latest?channel=<channel>`、npm dist-tag 与 Docker tag 是否指向同一版本；下游渠道失败不会回滚已发布的平台版本。
+      - **Homebrew Tap（`becomeopc/homebrew-tap`）**：由 `becomeopc/homebrew-tap` 仓库内无密钥自同步工作流 `.github/workflows/update-formulae.yml` 每 6 小时自动拉取 BecomeOPC Releases（优先 `stable` 通道，无稳定版时回退 `next`），并将 `Formula/trendpublish.rb` 指向版本化 `/dl/trendpublish/v<version>/trendpublish-bundle.tar.gz`；正式版发版后如需立刻生效，可在 `becomeopc/homebrew-tap` 手动触发一次 `update-formulae.yml` 的 `workflow_dispatch`。
+   4. **首发与日常验收校验**：目前流水线未内置跨渠道漂移校验 job，发版后可核对 `/api/v1/releases/public/products/trendpublish/latest?channel=<channel>`、npm dist-tag、Homebrew `Formula/trendpublish.rb` 与 Docker tag 是否指向同一版本；下游渠道失败不会回滚已发布的平台版本。
 
 ## 3. Channel / npm dist-tag / Docker 标签对照
 
@@ -42,13 +43,17 @@
 
 ## 4. 从 `beta`（`next`）转正为稳定版 `4.0.0`（`stable`）
 
-在 `release-please-config.json` 中将 `"prerelease": true` 改为 `false`，并移除 `"versioning": "prerelease"` 与 `"prerelease-type": "beta"` 后合入 `main`：
+在 `release-please-config.json` 中将 `"prerelease": true` 改为 `false`，移除 `"versioning": "prerelease"` 与 `"prerelease-type": "beta"`，并临时添加 `"release-as": "4.0.0"` 合入 `main`（待 `4.0.0` 正式发版完成后，再以一条 `chore(release): remove release-as` 提交移除该字段以恢复后续常规 semver 自动递增）：
 
-1. `release-please` 自动将 Release PR 目标版本切到 `4.0.0`。
+> **注意**：`release-please` 切回默认版本策略后不会自动把 `4.0.0-beta.x` 剥离成 `4.0.0`（无 releasable commit 时不会开 PR，有 `fix:`/`feat:` 时会直接跳到 `4.0.1` / `4.1.0`）；且仓库默认使用 GitHub Squash Merge（会丢弃分支内单条提交的 footer），因此在 `release-please-config.json` 中显式设置 `"release-as": "4.0.0"` 是最稳妥的转正方式。
+
+1. `release-please` 创建目标版本为 `4.0.0` 的 Release PR。
 2. 合并该 Release PR 后：
    - 平台发布写入 `stable` channel 并自动镜像到 `latest/`；
    - `becomeopc.com` 的 `/trendpublish/downloads/extension.zip` 与 `/trendpublish/install.{sh,ps1}` 会自动感知 `stable` 通道上线并切到 `/dl/trendpublish/stable/...`，无需任何跨仓 sync PR；
-   - npm 自动发布至 `latest`，Docker 自动更新 `:latest` / `:4.0` / `:4`。
+   - npm 自动发布至 `latest`，Docker 自动更新 `:latest` / `:4.0` / `:4`；
+   - 如需立即同步 Homebrew，可在 `becomeopc/homebrew-tap` 手动触发一次 `update-formulae.yml`；
+   - 正式版发布完成后，记得移除 `release-please-config.json` 中的 `"release-as": "4.0.0"`。
 
 ## 5. 回滚与失败重试
 

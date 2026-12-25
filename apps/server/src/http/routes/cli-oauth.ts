@@ -22,7 +22,7 @@ interface PendingOAuthWaiter {
 }
 
 export interface DashboardOAuthSession {
-  status: "pending" | "completed" | "not_entitled" | "error";
+  status: "pending" | "exchanging" | "completed" | "not_entitled" | "error";
   verifier: string;
   redirectUri: string;
   issuer: string;
@@ -165,7 +165,7 @@ export function createCliOAuthRoutes(fetchImpl: typeof fetch = fetch): {
         return { status: "expired", error: "登录会话已过期，请重新发起连接" };
       }
       return {
-        status: entry.status,
+        status: entry.status === "exchanging" ? "pending" : entry.status,
         error: entry.error,
         synced: entry.synced,
       };
@@ -309,6 +309,7 @@ export function createCliOAuthRoutes(fetchImpl: typeof fetch = fetch): {
         );
       }
 
+      dashboardSession.status = "exchanging";
       try {
         const tokens = await exchangeCode(
           {

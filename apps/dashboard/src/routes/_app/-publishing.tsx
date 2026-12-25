@@ -92,7 +92,7 @@ export function PublishingPage({
           <Pagination
             page={page}
             pageSize={PAGE_SIZE}
-            total={data?.total ?? 0}
+            total={data?.total}
             onChange={onPageChange}
           />
         }
@@ -135,7 +135,12 @@ export function PublishingPage({
         workspace={workspace}
         initialChannel={activeChannel}
         open={Boolean(editor)}
-        onOpenChange={(open) => !open && setEditor(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            save.reset();
+            setEditor(null);
+          }
+        }}
         onSave={(body) =>
           save.mutate(
             { id: editor === "new" ? undefined : editor!.id, body },

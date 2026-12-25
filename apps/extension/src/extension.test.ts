@@ -27,6 +27,7 @@ import {
 } from "./lib/server-client.ts";
 import { parseQuickPairCode } from "./components/settings-panel.tsx";
 import {
+  buildCookieUrl,
   decryptJson,
   encryptJson,
   generateMasterKeyBase64,
@@ -111,6 +112,24 @@ describe("TrendPublish Companion Extension", () => {
 
     const wrongKey = generateMasterKeyBase64();
     await expect(decryptJson(encrypted, wrongKey)).rejects.toThrow();
+  });
+
+  test("buildCookieUrl uses https:// for non-Secure cookies and aliases WeChat parent domains to match host_permissions", () => {
+    expect(buildCookieUrl({ domain: ".baidu.com", path: "/", secure: false })).toBe(
+      "https://baidu.com/",
+    );
+    expect(buildCookieUrl({ domain: ".zhihu.com", path: "/api", secure: false })).toBe(
+      "https://zhihu.com/api",
+    );
+    expect(buildCookieUrl({ domain: ".weixin.qq.com", path: "/", secure: true })).toBe(
+      "https://mp.weixin.qq.com/",
+    );
+    expect(buildCookieUrl({ domain: ".qq.com", path: "/", secure: false })).toBe(
+      "https://mp.weixin.qq.com/",
+    );
+    expect(
+      buildCookieUrl({ domain: "weixin.qq.com", path: "/", secure: true, hostOnly: true }),
+    ).toBe("https://weixin.qq.com/");
   });
 
   test("withIsolatedAccountSlot switches cookies transactionally, verifies platformUserId, and restores main session", async () => {
@@ -455,7 +474,7 @@ describe("TrendPublish Companion Extension", () => {
           command: "build",
         })
       : wxtConfig.manifest);
-    expect(extensionPkg.version).toBe("1.2.0");
+    expect(extensionPkg.version).toBe("1.2.1");
     expect(manifest?.default_locale).toBe("en");
     expect(manifest?.name).toBe("__MSG_extName__");
     expect(manifest?.description).toBe("__MSG_extDescription__");
@@ -485,7 +504,7 @@ describe("TrendPublish Companion Extension", () => {
     );
     expect(toOriginPattern("http://127.0.0.1:53698/article.html")).toBe("http://127.0.0.1/*");
     expect(toOriginPattern("chrome://extensions")).toBeNull();
-    expect(getExtensionVersion("1.2.0")).toBe("1.2.0");
+    expect(getExtensionVersion("1.2.1")).toBe("1.2.1");
 
     // Falls back to lastFocusedWindow when currentWindow only contains a chrome-extension:// tab.
     const fallbackResult = await ensureActiveTabOriginPermission(

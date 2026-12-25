@@ -8,4 +8,7 @@ async function bootstrap() {
   await startServer(config.server.port);
 }
 
-bootstrap().catch(console.error);
+bootstrap().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

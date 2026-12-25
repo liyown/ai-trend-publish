@@ -100,7 +100,7 @@ const INSTALL_MODES: ReadonlyArray<{
     badge: "补充",
     command:
       "npm install -g @becomeopc/trendpublish && trendpublish init && trendpublish daemon start && trendpublish open",
-    hint: "已有 Node.js 20.11+ 环境补充，3 条命令自动初始化、后台常驻并打开可视化工作台（默认端口 53683）",
+    hint: "已有 Node.js 22+ 环境补充，3 条命令自动初始化、后台常驻并打开可视化工作台（默认端口 53683）",
   },
   {
     id: "docker",

@@ -20,7 +20,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
-  <a href="package.json"><img src="https://img.shields.io/badge/Node.js-20.11%2B%20%7C%2024%2B-339933.svg" alt="Node.js" /></a>
+  <a href="package.json"><img src="https://img.shields.io/badge/Node.js-22%2B%20%7C%2024%2B-339933.svg" alt="Node.js" /></a>
   <a href="https://www.npmjs.com/package/@becomeopc/trendpublish"><img src="https://img.shields.io/npm/v/@becomeopc/trendpublish.svg?label=%40becomeopc%2Ftrendpublish" alt="npm" /></a>
   <a href="https://chromewebstore.google.com/detail/trendpublish-companion/bchjgiadhmnjjhdnifelpbofoenhnkjo"><img src="https://img.shields.io/badge/Chrome%20Web%20Store-MV3%20Extension-ea580c.svg" alt="Chrome Web Store" /></a>
   <a href="https://github.com/liyown/ai-trend-publish/pkgs/container/ai-trend-publish"><img src="https://img.shields.io/badge/Docker-GHCR%20%7C%20Docker%20Hub-2496ED.svg" alt="Docker" /></a>

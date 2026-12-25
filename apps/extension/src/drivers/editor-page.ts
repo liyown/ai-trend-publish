@@ -39,7 +39,7 @@ type EditorCommand =
   | { phase: "verify"; guard: PageGuard; title: string; html: string };
 
 type PageResult =
-  | { status: "complete"; url: string }
+  | { status: "complete"; url: string; draftSaved?: boolean }
   | { status: "missing" | "login"; message: string }
   | { status: "filled"; imageCount: number }
   | { status: "ready" | "changed" | "waiting" | "images" | "dispatched" };
@@ -330,12 +330,17 @@ export async function runEditorPage(
     return { status: "missing", message: options.notFoundHint || options.messages.bodyNotFound };
   await fillBody(body, content, false);
   await sleep(900);
+  let draftSaved = false;
   if (command.draftOnly) {
     const button = draftButton(false);
     if (button) {
       button.click();
-      await sleep(1200);
+      draftSaved = true;
+      await sleep(1500);
+    } else {
+      // Allow autosave-only editors (Medium, Substack, etc.) to flush before closing isolated tabs.
+      await sleep(2000);
     }
   }
-  return { status: "complete", url: location.href };
+  return { status: "complete", url: location.href, draftSaved };
 }

@@ -1,4 +1,5 @@
 import type { ExtensionPlatformSession } from "@trendpublish/contracts";
+import { resolveHtmlAssets, resolveMarkdownAssets } from "./asset-resolver.ts";
 import {
   publishInNavigatingEditor,
   type EditorSession,
@@ -111,18 +112,14 @@ export function createEditorInjectDriver(spec: EditorPlatformSpec): PlatformDriv
         }
       }
 
-      const resolveAssetUrls = (text: string): string => {
-        let out = text;
-        for (const asset of context.payload.assets) {
-          if (asset.sourceUrl) {
-            out = out.split(`asset://${encodeURIComponent(asset.id)}`).join(asset.sourceUrl);
-          }
-        }
-        return out;
-      };
-
-      const htmlBody = resolveAssetUrls(context.payload.html ?? context.payload.content);
-      const markdownBody = resolveAssetUrls(context.payload.markdown ?? context.payload.content);
+      const htmlBody =
+        spec.editor.mode === "html"
+          ? await resolveHtmlAssets(context.payload.html ?? context.payload.content, context)
+          : resolveMarkdownAssets(context.payload.html ?? context.payload.content, context);
+      const markdownBody = resolveMarkdownAssets(
+        context.payload.markdown ?? context.payload.content,
+        context,
+      );
       const tagsSuffix = (context.payload.tags ?? [])
         .slice(0, 6)
         .map((tag) => (tag.startsWith("#") ? tag : `#${tag}`))
@@ -166,28 +163,42 @@ export function createEditorInjectDriver(spec: EditorPlatformSpec): PlatformDriv
 
       context.reportProgress(t("drv.editor.openEditor", { platform: spec.meta.shortName }), 50);
       const tab = await openAndWaitForTab(spec.meta.editorUrl, { active: false });
-      context.reportProgress(t("drv.editor.inject", { platform: spec.meta.shortName }), 75);
-      const injected = await executeInTab(tab.id!, runEditorPage, [
-        options,
-        { phase: "legacy", content, draftOnly: context.draftOnly },
-      ]);
+      const tabId = tab.id!;
+      const isolatedAccount = Boolean(context.payload.targetAccount);
+      let keepTab = false;
+      try {
+        context.reportProgress(t("drv.editor.inject", { platform: spec.meta.shortName }), 75);
+        const injected = await executeInTab(tabId, runEditorPage, [
+          options,
+          { phase: "legacy", content, draftOnly: context.draftOnly },
+        ]);
 
-      if (injected.status !== "complete") {
-        throw new PlatformDriverError(
-          injected.status === "login" ? "NOT_LOGGED_IN" : "EDITOR_NOT_FOUND",
-          "message" in injected
-            ? injected.message
-            : t("drv.editor.injectFailed", { platform: spec.meta.name }),
-        );
+        if (injected.status !== "complete") {
+          throw new PlatformDriverError(
+            injected.status === "login" ? "NOT_LOGGED_IN" : "EDITOR_NOT_FOUND",
+            "message" in injected
+              ? injected.message
+              : t("drv.editor.injectFailed", { platform: spec.meta.name }),
+          );
+        }
+
+        if (!isolatedAccount && !injected.draftSaved) {
+          keepTab = true;
+          await chrome.tabs.update(tabId, { active: true }).catch(() => undefined);
+        }
+
+        context.reportProgress(t("drv.editor.done", { platform: spec.meta.shortName }), 100);
+        return {
+          externalId: `${spec.meta.id}-${context.deliveryId.slice(-10)}`,
+          url: injected.url || spec.meta.draftBoxUrl,
+          stage: "draft",
+          message: t("drv.editor.result", { platform: spec.meta.name }),
+        };
+      } finally {
+        if (!keepTab) {
+          await chrome.tabs.remove(tabId).catch(() => undefined);
+        }
       }
-
-      context.reportProgress(t("drv.editor.done", { platform: spec.meta.shortName }), 100);
-      return {
-        externalId: `${spec.meta.id}-${context.deliveryId.slice(-10)}`,
-        url: injected.url || spec.meta.draftBoxUrl,
-        stage: "draft",
-        message: t("drv.editor.result", { platform: spec.meta.name }),
-      };
     },
   };
 }

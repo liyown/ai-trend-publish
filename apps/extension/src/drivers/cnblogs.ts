@@ -1,5 +1,6 @@
 import { ExtensionPlatformId, type ExtensionPlatformSession } from "@trendpublish/contracts";
 import { t } from "../i18n/index.ts";
+import { resolveMarkdownAssets } from "./asset-resolver.ts";
 import { PlatformDriverError, type DriverExecutionContext, type PlatformDriver } from "./types.ts";
 
 export const cnblogsDriver: PlatformDriver = {
@@ -74,12 +75,10 @@ export const cnblogsDriver: PlatformDriver = {
       throw new PlatformDriverError("NOT_LOGGED_IN", t("drv.cnblogs.notLoggedIn"));
     }
 
-    let markdown = context.payload.markdown ?? context.payload.content;
-    for (const asset of context.payload.assets) {
-      if (asset.sourceUrl) {
-        markdown = markdown.split(`asset://${encodeURIComponent(asset.id)}`).join(asset.sourceUrl);
-      }
-    }
+    const markdown = resolveMarkdownAssets(
+      context.payload.markdown ?? context.payload.content,
+      context,
+    );
 
     context.reportProgress(t("drv.cnblogs.saveDraft"), 75);
     const response = await fetcher("https://i.cnblogs.com/api/posts", {

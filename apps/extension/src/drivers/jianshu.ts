@@ -1,5 +1,6 @@
 import { ExtensionPlatformId, type ExtensionPlatformSession } from "@trendpublish/contracts";
 import { t } from "../i18n/index.ts";
+import { resolveMarkdownAssets } from "./asset-resolver.ts";
 import { PlatformDriverError, type DriverExecutionContext, type PlatformDriver } from "./types.ts";
 
 export const jianshuDriver: PlatformDriver = {
@@ -91,12 +92,10 @@ export const jianshuDriver: PlatformDriver = {
       throw new PlatformDriverError("API_ERROR", t("drv.jianshu.noNotebook"));
     }
 
-    let markdown = context.payload.markdown ?? context.payload.content;
-    for (const asset of context.payload.assets) {
-      if (asset.sourceUrl) {
-        markdown = markdown.split(`asset://${encodeURIComponent(asset.id)}`).join(asset.sourceUrl);
-      }
-    }
+    const markdown = resolveMarkdownAssets(
+      context.payload.markdown ?? context.payload.content,
+      context,
+    );
 
     context.reportProgress(t("drv.jianshu.createDraft"), 65);
     const createRes = await fetcher("https://www.jianshu.com/author/notes", {

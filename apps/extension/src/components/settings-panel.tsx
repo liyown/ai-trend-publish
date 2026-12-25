@@ -335,11 +335,10 @@ export function SettingsPanel({
               onChange={(event) => setPollIntervalSec(Number(event.target.value))}
               className="h-8.5 w-full cursor-pointer appearance-none rounded-[7px] border border-[rgba(17,24,39,0.12)] bg-[var(--surface)] pl-2.5 pr-8 text-xs text-[var(--ink)] shadow-[0_1px_1.5px_rgba(17,24,39,0.025)] outline-none transition-[border-color,box-shadow] duration-150 hover:border-[rgba(17,24,39,0.22)] focus:border-[rgba(17,24,39,0.42)] focus:ring-[3px] focus:ring-[rgba(17,24,39,0.07)]"
             >
-              <option value={15}>{t("settings.poll.15")}</option>
-              <option value={20}>{t("settings.poll.20")}</option>
               <option value={30}>{t("settings.poll.30")}</option>
               <option value={60}>{t("settings.poll.60")}</option>
               <option value={180}>{t("settings.poll.180")}</option>
+              <option value={300}>{t("settings.poll.300")}</option>
             </select>
             <ChevronDown
               aria-hidden="true"

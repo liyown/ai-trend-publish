@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { resolveHtmlAssets, resolveMarkdownAssets } from "./asset-resolver.ts";
 import { weiboDriver, weixinChannelsDriver, weixinWebDriver } from "./editor-platforms.ts";
 import { runEditorPage, type EditorPageOptions } from "./editor-page.ts";
 import type { DriverExecutionContext } from "./types.ts";
@@ -533,6 +534,90 @@ describe("editor-inject browser delivery", () => {
     await result;
     expect(phases()).toEqual(["legacy"]);
     expect(chrome.storage.local.set).not.toHaveBeenCalled();
+  });
+
+  test("closes background editor tab for isolated legacy account deliveries even without draft button", async () => {
+    const { execute, reply, chrome } = browserFixture();
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        Response.json({ errCode: 0, data: { finderUser: { finderUsername: "channels-a" } } }),
+      );
+    const context = delivery(fetcher, "delivery-channels-isolated");
+    context.payload.targetAccount = { slotId: "slot_channels_1", platformUserId: "uid-1" };
+    execute.mockImplementation(async () =>
+      reply({
+        status: "complete",
+        url: "https://channels.weixin.qq.com/platform/post/create",
+        draftSaved: false,
+      }),
+    );
+
+    const result = expect(weixinChannelsDriver.publish(context)).resolves.toMatchObject({
+      stage: "draft",
+    });
+    await vi.runAllTimersAsync();
+    await result;
+    expect(chrome.tabs.remove).toHaveBeenCalledWith(42);
+    expect(chrome.tabs.update).not.toHaveBeenCalledWith(42, { active: true });
+  });
+
+  test("inlines object-storage asset:// images as data URIs for HTML editors and strips failed/unresolved asset:// links", async () => {
+    const context = delivery(vi.fn<typeof fetch>(), "delivery-assets");
+    context.payload.assets = [
+      {
+        id: "img-local",
+        role: "content",
+        mimeType: "image/png",
+        filename: "local.png",
+        checksum: "a",
+      },
+      {
+        id: "img-external",
+        role: "content",
+        mimeType: "image/jpeg",
+        filename: "ext.jpg",
+        checksum: "b",
+        sourceUrl: "https://cdn.example.com/ext.jpg",
+      },
+      {
+        id: "img-broken",
+        role: "content",
+        mimeType: "image/png",
+        filename: "broken.png",
+        checksum: "c",
+      },
+    ];
+    context.loadAsset = vi.fn(async (id: string) => {
+      if (id === "img-local") {
+        return {
+          id,
+          role: "content" as const,
+          mimeType: "image/png",
+          filename: "local.png",
+          checksum: "a",
+          bytes: new Uint8Array([1, 2, 3]),
+        };
+      }
+      throw new Error("missing");
+    });
+
+    const resolvedHtml = await resolveHtmlAssets(
+      '<p>Hi</p><img src="asset://img-local" alt="a" /><img src="asset://img-external" /><figure><img src="asset://img-broken" /></figure>',
+      context,
+    );
+    expect(resolvedHtml).toContain('src="data:image/png;base64,AQID"');
+    expect(resolvedHtml).toContain('src="https://cdn.example.com/ext.jpg"');
+    expect(resolvedHtml).not.toContain("asset://");
+    expect(resolvedHtml).not.toContain("<figure>");
+
+    const resolvedMd = resolveMarkdownAssets(
+      "![local](asset://img-local)\n\n![ext](asset://img-external)\n\nText",
+      context,
+    );
+    expect(resolvedMd).toContain("![ext](https://cdn.example.com/ext.jpg)");
+    expect(resolvedMd).not.toContain("asset://");
+    expect(resolvedMd).toContain("Text");
   });
 });
 

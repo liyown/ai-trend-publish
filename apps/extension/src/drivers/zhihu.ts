@@ -1,5 +1,6 @@
 import { ExtensionPlatformId, type ExtensionPlatformSession } from "@trendpublish/contracts";
 import { t } from "../i18n/index.ts";
+import { stripUnresolvedAssetHtml } from "./asset-resolver.ts";
 import { PlatformDriverError, type DriverExecutionContext, type PlatformDriver } from "./types.ts";
 
 export const zhihuDriver: PlatformDriver = {
@@ -114,6 +115,7 @@ export const zhihuDriver: PlatformDriver = {
         }
       }
     }
+    html = stripUnresolvedAssetHtml(html);
 
     context.reportProgress(t("drv.zhihu.createDraft"), 75);
     const draftRes = await fetcher("https://zhuanlan.zhihu.com/api/articles/drafts", {

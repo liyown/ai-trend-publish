@@ -1,5 +1,6 @@
 import { ExtensionPlatformId, type ExtensionPlatformSession } from "@trendpublish/contracts";
 import { t } from "../i18n/index.ts";
+import { stripUnresolvedAssetMarkdown } from "./asset-resolver.ts";
 import { PlatformDriverError, type DriverExecutionContext, type PlatformDriver } from "./types.ts";
 
 export const juejinDriver: PlatformDriver = {
@@ -112,6 +113,7 @@ export const juejinDriver: PlatformDriver = {
         }
       }
     }
+    markdown = stripUnresolvedAssetMarkdown(markdown);
 
     context.reportProgress(t("drv.juejin.createDraft"), 75);
     const createRes = await fetcher("https://api.juejin.cn/content_api/v1/article_draft/create", {

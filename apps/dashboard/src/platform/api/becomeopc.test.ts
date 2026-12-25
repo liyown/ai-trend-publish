@@ -24,7 +24,7 @@ function sampleStatus(overrides: Partial<BecomeOpcStatus> = {}): BecomeOpcStatus
     urls: {
       home: "https://becomeopc.com",
       subscribe: "https://becomeopc.com/trendpublish/zh#pricing",
-      manage: "https://becomeopc.com/account?product=trendpublish&lang=zh",
+      manage: "https://becomeopc.com/dashboard?product=trendpublish&lang=zh",
     },
     ...overrides,
   };

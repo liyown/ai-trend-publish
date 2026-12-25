@@ -24,6 +24,7 @@ export function BecomeOpcSubscriptionCard() {
   const queryClient = useQueryClient();
   const { data, isLoading } = useBecomeOpcStatus();
   const [oauthState, setOauthState] = useState<string | null>(null);
+  const [oauthAuthorizeUrl, setOauthAuthorizeUrl] = useState<string | null>(null);
   const [notEntitledMessage, setNotEntitledMessage] = useState<string | null>(null);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -34,6 +35,7 @@ export function BecomeOpcSubscriptionCard() {
       pollTimerRef.current = null;
     }
     setOauthState(null);
+    setOauthAuthorizeUrl(null);
   };
 
   useEffect(() => stopPolling, []);
@@ -83,11 +85,13 @@ export function BecomeOpcSubscriptionCard() {
     onSuccess: ({ state, authorizeUrl }) => {
       setNotEntitledMessage(null);
       setOauthState(state);
-      const popup = window.open(authorizeUrl, "_blank", "noopener,noreferrer");
-      if (!popup) {
-        notifications.info("浏览器拦截了弹窗，请允许新窗口或手动打开授权页");
-      } else {
+      setOauthAuthorizeUrl(authorizeUrl);
+      const popup = window.open(authorizeUrl, "_blank");
+      if (popup) {
+        popup.opener = null;
         notifications.info("已打开 BecomeOPC 授权页面，完成登录后将自动同步");
+      } else {
+        notifications.info("浏览器拦截了弹窗，请点击「打开授权页」手动完成登录");
       }
     },
     onError: (error) => notifications.error("发起 BecomeOPC 连接失败", error),
@@ -121,7 +125,7 @@ export function BecomeOpcSubscriptionCard() {
   const statusMeta = describeBecomeOpcStatus(data);
   const subscribeUrl = data?.urls.subscribe ?? "https://becomeopc.com/trendpublish/zh#pricing";
   const manageUrl =
-    data?.urls.manage ?? "https://becomeopc.com/account?product=trendpublish&lang=zh";
+    data?.urls.manage ?? "https://becomeopc.com/dashboard?product=trendpublish&lang=zh";
   const waitingOAuth = Boolean(oauthState);
   const inTrial = isBecomeOpcTrial(data);
   const renewalTarget =
@@ -239,9 +243,21 @@ export function BecomeOpcSubscriptionCard() {
               {data?.canBrowserLogin ? (
                 waitingOAuth ? (
                   <div className="flex items-center gap-1.5">
-                    <Button type="button" size="sm" variant="secondary" loading>
-                      等待浏览器授权…
-                    </Button>
+                    {oauthAuthorizeUrl ? (
+                      <a
+                        href={oauthAuthorizeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={cn(buttonVariants({ variant: "secondary", size: "sm" }))}
+                      >
+                        打开授权页
+                        <ExternalLink className="size-3.5" aria-hidden />
+                      </a>
+                    ) : (
+                      <Button type="button" size="sm" variant="secondary" loading>
+                        等待浏览器授权…
+                      </Button>
+                    )}
                     <Button type="button" size="sm" variant="ghost" onClick={stopPolling}>
                       取消
                     </Button>

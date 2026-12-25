@@ -49,7 +49,7 @@ export function LibraryPage({
           <Pagination
             page={page}
             pageSize={PAGE_SIZE}
-            total={data?.total ?? 0}
+            total={data?.total}
             onChange={onPageChange}
           />
         }

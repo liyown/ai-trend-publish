@@ -123,7 +123,11 @@ export function useDeleteConnection() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => deleteConnection(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: connectionsKey() }),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: connectionsKey() }),
+        qc.invalidateQueries({ queryKey: ["workspace"] }),
+      ]),
   });
 }
 
@@ -132,7 +136,11 @@ export function useSaveConnection() {
   return useMutation({
     mutationFn: ({ id, body }: { id?: string; body: SaveConnectionPayload }) =>
       id ? updateConnection(id, body) : createConnection(body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: connectionsKey() }),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: connectionsKey() }),
+        qc.invalidateQueries({ queryKey: ["workspace"] }),
+      ]),
   });
 }
 
@@ -407,7 +415,7 @@ export function ConnectionsPage({
           <Pagination
             page={page}
             pageSize={PAGE_SIZE}
-            total={data?.total ?? 0}
+            total={data?.total}
             onChange={onPageChange}
           />
         }
@@ -897,9 +905,17 @@ function ConnectionDialog({
             variant="primary"
             loading={save.isPending}
             disabled={!name.trim() || missingRequiredField}
-            onClick={() =>
+            onClick={() => {
+              let bodyPayload: SaveConnectionPayload;
+              try {
+                bodyPayload = payload();
+              } catch (error) {
+                setResult({ success: false, message: describeError(error), latencyMs: 0 });
+                notifications.error("保存连接失败", error);
+                return;
+              }
               save.mutate(
-                { id: editor.connection?.id, body: payload() },
+                { id: editor.connection?.id, body: bodyPayload },
                 {
                   onSuccess: () => {
                     onSaved();
@@ -907,8 +923,8 @@ function ConnectionDialog({
                   },
                   onError: (error) => notifications.error("保存连接失败", error),
                 },
-              )
-            }
+              );
+            }}
           >
             保存连接
           </Button>

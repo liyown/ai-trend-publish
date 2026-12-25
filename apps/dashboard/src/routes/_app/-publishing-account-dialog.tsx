@@ -559,12 +559,19 @@ export function AccountDialog({
                           暂未检测到该平台的本机隔离账号槽位。可直接留空复用浏览器主会话，或在扩展侧边栏「平台」页点击「一键导入全部已登录平台」（会自动创建并绑定发布账号）。
                         </p>
                         <div className="flex flex-wrap items-center gap-3 text-xs">
-                          <a
-                            href="/dashboard/connections?category=delivery"
-                            className="font-medium text-[var(--accent)] hover:underline"
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onOpenChange(false);
+                              void navigate({
+                                to: "/connections",
+                                search: { page: 1, category: "delivery" },
+                              });
+                            }}
+                            className="cursor-pointer font-medium text-[var(--accent)] hover:underline"
                           >
                             前往一键配对扩展
-                          </a>
+                          </button>
                           <a
                             href={EXTENSION_CHROME_STORE_URL}
                             target="_blank"

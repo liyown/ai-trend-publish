@@ -96,7 +96,7 @@ export function PlanRunHistoryView({
               className="shrink-0 border-t border-[var(--border)]"
               page={page}
               pageSize={PAGE_SIZE}
-              total={data?.total ?? 0}
+              total={data?.total}
               onChange={(nextPage) =>
                 void navigate({
                   to: ".",

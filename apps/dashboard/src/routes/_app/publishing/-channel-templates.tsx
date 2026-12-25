@@ -184,7 +184,7 @@ export function ChannelTemplatesPage({
             <Pagination
               page={page}
               pageSize={PAGE_SIZE}
-              total={templates.data?.total ?? 0}
+              total={templates.data?.total}
               onChange={onPageChange}
             />
           }

@@ -5,7 +5,7 @@ import { cn } from "#lib/utils.ts";
 interface PaginationProps {
   page: number;
   pageSize: number;
-  total: number;
+  total: number | undefined;
   onChange(page: number): void;
   className?: string;
   compact?: boolean;
@@ -19,12 +19,14 @@ export function Pagination({
   className,
   compact = false,
 }: PaginationProps) {
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const resolvedTotal = total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(resolvedTotal / pageSize));
   const currentPage = Math.min(Math.max(1, page), totalPages);
   useEffect(() => {
+    if (total === undefined) return;
     if (page !== currentPage) onChange(currentPage);
-  }, [currentPage, onChange, page]);
-  if (totalPages <= 1) return null;
+  }, [currentPage, onChange, page, total]);
+  if (total === undefined || totalPages <= 1) return null;
 
   const pages = buildPageList(currentPage, totalPages);
 
@@ -39,8 +41,8 @@ export function Pagination({
     >
       <p className="text-xs text-[var(--muted-strong)]">
         {compact
-          ? `共 ${total} 条`
-          : `第 ${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, total)} 条，共 ${total} 条`}
+          ? `共 ${resolvedTotal} 条`
+          : `第 ${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, resolvedTotal)} 条，共 ${resolvedTotal} 条`}
       </p>
       <div className="flex items-center gap-1">
         <PageButton

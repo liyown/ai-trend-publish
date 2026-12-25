@@ -31,7 +31,11 @@ export function useDeleteContentPlan() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => deleteContentPlan(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: contentPlansKey() }),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: contentPlansKey() }),
+        qc.invalidateQueries({ queryKey: ["workspace"] }),
+      ]),
   });
 }
 
@@ -40,7 +44,11 @@ export function useSaveContentPlan(planId?: string) {
   return useMutation({
     mutationFn: (body: SaveContentPlanPayload) =>
       planId ? updateContentPlan(planId, body) : createContentPlan(body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: contentPlansKey() }),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: contentPlansKey() }),
+        qc.invalidateQueries({ queryKey: ["workspace"] }),
+      ]),
   });
 }
 
@@ -66,7 +74,11 @@ function useDuplicateContentPlan() {
           : undefined,
         publishing: { ...plan.publishing },
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: contentPlansKey() }),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: contentPlansKey() }),
+        qc.invalidateQueries({ queryKey: ["workspace"] }),
+      ]),
   });
 }
 
@@ -109,7 +121,7 @@ function ContentPlansPage() {
           <Pagination
             page={page}
             pageSize={PAGE_SIZE}
-            total={data?.total ?? 0}
+            total={data?.total}
             onChange={(p) => navigate({ search: (previous) => ({ ...previous, page: p }) })}
           />
         }

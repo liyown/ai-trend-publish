@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { JobStatus, JobType } from "@trendpublish/contracts";
 import { ListTodo } from "lucide-react";
 import { useWorkspaceSnapshot } from "#platform/api/use-workspace-snapshot.ts";
@@ -12,6 +12,7 @@ import { SetupChecklist } from "../../app/onboarding/setup-checklist.tsx";
 export const Route = createFileRoute("/_app/workspace")({ component: WorkspacePage });
 
 function WorkspacePage() {
+  const navigate = useNavigate();
   const { data: workspace, isLoading, error } = useWorkspaceSnapshot();
   if (isLoading) return <div className="h-48 animate-pulse rounded bg-[var(--surface-2)]" />;
   if (error || !workspace) return <FormError error={error ?? new Error("工作台不可用")} />;
@@ -23,7 +24,7 @@ function WorkspacePage() {
         title="最近运行"
         description="查看自动化任务、内容生成和发布的最近执行结果。"
         action={
-          <Button onClick={() => (window.location.href = "/dashboard/automations")}>
+          <Button onClick={() => void navigate({ to: "/automations", search: { page: 1 } })}>
             <ListTodo className="size-4" />
             查看任务
           </Button>

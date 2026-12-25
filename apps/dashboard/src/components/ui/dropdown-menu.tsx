@@ -48,7 +48,7 @@ function DropdownMenuContent({
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
         className={cn(
-          "dropdown-content-motion z-50 max-h-[min(18rem,var(--radix-dropdown-menu-content-available-height))] min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-[10px] border border-[rgba(17,24,39,0.09)] bg-[rgba(255,255,255,0.96)] p-1 text-[var(--ink)] shadow-[0_12px_32px_-4px_rgba(17,24,39,0.15),0_2px_6px_rgba(17,24,39,0.06)] backdrop-blur-xl",
+          "dropdown-content-motion z-[var(--z-popover)] max-h-[min(18rem,var(--radix-dropdown-menu-content-available-height))] min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-[10px] border border-[rgba(17,24,39,0.09)] bg-[rgba(255,255,255,0.96)] p-1 text-[var(--ink)] shadow-[0_12px_32px_-4px_rgba(17,24,39,0.15),0_2px_6px_rgba(17,24,39,0.06)] backdrop-blur-xl",
           className,
         )}
         {...props}
@@ -208,7 +208,7 @@ function DropdownMenuSubContent({
     <DropdownMenuPrimitive.SubContent
       data-slot="dropdown-menu-sub-content"
       className={cn(
-        "dropdown-content-motion z-50 min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-hidden rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] p-1 text-[var(--ink)] shadow-[var(--shadow-raised)]",
+        "dropdown-content-motion z-[var(--z-popover)] min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-hidden rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] p-1 text-[var(--ink)] shadow-[var(--shadow-raised)]",
         className,
       )}
       {...props}

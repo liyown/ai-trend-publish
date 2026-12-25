@@ -189,7 +189,7 @@ function WritingStylesPage() {
           <Pagination
             page={search.page}
             pageSize={PAGE_SIZE}
-            total={styles.data?.total ?? 0}
+            total={styles.data?.total}
             onChange={(page) => void navigate({ search: (previous) => ({ ...previous, page }) })}
           />
         }

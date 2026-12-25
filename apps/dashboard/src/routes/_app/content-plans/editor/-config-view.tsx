@@ -1,3 +1,4 @@
+import { useNavigate } from "@tanstack/react-router";
 import { BookOpen, CircleCheck, Fingerprint, Globe2, RadioTower, Settings2 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
@@ -159,6 +160,7 @@ function SectionContent({
   update(value: SaveContentPlanPayload): void;
   workspace: WorkspaceSnapshot | undefined;
 }) {
+  const navigate = useNavigate();
   if (!workspace) return <p className="text-sm text-[var(--muted)]">正在加载配置…</p>;
   const definitions = new Map(workspace.connectorDefinitions.map((item) => [item.id, item]));
   const connections = (capability: string) =>
@@ -338,7 +340,10 @@ function SectionContent({
           title="还没有内容身份"
           description="先创建一个身份，定义内容的定位、受众、语气和表达边界。"
           action={
-            <Button size="sm" onClick={() => (window.location.href = "/dashboard/identities")}>
+            <Button
+              size="sm"
+              onClick={() => void navigate({ to: "/identities", search: { page: 1 } })}
+            >
               创建内容身份
             </Button>
           }
@@ -382,7 +387,10 @@ function SectionContent({
           title="还没有知识库"
           description="知识库用于保存长期参考材料；这一步也可以暂时跳过。"
           action={
-            <Button size="sm" onClick={() => (window.location.href = "/dashboard/knowledge")}>
+            <Button
+              size="sm"
+              onClick={() => void navigate({ to: "/knowledge", search: { page: 1 } })}
+            >
               新建知识库
             </Button>
           }
@@ -438,7 +446,10 @@ function SectionContent({
           title="还没有数据源"
           description="前往「数据源」页一键导入行业预设包，或粘贴任意网址自动识别创建。"
           action={
-            <Button size="sm" onClick={() => (window.location.href = "/dashboard/sources")}>
+            <Button
+              size="sm"
+              onClick={() => void navigate({ to: "/sources", search: { page: 1 } })}
+            >
               配置数据源
             </Button>
           }

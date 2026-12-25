@@ -38,7 +38,11 @@ export function useDeleteIdentity() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => deleteIdentity(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: identitiesKey() }),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: identitiesKey() }),
+        qc.invalidateQueries({ queryKey: ["workspace"] }),
+      ]),
   });
 }
 
@@ -47,7 +51,11 @@ export function useSaveIdentity() {
   return useMutation({
     mutationFn: ({ id, body }: { id?: string; body: SaveIdentityPayload }) =>
       id ? updateIdentity(id, body) : createIdentity(body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: identitiesKey() }),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: identitiesKey() }),
+        qc.invalidateQueries({ queryKey: ["workspace"] }),
+      ]),
   });
 }
 
@@ -93,7 +101,7 @@ function IdentitiesPage() {
           <Pagination
             page={page}
             pageSize={PAGE_SIZE}
-            total={data?.total ?? 0}
+            total={data?.total}
             onChange={(p) => navigate({ search: (previous) => ({ ...previous, page: p }) })}
           />
         }

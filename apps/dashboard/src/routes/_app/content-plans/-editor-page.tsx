@@ -46,7 +46,11 @@ function useSaveContentPlan(planId?: string) {
   return useMutation({
     mutationFn: (body: SaveContentPlanPayload) =>
       planId ? updateContentPlan(planId, body) : createContentPlan(body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["content-plans"] }),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: ["content-plans"] }),
+        qc.invalidateQueries({ queryKey: ["workspace"] }),
+      ]),
   });
 }
 

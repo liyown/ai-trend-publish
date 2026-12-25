@@ -36,7 +36,11 @@ export function useDeleteKnowledgeBase() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => deleteKnowledgeBase(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: knowledgeBasesKey() }),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: knowledgeBasesKey() }),
+        qc.invalidateQueries({ queryKey: ["workspace"] }),
+      ]),
   });
 }
 
@@ -45,7 +49,11 @@ export function useSaveKnowledgeBase() {
   return useMutation({
     mutationFn: ({ id, body }: { id?: string; body: SaveKnowledgeBasePayload }) =>
       id ? updateKnowledgeBase(id, body) : createKnowledgeBase(body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: knowledgeBasesKey() }),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: knowledgeBasesKey() }),
+        qc.invalidateQueries({ queryKey: ["workspace"] }),
+      ]),
   });
 }
 
@@ -84,7 +92,7 @@ function KnowledgePage() {
           <Pagination
             page={page}
             pageSize={PAGE_SIZE}
-            total={data?.total ?? 0}
+            total={data?.total}
             onChange={(p) => navigate({ search: { page: p } })}
           />
         }

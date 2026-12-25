@@ -39,7 +39,7 @@ function RunsPage() {
           <Pagination
             page={page}
             pageSize={PAGE_SIZE}
-            total={data?.total ?? 0}
+            total={data?.total}
             onChange={(next) => navigate({ search: { page: next } })}
           />
         }

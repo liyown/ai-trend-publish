@@ -29,7 +29,7 @@ function DialogOverlay({
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        "dialog-overlay-motion fixed inset-0 z-50 bg-[rgba(15,23,42,0.34)] backdrop-blur-[3px]",
+        "dialog-overlay-motion fixed inset-0 z-[var(--z-dialog)] bg-[rgba(15,23,42,0.34)] backdrop-blur-[3px]",
         className,
       )}
       {...props}
@@ -52,7 +52,7 @@ function DialogContent({
         <DialogPrimitive.Content
           data-slot="dialog-content"
           className={cn(
-            "dialog-content-motion pointer-events-auto relative z-50 grid w-full max-w-[calc(100vw-2rem)] gap-4 rounded-lg border bg-background p-6 shadow-lg outline-none sm:max-w-lg",
+            "dialog-content-motion pointer-events-auto relative z-[var(--z-dialog)] grid w-full max-w-[calc(100vw-2rem)] gap-4 rounded-lg border bg-background p-6 shadow-lg outline-none sm:max-w-lg",
             className,
           )}
           {...props}

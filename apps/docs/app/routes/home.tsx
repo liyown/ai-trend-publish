@@ -490,7 +490,7 @@ const JOURNEY_STEPS = [
     step: "03",
     title: "装好插件并入库多账号",
     detail:
-      "下载官方 Chrome / Edge 扩展包加载，侧边栏输入配对令牌，一键导入或引导扫码加密入库账号。",
+      "从 Chrome 商店一键安装官方扩展（或加载离线 ZIP），工作台点击一键配对并导入已登录平台多账号。",
     href: "/docs/browser-extension",
     cta: "看插件教程",
   },
@@ -973,13 +973,13 @@ export default function Home() {
                   <ArrowRight className="size-3.5" />
                 </Link>
                 <a
-                  href="https://becomeopc.com/trendpublish/downloads/extension.zip"
+                  href="https://chromewebstore.google.com/detail/trendpublish-companion/bchjgiadhmnjjhdnifelpbofoenhnkjo"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 rounded-lg border border-fd-border bg-fd-background px-4 py-2 text-xs font-medium text-fd-foreground transition hover:bg-fd-accent"
                 >
                   <Download className="size-3.5" />
-                  下载离线扩展包 (.zip)
+                  Chrome 商店安装扩展
                 </a>
               </div>
             </div>

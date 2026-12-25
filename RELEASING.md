@@ -42,9 +42,11 @@
 
 ## 4. 从 `beta`（`next`）转正为稳定版 `4.0.0`（`stable`）
 
-在 `release-please-config.json` 中将 `"prerelease": true` 改为 `false`，并移除 `"versioning": "prerelease"` 与 `"prerelease-type": "beta"` 后合入 `main`：
+在 `release-please-config.json` 中将 `"prerelease": true` 改为 `false`，移除 `"versioning": "prerelease"` 与 `"prerelease-type": "beta"`，并在合入 `main` 的提交信息末尾加上 `Release-As: 4.0.0`（或临时在 `release-please-config.json` 中设置 `"release-as": "4.0.0"` 并在 `4.0.0` 发版后移除）：
 
-1. `release-please` 自动将 Release PR 目标版本切到 `4.0.0`。
+> **注意**：`release-please` 切回默认版本策略后不会自动把 `4.0.0-beta.x` 剥离成 `4.0.0`（无 releasable commit 时不会开 PR，有 `fix:`/`feat:` 时会直接跳到 `4.0.1` / `4.1.0`），因此转正 PR 必须显式指定 `Release-As: 4.0.0`。
+
+1. `release-please` 创建目标版本为 `4.0.0` 的 Release PR。
 2. 合并该 Release PR 后：
    - 平台发布写入 `stable` channel 并自动镜像到 `latest/`；
    - `becomeopc.com` 的 `/trendpublish/downloads/extension.zip` 与 `/trendpublish/install.{sh,ps1}` 会自动感知 `stable` 通道上线并切到 `/dl/trendpublish/stable/...`，无需任何跨仓 sync PR；

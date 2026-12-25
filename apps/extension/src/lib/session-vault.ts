@@ -48,6 +48,13 @@ const VAULT_MASTER_KEY_STORAGE = "tp_vault_master_key_v1";
 const VAULT_SLOTS_STORAGE = "tp_vault_slots_v1";
 
 const platformMutexTail = new Map<string, Promise<unknown>>();
+let vaultStorageTail: Promise<unknown> = Promise.resolve();
+
+function withVaultStorageLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = vaultStorageTail.catch(() => undefined).then(fn);
+  vaultStorageTail = next.catch(() => undefined);
+  return next;
+}
 
 export function withPlatformLock<T>(
   platform: ExtensionPlatformId,
@@ -130,10 +137,24 @@ const chromeVaultStorage: VaultStorageAdapter = {
   },
 };
 
-function buildCookieUrl(cookie: Pick<SerializedCookie, "domain" | "path" | "secure">): string {
-  const host = cookie.domain.replace(/^\./, "");
+const COOKIE_HOST_PERMISSION_ALIAS: Readonly<Record<string, string>> = {
+  "weixin.qq.com": "mp.weixin.qq.com",
+  "qq.com": "mp.weixin.qq.com",
+};
+
+/**
+ * Builds an HTTPS URL matching the extension's `https://` host_permissions for
+ * `chrome.cookies.set` / `remove`. Chrome honors `details.secure = false` independently
+ * of the URL scheme, whereas passing `http://` fails `HasHostPermission` when only
+ * `https://` host permissions are declared.
+ */
+export function buildCookieUrl(
+  cookie: Pick<SerializedCookie, "domain" | "path" | "secure"> & { hostOnly?: boolean },
+): string {
+  const rawHost = cookie.domain.replace(/^\./, "").toLowerCase();
+  const host = cookie.hostOnly ? rawHost : (COOKIE_HOST_PERMISSION_ALIAS[rawHost] ?? rawHost);
   const path = cookie.path.startsWith("/") ? cookie.path : `/${cookie.path}`;
-  return `${cookie.secure ? "https" : "http"}://${host}${path}`;
+  return `https://${host}${path}`;
 }
 
 export const chromeCookieAdapter: CookieStoreAdapter = {
@@ -199,7 +220,7 @@ export const chromeCookieAdapter: CookieStoreAdapter = {
   },
 };
 
-export async function ensureVaultMasterKey(
+async function ensureVaultMasterKeyUnlocked(
   storage: VaultStorageAdapter = chromeVaultStorage,
 ): Promise<string> {
   const existing = await storage.get(VAULT_MASTER_KEY_STORAGE);
@@ -209,6 +230,12 @@ export async function ensureVaultMasterKey(
   const generated = generateMasterKeyBase64();
   await storage.set(VAULT_MASTER_KEY_STORAGE, generated);
   return generated;
+}
+
+export async function ensureVaultMasterKey(
+  storage: VaultStorageAdapter = chromeVaultStorage,
+): Promise<string> {
+  return withVaultStorageLock(() => ensureVaultMasterKeyUnlocked(storage));
 }
 
 export function toPublicAccountSlot(slot: StoredVaultSlot): ExtensionAccountSlot {
@@ -260,59 +287,61 @@ export async function saveVaultSlotCookies(input: {
   storage?: VaultStorageAdapter;
 }): Promise<StoredVaultSlot> {
   const storage = input.storage ?? chromeVaultStorage;
-  const masterKey = await ensureVaultMasterKey(storage);
-  const encryptedCookies = await encryptJson(input.cookies, masterKey);
-  const now = new Date().toISOString();
-  const all = await listVaultSlots(undefined, storage);
+  return withVaultStorageLock(async () => {
+    const masterKey = await ensureVaultMasterKeyUnlocked(storage);
+    const encryptedCookies = await encryptJson(input.cookies, masterKey);
+    const now = new Date().toISOString();
+    const all = await listVaultSlots(undefined, storage);
 
-  const existingIndex = all.findIndex((item) => {
-    if (input.slotId && item.slotId === input.slotId) return true;
-    if (
-      !input.slotId &&
-      item.platform === input.platform &&
-      input.session.platformUserId &&
-      item.platformUserId === input.session.platformUserId
-    ) {
-      return true;
+    const existingIndex = all.findIndex((item) => {
+      if (input.slotId && item.slotId === input.slotId) return true;
+      if (
+        !input.slotId &&
+        item.platform === input.platform &&
+        input.session.platformUserId &&
+        item.platformUserId === input.session.platformUserId
+      ) {
+        return true;
+      }
+      return false;
+    });
+
+    const existing = existingIndex >= 0 ? all[existingIndex] : undefined;
+    const username = input.session.username || existing?.username || t("lib.vaultLoggedInFallback");
+    const slotId =
+      existing?.slotId ??
+      input.slotId ??
+      `slot_${input.platform}_${Math.random().toString(36).slice(2, 10)}`;
+    const platformUserId =
+      input.session.platformUserId || existing?.platformUserId || username || slotId;
+
+    const nextSlot: StoredVaultSlot = {
+      slotId,
+      platform: input.platform,
+      label: input.label?.trim() || existing?.label || username,
+      platformUserId,
+      username,
+      ...((input.session.avatarUrl ?? existing?.avatarUrl)
+        ? { avatarUrl: input.session.avatarUrl ?? existing?.avatarUrl }
+        : {}),
+      ...((input.session.profileUrl ?? existing?.profileUrl)
+        ? { profileUrl: input.session.profileUrl ?? existing?.profileUrl }
+        : {}),
+      status: "active",
+      lastVerifiedAt: now,
+      createdAt: existing?.createdAt ?? now,
+      encryptedCookies,
+      cookieCount: input.cookies.length,
+    };
+
+    if (existingIndex >= 0) {
+      all[existingIndex] = nextSlot;
+    } else {
+      all.push(nextSlot);
     }
-    return false;
+    await storage.set(VAULT_SLOTS_STORAGE, all);
+    return nextSlot;
   });
-
-  const existing = existingIndex >= 0 ? all[existingIndex] : undefined;
-  const username = input.session.username || existing?.username || t("lib.vaultLoggedInFallback");
-  const slotId =
-    existing?.slotId ??
-    input.slotId ??
-    `slot_${input.platform}_${Math.random().toString(36).slice(2, 10)}`;
-  const platformUserId =
-    input.session.platformUserId || existing?.platformUserId || username || slotId;
-
-  const nextSlot: StoredVaultSlot = {
-    slotId,
-    platform: input.platform,
-    label: input.label?.trim() || existing?.label || username,
-    platformUserId,
-    username,
-    ...((input.session.avatarUrl ?? existing?.avatarUrl)
-      ? { avatarUrl: input.session.avatarUrl ?? existing?.avatarUrl }
-      : {}),
-    ...((input.session.profileUrl ?? existing?.profileUrl)
-      ? { profileUrl: input.session.profileUrl ?? existing?.profileUrl }
-      : {}),
-    status: "active",
-    lastVerifiedAt: now,
-    createdAt: existing?.createdAt ?? now,
-    encryptedCookies,
-    cookieCount: input.cookies.length,
-  };
-
-  if (existingIndex >= 0) {
-    all[existingIndex] = nextSlot;
-  } else {
-    all.push(nextSlot);
-  }
-  await storage.set(VAULT_SLOTS_STORAGE, all);
-  return nextSlot;
 }
 
 export async function updateVaultSlotMeta(
@@ -331,28 +360,32 @@ export async function updateVaultSlotMeta(
   >,
   storage: VaultStorageAdapter = chromeVaultStorage,
 ): Promise<StoredVaultSlot | undefined> {
-  const all = await listVaultSlots(undefined, storage);
-  const idx = all.findIndex((item) => item.slotId === slotId);
-  if (idx < 0) return undefined;
-  const updated: StoredVaultSlot = {
-    ...all[idx]!,
-    ...patch,
-    lastVerifiedAt: patch.lastVerifiedAt ?? all[idx]!.lastVerifiedAt,
-  };
-  all[idx] = updated;
-  await storage.set(VAULT_SLOTS_STORAGE, all);
-  return updated;
+  return withVaultStorageLock(async () => {
+    const all = await listVaultSlots(undefined, storage);
+    const idx = all.findIndex((item) => item.slotId === slotId);
+    if (idx < 0) return undefined;
+    const updated: StoredVaultSlot = {
+      ...all[idx]!,
+      ...patch,
+      lastVerifiedAt: patch.lastVerifiedAt ?? all[idx]!.lastVerifiedAt,
+    };
+    all[idx] = updated;
+    await storage.set(VAULT_SLOTS_STORAGE, all);
+    return updated;
+  });
 }
 
 export async function deleteVaultSlot(
   slotId: string,
   storage: VaultStorageAdapter = chromeVaultStorage,
 ): Promise<boolean> {
-  const all = await listVaultSlots(undefined, storage);
-  const filtered = all.filter((item) => item.slotId !== slotId);
-  if (filtered.length === all.length) return false;
-  await storage.set(VAULT_SLOTS_STORAGE, filtered);
-  return true;
+  return withVaultStorageLock(async () => {
+    const all = await listVaultSlots(undefined, storage);
+    const filtered = all.filter((item) => item.slotId !== slotId);
+    if (filtered.length === all.length) return false;
+    await storage.set(VAULT_SLOTS_STORAGE, filtered);
+    return true;
+  });
 }
 
 export async function captureCookiesForDomains(

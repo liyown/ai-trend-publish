@@ -27,6 +27,7 @@ import {
 } from "./lib/server-client.ts";
 import { parseQuickPairCode } from "./components/settings-panel.tsx";
 import {
+  buildCookieUrl,
   decryptJson,
   encryptJson,
   generateMasterKeyBase64,
@@ -111,6 +112,24 @@ describe("TrendPublish Companion Extension", () => {
 
     const wrongKey = generateMasterKeyBase64();
     await expect(decryptJson(encrypted, wrongKey)).rejects.toThrow();
+  });
+
+  test("buildCookieUrl uses https:// for non-Secure cookies and aliases WeChat parent domains to match host_permissions", () => {
+    expect(buildCookieUrl({ domain: ".baidu.com", path: "/", secure: false })).toBe(
+      "https://baidu.com/",
+    );
+    expect(buildCookieUrl({ domain: ".zhihu.com", path: "/api", secure: false })).toBe(
+      "https://zhihu.com/api",
+    );
+    expect(buildCookieUrl({ domain: ".weixin.qq.com", path: "/", secure: true })).toBe(
+      "https://mp.weixin.qq.com/",
+    );
+    expect(buildCookieUrl({ domain: ".qq.com", path: "/", secure: false })).toBe(
+      "https://mp.weixin.qq.com/",
+    );
+    expect(
+      buildCookieUrl({ domain: "weixin.qq.com", path: "/", secure: true, hostOnly: true }),
+    ).toBe("https://weixin.qq.com/");
   });
 
   test("withIsolatedAccountSlot switches cookies transactionally, verifies platformUserId, and restores main session", async () => {

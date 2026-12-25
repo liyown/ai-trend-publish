@@ -134,7 +134,10 @@ async function handleCommand(command: BackgroundCommand): Promise<BackgroundResp
         pairingToken: exchanged.pairingToken,
       });
       await reschedulePollAlarm(settings);
-      await syncWithServer({ allowAutoRun: false });
+      // Complete initial heartbeat immediately without blocking pairing on 20 platform probes,
+      // then run full platform session probing asynchronously in the background.
+      await syncWithServer({ allowAutoRun: false, skipPlatformProbe: true });
+      void syncWithServer({ allowAutoRun: false });
       const runtime = await getRuntimeState();
       return {
         ok: true,
@@ -410,7 +413,10 @@ async function checkPlatforms(
   return results;
 }
 
-async function syncWithServer(options: { allowAutoRun: boolean }): Promise<void> {
+async function syncWithServer(options: {
+  allowAutoRun: boolean;
+  skipPlatformProbe?: boolean;
+}): Promise<void> {
   const settings = await getSettings();
   if (!settings.serverUrl || !settings.pairingToken) return;
   const client = new TrendPublishServerClient({
@@ -424,7 +430,7 @@ async function syncWithServer(options: { allowAutoRun: boolean }): Promise<void>
     let platformList = Object.values(stateBefore.platforms).filter(
       (item): item is ExtensionPlatformSession => Boolean(item),
     );
-    if (!platformList.length) {
+    if (!platformList.length && !options.skipPlatformProbe) {
       platformList = await checkPlatforms();
     }
     const accountSlots = await listPublicAccountSlots();

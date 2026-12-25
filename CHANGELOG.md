@@ -1,5 +1,12 @@
 # 更新日志
 
+## [4.0.0](https://github.com/liyown/ai-trend-publish/compare/ai-trend-publish-v4.0.0-beta.6...ai-trend-publish-v4.0.0) (2026-12-25)
+
+
+### Bug Fixes
+
+* **v4:** resolve RiseSheet overlay stacking, pre-release P0/P1 bugs, and graduate v4.0.0 GA ([#99](https://github.com/liyown/ai-trend-publish/issues/99)) ([d527fb2](https://github.com/liyown/ai-trend-publish/commit/d527fb24e793d60a07d5ad395e2521c8d6bb6b72))
+
 ## [4.0.0-beta.6](https://github.com/liyown/ai-trend-publish/compare/ai-trend-publish-v4.0.0-beta.5...ai-trend-publish-v4.0.0-beta.6) (2026-12-13)
 
 

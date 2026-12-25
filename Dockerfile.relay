@@ -16,6 +16,8 @@ COPY packages/contracts/package.json ./packages/contracts/package.json
 RUN pnpm install --frozen-lockfile --filter . --filter @trendpublish/server...
 
 ENV NODE_ENV=production
+ENV PORT=8080
+ENV TRENDPUBLISH_RELAY_QUOTA_PATH=/app/data/relay-quota.sqlite3
 
 COPY packages/contracts ./packages/contracts
 COPY apps/server ./apps/server
@@ -23,4 +25,4 @@ RUN mkdir -p /app/data && chown -R node:node /app
 
 USER node
 EXPOSE 8080
-CMD ["pnpm", "--filter", "@trendpublish/server", "relay"]
+CMD ["node_modules/.bin/tsx", "apps/server/src/relay/server.ts"]

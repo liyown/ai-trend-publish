@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, test } from "vitest";
 
-const UI_DIR = resolve(import.meta.dirname);
-const STYLES_PATH = resolve(UI_DIR, "../../styles.css");
+const ROOT = resolve(import.meta.dirname, "..");
+const UI_DIR = resolve(ROOT, "apps/dashboard/src/components/ui");
+const STYLES_PATH = resolve(ROOT, "apps/dashboard/src/styles.css");
 
 function readCssToken(css: string, name: string): number {
   const match = css.match(new RegExp(`${name}:\\s*(\\d+);`));

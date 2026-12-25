@@ -265,6 +265,8 @@ export async function runCommand(argv: string[], deps: RunCommandDeps = {}): Pro
     case "start": {
       const config = initConfig();
       applyConfigToEnv(config);
+      const { initializeAppConfig } = await import("#shared/config");
+      initializeAppConfig({ envFile: false });
       const { default: startServer } = await import("../server.ts");
       await startServer(config.port);
       return 0;
@@ -308,7 +310,7 @@ export async function runCommand(argv: string[], deps: RunCommandDeps = {}): Pro
       // The running server must pick up the new token now rather than at its next 6-hour sync.
       // On macOS the loopback listener wins over the server's wildcard bind, so this cannot be
       // conditional on the callback having been delegated. A missing server simply fails fast.
-      await notifyRunningServerRelaySync(CLI_PORT);
+      await notifyRunningServerRelaySync(readConfig()?.port ?? CLI_PORT);
       out(
         `已登录，relay 凭证已保存（${entitlement.plan || "未知套餐"}，到期 ${formatExpiry(entitlement.expires_at)}）`,
       );

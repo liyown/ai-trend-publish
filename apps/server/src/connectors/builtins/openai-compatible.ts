@@ -127,9 +127,7 @@ export const openAICompatibleConnector = defineConnector({
       if (
         first?.finish_reason === "length" &&
         !first.message?.content &&
-        !first.message?.tool_calls?.length &&
-        typeof first.message?.reasoning_content === "string" &&
-        first.message.reasoning_content.length > 0
+        !first.message?.tool_calls?.length
       ) {
         data = await probe({ ...probeBody, max_tokens: 256 });
       }
@@ -295,8 +293,8 @@ class OpenAICompatibleChatClient implements ChatClient {
         const index = toolCall.index ?? 0;
         const current = streamedToolCalls.get(index) ?? { id: "", name: "", arguments: "" };
         const next = {
-          id: toolCall.id ?? current.id,
-          name: toolCall.function?.name ?? current.name,
+          id: toolCall.id || current.id,
+          name: toolCall.function?.name || current.name,
           arguments: current.arguments + (toolCall.function?.arguments ?? ""),
         };
         streamedToolCalls.set(index, next);
@@ -385,9 +383,14 @@ class OpenAICompatibleChatClient implements ChatClient {
           message: "模型服务响应流在完成标记前已结束",
         });
       }
-      const toolCalls = [...streamedToolCalls.entries()]
-        .sort(([left], [right]) => left - right)
-        .map(([, call]) => call);
+      const toolCalls = normalizeToolCalls(
+        [...streamedToolCalls.entries()]
+          .sort(([left], [right]) => left - right)
+          .map(([, call]) => ({
+            id: call.id,
+            function: { name: call.name, arguments: call.arguments },
+          })),
+      );
       if (!content && !toolCalls.length) {
         throw new ConnectorError({
           kind: "invalid_response",
@@ -422,9 +425,14 @@ class OpenAICompatibleChatClient implements ChatClient {
     } finally {
       reader.releaseLock();
     }
-    const toolCalls = [...streamedToolCalls.entries()]
-      .sort(([left], [right]) => left - right)
-      .map(([, call]) => call);
+    const toolCalls = normalizeToolCalls(
+      [...streamedToolCalls.entries()]
+        .sort(([left], [right]) => left - right)
+        .map(([, call]) => ({
+          id: call.id,
+          function: { name: call.name, arguments: call.arguments },
+        })),
+    );
     return {
       content,
       ...(toolCalls.length ? { toolCalls } : {}),

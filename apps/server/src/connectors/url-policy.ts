@@ -1,13 +1,9 @@
+import { lookup } from "node:dns/promises";
 import { ConnectorError } from "./errors.ts";
 
 /**
  * Guards outbound source fetches against SSRF: rejects non-HTTP(S) schemes and any URL whose
  * host is a loopback, private, link-local, unique-local or cloud-metadata address.
- *
- * This is a synchronous literal/hostname policy. It blocks the direct internal-target vectors
- * (metadata IPs, localhost, private literals, reserved hostnames). DNS-rebinding (a public
- * hostname that resolves to an internal IP) is a residual risk that must be pinned at the
- * transport layer if stronger guarantees are required.
  */
 export function assertPublicHttpUrl(value: string): void {
   let url: URL;
@@ -22,13 +18,75 @@ export function assertPublicHttpUrl(value: string): void {
       message: "来源 URL 只支持 http:// 或 https://",
     });
   }
-  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const hostname = normalizeHostname(url.hostname);
   if (isReservedHostname(hostname) || isPrivateAddress(hostname)) {
     throw new ConnectorError({
       kind: "configuration",
       message: "来源 URL 指向内网或保留地址，已拒绝抓取",
     });
   }
+}
+
+export function isPublicHttpUrl(value: string): boolean {
+  try {
+    assertPublicHttpUrl(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export type HostLookup = (hostname: string) => Promise<string[]>;
+
+const defaultHostLookup: HostLookup = async (hostname) => {
+  const entries = await lookup(hostname, { all: true, verbatim: true });
+  return entries.map((entry) => entry.address);
+};
+
+/**
+ * Validates both the literal URL and its resolved DNS records against private/internal IP ranges.
+ * Used by public-facing fetchers (such as the hosted WeChat relay) to mitigate DNS-rebinding /
+ * nip.io-style SSRF into localhost, VPC, or cloud metadata endpoints.
+ */
+export async function assertPublicHttpUrlWithDns(
+  value: string,
+  lookupImpl: HostLookup = defaultHostLookup,
+): Promise<void> {
+  assertPublicHttpUrl(value);
+  const hostname = normalizeHostname(new URL(value).hostname);
+  if (isIpLiteral(hostname)) return;
+  let addresses: string[];
+  try {
+    addresses = await lookupImpl(hostname);
+  } catch (cause) {
+    throw new ConnectorError({
+      kind: "network",
+      message: `无法解析目标域名：${hostname}`,
+      cause,
+    });
+  }
+  if (
+    !addresses.length ||
+    addresses.some((address) => isPrivateAddress(normalizeHostname(address)))
+  ) {
+    throw new ConnectorError({
+      kind: "configuration",
+      message: "来源 URL 解析到内网或保留地址，已拒绝抓取",
+    });
+  }
+}
+
+function normalizeHostname(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
+}
+
+function isIpLiteral(hostname: string): boolean {
+  if (hostname.includes(":")) return true;
+  const octets = hostname.split(".");
+  return octets.length === 4 && octets.every((part) => /^\d{1,3}$/.test(part));
 }
 
 const reservedHostnameSuffixes = [
@@ -51,7 +109,7 @@ function isReservedHostname(hostname: string): boolean {
   return reservedHostnameSuffixes.some((suffix) => hostname.endsWith(suffix));
 }
 
-function isPrivateAddress(hostname: string): boolean {
+export function isPrivateAddress(hostname: string): boolean {
   if (hostname.includes(":")) return isPrivateIpv6(hostname);
   const octets = hostname.split(".");
   if (octets.length !== 4 || octets.some((part) => !/^\d{1,3}$/.test(part))) return false;
@@ -75,14 +133,23 @@ function isPrivateIpv4([a, b]: [number, number, number, number]): boolean {
 }
 
 function isPrivateIpv6(hostname: string): boolean {
-  const address = hostname.toLowerCase();
+  const address = hostname.toLowerCase().split("%")[0] ?? "";
   if (address === "::" || address === "::1") return true;
-  // IPv4-mapped (::ffff:a.b.c.d) — 检查内嵌 IPv4。
-  const mapped = address.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
-  if (mapped) return isPrivateAddress(mapped[1]!);
-  if (address.startsWith("::ffff:")) return true; // 其余 mapped 形式保守拒绝
+  // IPv4-mapped (::ffff:a.b.c.d / ::ffff:xxxx:yyyy) & deprecated IPv4-compatible (::a.b.c.d / ::xxxx:yyyy)
+  if (address.startsWith("::ffff:")) return true;
+  const ipv4Compat = address.match(/^::(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (ipv4Compat) return isPrivateAddress(ipv4Compat[1]!);
+  const ipv4CompatHex = address.match(/^::([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (ipv4CompatHex) {
+    const hi = Number.parseInt(ipv4CompatHex[1]!, 16);
+    const lo = Number.parseInt(ipv4CompatHex[2]!, 16);
+    return isPrivateIpv4([(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff]);
+  }
+  // NAT64 well-known prefix (64:ff9b::/96) and local-use (64:ff9b:1::/48)
+  if (address.startsWith("64:ff9b:")) return true;
   const firstGroup = address.split(":")[0] ?? "";
   if (/^f[cd]/.test(firstGroup)) return true; // fc00::/7 unique-local
   if (/^fe[89ab]/.test(firstGroup)) return true; // fe80::/10 link-local
+  if (firstGroup.startsWith("ff")) return true; // ff00::/8 multicast
   return false;
 }

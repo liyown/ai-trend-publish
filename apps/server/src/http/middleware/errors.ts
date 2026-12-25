@@ -1,6 +1,7 @@
 import type { Context, ErrorHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { Logger } from "#shared/logging";
+import { redactSensitiveText } from "#shared/utilities";
 import { ConnectorError, ConnectorRevisionConflictError } from "#connectors";
 import { WorkspaceRevisionConflictError } from "#workspace";
 import { ZodError } from "zod";
@@ -86,12 +87,11 @@ export const errorMapper: ErrorHandler = (error, c) => {
     );
   }
 
-  logger.error("未捕获的路由异常:", error);
-  const message = error instanceof Error ? error.message : String(error);
+  const message = redactSensitiveText(error instanceof Error ? error.message : String(error));
+  logger.error("未捕获的路由异常:", message);
   return c.json(
     {
       error: "内部服务器错误",
-      data: { error: message },
     },
     500,
   );

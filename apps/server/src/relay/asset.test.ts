@@ -14,10 +14,32 @@ describe("relay asset SSRF and size protections", () => {
       "http://169.254.169.254/latest/meta-data/",
       "http://10.0.0.5/secret.png",
       "http://localhost/image.jpg",
+      "http://localhost./image.jpg",
+      "http://metadata.google.internal./computeMetadata/v1/",
+      "http://foo.local./image.jpg",
+      "http://[::127.0.0.1]/image.jpg",
+      "http://[64:ff9b::127.0.0.1]/image.jpg",
+      "http://[ff02::1]/image.jpg",
       "file:///etc/passwd",
     ]) {
       await expect(fetchPublicImage(url, { fetchImpl })).rejects.toThrow();
     }
+    expect(called).toBe(false);
+  });
+
+  test("rejects hostnames that resolve via DNS to private or metadata IP addresses", async () => {
+    let called = false;
+    const fetchImpl = (async () => {
+      called = true;
+      return new Response("ok");
+    }) as typeof fetch;
+
+    await expect(
+      fetchPublicImage("https://rebind.example.org/cover.jpg", {
+        fetchImpl,
+        lookupImpl: async () => ["169.254.169.254"],
+      }),
+    ).rejects.toThrow("内网或保留地址");
     expect(called).toBe(false);
   });
 

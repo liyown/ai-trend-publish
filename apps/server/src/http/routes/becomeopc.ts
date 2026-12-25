@@ -6,7 +6,7 @@ import {
   inspectRelayCredential,
   readRelayCredential,
 } from "../../relay/credential.ts";
-import { runEntitlementSync } from "../../relay/entitlement-sync.ts";
+import { isManagedRelayConnection, runEntitlementSync } from "../../relay/entitlement-sync.ts";
 import {
   buildAuthorizeUrl,
   createPkce,
@@ -19,8 +19,6 @@ import {
 } from "../../relay/oauth.ts";
 import type { OAuthCallbackHub } from "./cli-oauth.ts";
 
-const WEIXIN_RELAY_CONNECTOR = "weixin-relay";
-
 function resolveIssuer(): string {
   return process.env.TRENDPUBLISH_BECOMEOPC_ISSUER?.trim() || DEFAULT_ISSUER;
 }
@@ -28,13 +26,15 @@ function resolveIssuer(): string {
 function isLoopbackCliOrigin(requestUrl: string): boolean {
   try {
     const parsed = new URL(requestUrl);
-    const isLoopback = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
+    const isLoopback =
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "::1";
     const port = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
-    if (isLoopback && Number(port) === CLI_PORT) return true;
+    return isLoopback && Number(port) === CLI_PORT;
   } catch {
-    // fall through to env port check
+    return false;
   }
-  return Number(process.env.PORT) === CLI_PORT;
 }
 
 async function buildStatusPayload(deps: AppVariables["deps"], requestUrl: string) {
@@ -43,9 +43,7 @@ async function buildStatusPayload(deps: AppVariables["deps"], requestUrl: string
   const managedRelayUrl = resolveManagedRelayUrl();
   const runtime = await deps.getRuntime();
   const connections = await runtime.connectionManager.list();
-  const syncedRelayCount = connections.filter(
-    (item) => item.connectorId === WEIXIN_RELAY_CONNECTOR,
-  ).length;
+  const syncedRelayCount = connections.filter((item) => isManagedRelayConnection(item)).length;
   const credential = readRelayCredential();
   const summary = credential ? inspectRelayCredential(credential) : null;
 

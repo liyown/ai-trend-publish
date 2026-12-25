@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { expect, test } from "vitest";
 import {
   createQuotaStore,
@@ -197,4 +200,26 @@ test("provider trial attached to yearly plan stays capped at 50 until trialEnd, 
     allowed: true,
   });
   store.close();
+});
+
+test("createQuotaStore creates missing parent directories and supports atomic tryReserve/release", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "tp-quota-"));
+  try {
+    const store = createQuotaStore(path.join(root, "nested", "data", "relay-quota.sqlite3"));
+    const subject = entitlement({ trialEnd: "2026-12-08T00:00:00.000Z" });
+    for (let index = 0; index < RELAY_TRIAL_QUOTA_LIMIT; index += 1) {
+      expect(store.tryReserve(subject, NOW).allowed).toBe(true);
+    }
+    const denied = store.tryReserve(subject, NOW);
+    expect(denied.allowed).toBe(false);
+    expect(denied.used).toBe(RELAY_TRIAL_QUOTA_LIMIT);
+
+    store.release(subject.sub, denied.periodKey);
+    const afterRelease = store.tryReserve(subject, NOW);
+    expect(afterRelease.allowed).toBe(true);
+    expect(afterRelease.used).toBe(RELAY_TRIAL_QUOTA_LIMIT);
+    store.close();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

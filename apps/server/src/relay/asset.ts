@@ -1,4 +1,9 @@
-import { assertPublicHttpUrl, type WeixinAssetInput } from "#connectors";
+import {
+  assertPublicHttpUrl,
+  assertPublicHttpUrlWithDns,
+  type HostLookup,
+  type WeixinAssetInput,
+} from "#connectors";
 
 export const MAX_RELAY_IMAGE_BYTES = 15 * 1024 * 1024;
 export const RELAY_IMAGE_FETCH_TIMEOUT_MS = 30_000;
@@ -46,17 +51,23 @@ export async function fetchPublicImage(
   imageUrl: string,
   options: {
     fetchImpl?: typeof fetch;
+    lookupImpl?: HostLookup;
     maxBytes?: number;
     timeoutMs?: number;
   } = {},
 ): Promise<{ bytes: Uint8Array; contentType?: string }> {
   const fetchImpl = options.fetchImpl ?? fetch;
+  const checkDns = options.lookupImpl !== undefined || options.fetchImpl === undefined;
   const maxBytes = options.maxBytes ?? MAX_RELAY_IMAGE_BYTES;
   const timeoutMs = options.timeoutMs ?? RELAY_IMAGE_FETCH_TIMEOUT_MS;
 
   let currentUrl = imageUrl;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    assertPublicHttpUrl(currentUrl);
+    if (checkDns) {
+      await assertPublicHttpUrlWithDns(currentUrl, options.lookupImpl);
+    } else {
+      assertPublicHttpUrl(currentUrl);
+    }
     const response = await fetchImpl(currentUrl, {
       redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),

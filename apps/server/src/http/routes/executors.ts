@@ -349,7 +349,11 @@ const submitReceipt = factory.createHandlers(
     // Sync receipt back into workspace StoredPublication ledger so Dashboard reflects completion immediately.
     const publications = await runtime.workspace.list(WorkspaceKind.Publication);
     for (const publication of publications) {
-      if (publication.jobId !== updated.jobId && publication.packageId !== updated.packageId) {
+      if (
+        updated.jobId
+          ? publication.jobId !== updated.jobId
+          : publication.packageId !== updated.packageId
+      ) {
         continue;
       }
       const targetIndex = publication.batch.destinations.findIndex(

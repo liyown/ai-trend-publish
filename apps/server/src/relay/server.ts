@@ -10,13 +10,23 @@ import { Logger } from "#shared/logging";
 import { serveFetch } from "#shared/node";
 import { redactSensitiveText } from "#shared/utilities";
 import { createEntitlementVerifier, type RelayEntitlement } from "./entitlement.ts";
-import { resolveRelayAssetInput } from "./asset.ts";
-import { createQuotaStore, quotaWindow } from "./quota.ts";
+import { readBoundedBytes, resolveRelayAssetInput } from "./asset.ts";
+import { createQuotaStore } from "./quota.ts";
 
 const logger = new Logger("weixin-relay");
 const WEIXIN_RELAY_PROTOCOL_VERSION = 2;
 const MAX_RELAY_REQUEST_BYTES = 20 * 1024 * 1024;
 const config = initializeAppConfig();
+
+class RelayRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number = 400,
+  ) {
+    super(message);
+    this.name = "RelayRequestError";
+  }
+}
 
 // Hosted mode: verify becomeopc entitlement JWTs + enforce relay-side quota.
 // Self-hosted/simple mode (no issuer): fall back to the shared server.apiKey token.
@@ -39,7 +49,14 @@ if (!verifier && !config.server.apiKey.trim()) {
     "weixin-relay 需要 server.apiKey（或配置 TRENDPUBLISH_BECOMEOPC_ISSUER 启用 entitlement 模式）",
   );
 }
-const port = Number(process.env.PORT ?? config.server.port ?? 8080);
+const port = Number(process.env.PORT ?? process.env.TRENDPUBLISH_PORT ?? 8080);
+
+const RELAY_POST_ROUTES = new Set([
+  "/api/weixin/validate-ip",
+  "/api/weixin/upload-image",
+  "/api/weixin/upload-content-image",
+  "/api/weixin/publish",
+]);
 
 async function authenticate(
   request: Request,
@@ -75,34 +92,38 @@ const server = serveFetch({ port }, async (request) => {
   if (!auth) {
     return Response.json({ success: false, error: "Unauthorized" }, { status: 401 });
   }
+  if (request.method !== "POST" || !RELAY_POST_ROUTES.has(url.pathname)) {
+    return Response.json({ success: false, error: "Not Found" }, { status: 404 });
+  }
   try {
     const body = await readRequest(request);
     const client = createClient(body.account);
-    if (request.method === "POST" && url.pathname === "/api/weixin/validate-ip") {
+    if (url.pathname === "/api/weixin/validate-ip") {
       return ok({
         result: await client.check(),
         protocolVersion: WEIXIN_RELAY_PROTOCOL_VERSION,
       });
     }
-    if (request.method === "POST" && url.pathname === "/api/weixin/upload-image") {
+    if (url.pathname === "/api/weixin/upload-image") {
       const asset = await verifiedAssetInput(body.payload);
       return ok({
         mediaId: await client.uploadCover(asset.input),
         receivedChecksum: asset.checksum,
       });
     }
-    if (request.method === "POST" && url.pathname === "/api/weixin/upload-content-image") {
+    if (url.pathname === "/api/weixin/upload-content-image") {
       const asset = await verifiedAssetInput(body.payload);
       return ok({
         url: await client.uploadContentImage(asset.input),
         receivedChecksum: asset.checksum,
       });
     }
-    if (request.method === "POST" && url.pathname === "/api/weixin/publish") {
+    if (url.pathname === "/api/weixin/publish") {
       const draft = draftInput(body.payload);
       const nowMs = Date.now();
+      let reserved: { sub: string; periodKey: string } | null = null;
       if (auth.entitlement && quota) {
-        const status = quota.check(auth.entitlement, nowMs);
+        const status = quota.tryReserve(auth.entitlement, nowMs);
         if (!status.allowed) {
           return Response.json(
             {
@@ -116,18 +137,24 @@ const server = serveFetch({ port }, async (request) => {
             { status: 402 },
           );
         }
+        reserved = { sub: auth.entitlement.sub, periodKey: status.periodKey };
       }
-      const result = await client.createDraft(draft);
-      if (auth.entitlement && quota) {
-        quota.record(auth.entitlement.sub, quotaWindow(auth.entitlement, nowMs).periodKey);
+      try {
+        const result = await client.createDraft(draft);
+        return ok({ ...result, coverMediaId: draft.coverMediaId });
+      } catch (error) {
+        if (reserved && quota) {
+          quota.release(reserved.sub, reserved.periodKey);
+        }
+        throw error;
       }
-      return ok({ ...result, coverMediaId: draft.coverMediaId });
     }
     return Response.json({ success: false, error: "Not Found" }, { status: 404 });
   } catch (error) {
     const message = redactSensitiveText(error instanceof Error ? error.message : String(error));
-    logger.error("Relay request failed:", message);
-    return Response.json({ success: false, error: message }, { status: 500 });
+    const status = error instanceof RelayRequestError ? error.status : 500;
+    if (status >= 500) logger.error("Relay request failed:", message);
+    return Response.json({ success: false, error: message }, { status });
   }
 });
 
@@ -162,17 +189,39 @@ interface RelayRequest {
 async function readRequest(request: Request): Promise<RelayRequest> {
   const declaredLength = Number(request.headers.get("content-length") ?? "");
   if (Number.isFinite(declaredLength) && declaredLength > MAX_RELAY_REQUEST_BYTES) {
-    throw new Error("请求体超出大小上限");
+    throw new RelayRequestError("请求体超出大小上限", 413);
   }
-  const text = await request.text();
-  if (Buffer.byteLength(text, "utf8") > MAX_RELAY_REQUEST_BYTES) {
-    throw new Error("请求体超出大小上限");
+  let bytes: Uint8Array;
+  try {
+    bytes = request.body
+      ? await readBoundedBytes(request.body, MAX_RELAY_REQUEST_BYTES)
+      : new Uint8Array(await request.arrayBuffer());
+  } catch {
+    throw new RelayRequestError("请求体超出大小上限", 413);
   }
-  const body = JSON.parse(text) as Partial<RelayRequest>;
+  if (bytes.byteLength > MAX_RELAY_REQUEST_BYTES) {
+    throw new RelayRequestError("请求体超出大小上限", 413);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    throw new RelayRequestError("请求体必须为合法 JSON", 400);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new RelayRequestError("请求体必须为 JSON 对象", 400);
+  }
+  const body = parsed as Partial<RelayRequest>;
   if (!body.account?.appId?.trim() || !body.account.appSecret?.trim()) {
-    throw new Error("account.appId 和 account.appSecret 必填");
+    throw new RelayRequestError("account.appId 和 account.appSecret 必填", 400);
   }
-  return { account: body.account, payload: body.payload ?? {} };
+  return {
+    account: body.account,
+    payload:
+      body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
+        ? body.payload
+        : {},
+  };
 }
 
 function createClient(account: RelayAccount): WeixinClient {

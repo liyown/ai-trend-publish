@@ -11,6 +11,7 @@ import type {
   JsonValue,
   RequestOverrides,
 } from "./types.ts";
+import { assertPublicHttpUrl, isPublicHttpUrl } from "./url-policy.ts";
 
 export interface HttpRequest {
   url: string;
@@ -158,14 +159,60 @@ export class FetchHttpTransport implements HttpTransport {
   }
 
   private async fetch(request: HttpRequest, context: TransportContext): Promise<Response> {
+    const enforcePublicRedirects = isPublicHttpUrl(request.url);
+    const maxRedirects = 5;
+    let currentUrl = request.url;
+    let method = request.method ?? "GET";
+    let headers = request.headers;
+    let body = request.body;
+
     try {
-      return await this.fetcher(request.url, {
-        method: request.method ?? "GET",
-        headers: request.headers,
-        body: request.body,
-        signal: context.signal,
+      for (let hop = 0; hop <= maxRedirects; hop += 1) {
+        const response = await this.fetcher(currentUrl, {
+          method,
+          headers,
+          body,
+          signal: context.signal,
+          ...(enforcePublicRedirects ? { redirect: "manual" as const } : {}),
+        });
+        if (!enforcePublicRedirects || response.status < 300 || response.status >= 400) {
+          return response;
+        }
+        const location = response.headers.get("location");
+        if (!location) return response;
+        await response.body?.cancel().catch(() => undefined);
+        if (hop === maxRedirects) {
+          throw new ConnectorError({
+            kind: "invalid_response",
+            message: "外部服务重定向次数过多",
+          });
+        }
+        const nextUrl = new URL(location, currentUrl).toString();
+        assertPublicHttpUrl(nextUrl);
+        if (new URL(nextUrl).origin !== new URL(currentUrl).origin && headers) {
+          const nextHeaders = { ...headers };
+          for (const key of Object.keys(nextHeaders)) {
+            if (key.toLowerCase() === "authorization" || key.toLowerCase() === "cookie") {
+              delete nextHeaders[key];
+            }
+          }
+          headers = nextHeaders;
+        }
+        if (
+          response.status === 303 ||
+          ((response.status === 301 || response.status === 302) && method === "POST")
+        ) {
+          method = "GET";
+          body = undefined;
+        }
+        currentUrl = nextUrl;
+      }
+      throw new ConnectorError({
+        kind: "invalid_response",
+        message: "外部服务重定向次数过多",
       });
     } catch (cause) {
+      if (cause instanceof ConnectorError) throw cause;
       const timedOut =
         context.signal?.aborted &&
         (context.signal.reason instanceof DOMException

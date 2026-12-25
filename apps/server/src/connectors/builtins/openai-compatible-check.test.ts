@@ -58,6 +58,24 @@ describe("openAICompatibleConnector.check Tool Calling probe", () => {
     },
   );
 
+  test("retries truncated empty probes even when provider omits reasoning_content", async () => {
+    const budgets: number[] = [];
+    const message = await openAICompatibleConnector.check({
+      settings: { baseUrl: "https://openrouter.ai/api/v1", model: "openai/o3-mini" },
+      credentials: { apiKey: "test" },
+      async execute(_op, req) {
+        budgets.push(JSON.parse(String(req.body)).max_tokens);
+        const choice =
+          budgets.length === 2
+            ? { finish_reason: "stop", message: { content: "OK" } }
+            : { finish_reason: "length", message: { content: "" } };
+        return { json: () => ({ model: "openai/o3-mini", choices: [choice] }) };
+      },
+    } as never);
+    expect(message).toContain("openai/o3-mini");
+    expect(budgets).toEqual([16, 256]);
+  });
+
   test.each([
     ["https://api.deepseek.com/v1", "https://api.deepseek.com/v1/chat/completions"],
     ["https://api.deepseek.com/v1/", "https://api.deepseek.com/v1/chat/completions"],

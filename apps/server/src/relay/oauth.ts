@@ -21,7 +21,7 @@ export function resolveBecomeOpcUrls(issuer: string = DEFAULT_ISSUER): BecomeOpc
   return {
     home: origin,
     subscribe: `${origin}/trendpublish/zh#pricing`,
-    manage: `${origin}/account?product=${RELAY_PRODUCT}&lang=zh`,
+    manage: `${origin}/dashboard?product=${RELAY_PRODUCT}&lang=zh`,
   };
 }
 

@@ -257,16 +257,18 @@ describe("Data Sources v2 search & feed connectors", () => {
     expect(rssList[0]?.title).toBe("Story 1");
   });
 
-  test("twitter connector exposes provider select and uses twitterapi.io by default", async () => {
+  test("new Twitter forms require a provider choice without redirecting legacy connections", async () => {
     const twitterConnector = sourceConnectors.find((c) => c.id === "twitter")!;
     const providerField = twitterConnector.fields.find((f) => f.key === "provider");
+    expect(providerField?.defaultValue).toBeUndefined();
     expect(providerField).toMatchObject({
       location: "settings",
       input: "select",
-      defaultValue: "twitterapi-io",
+      required: true,
       options: [
-        { value: "twitterapi-io", label: "twitterapi.io（Prism Data API，推荐）" },
+        { value: "twitterapi-io", label: "twitterapi.io（已停服）" },
         { value: "official", label: "官方 X API（api.x.com）" },
+        { value: "blipbird", label: "Blipbird" },
       ],
     });
 
@@ -307,6 +309,53 @@ describe("Data Sources v2 search & feed connectors", () => {
     expect(items[0]?.score).toBe(512);
     expect(items[0]?.publishedAt).toBe("2026-12-05T10:00:00Z");
   });
+
+  test("Blipbird searches use a dedicated key and preserve X search results", async () => {
+    const twitter = sourceConnectors.find((c) => c.id === "twitter")!;
+    const transport = new MockRouterTransport(() =>
+      jsonResponse({ tweets: [{ id: "123", author: { userName: "studio" }, text: "Release" }] }),
+    );
+    const clients = createStandaloneConnectorClients(twitter, {
+      id: "conn-twitter-blipbird",
+      settings: { provider: "blipbird" },
+      credentials: { bearerToken: "blipbird_test_example" },
+      transport,
+    });
+
+    const items = await clients["source-search"]!.search({ query: "AI & X", limit: 5 });
+    expect(transport.requests).toHaveLength(1);
+    expect(transport.requests[0]?.url).toBe(
+      "https://api.blipbird.com/twitter/tweet/advanced_search?query=AI%20%26%20X&queryType=Top",
+    );
+    expect(transport.requests[0]?.headers?.["X-API-Key"]).toBe("blipbird_test_example");
+    expect(transport.requests[0]?.headers?.Authorization).toBeUndefined();
+    expect(items[0]?.url).toBe("https://x.com/studio/status/123");
+  });
+
+  test.each([
+    ["blipbird", "saved-prism-token"],
+    ["blipbird", "saved-x-token"],
+    ["official", "blipbird_live_example"],
+    ["twitterapi-io", "blipbird_test_example"],
+  ])(
+    "switching to %s rejects credentials for another service before HTTP",
+    async (provider, bearerToken) => {
+      const transport = new MockRouterTransport(() => jsonResponse({ tweets: [] }));
+      const clients = createStandaloneConnectorClients(
+        sourceConnectors.find((c) => c.id === "twitter")!,
+        {
+          id: "conn-twitter-change",
+          settings: { provider },
+          credentials: { bearerToken },
+          transport,
+        },
+      );
+      await expect(clients["source-search"]!.search({ query: "AI", limit: 5 })).rejects.toThrow(
+        "Blipbird",
+      );
+      expect(transport.requests).toHaveLength(0);
+    },
+  );
 
   test("twitter connector routes directly to official X API when provider is official", async () => {
     const twitterConnector = sourceConnectors.find((c) => c.id === "twitter")!;

@@ -30,13 +30,13 @@ TrendPublish 把所有外部依赖都收进 `apps/server/src/connectors`：对�
 Datasource v2 把「采集引擎」与「业务数据源」彻底解耦：
 
 1. **零配置能力开箱即用**：所有无需 API Key 的 15 项内置能力（`auto` 网页清洗、`duckduckgo`、`rss`、`github-trending`、`hf-papers`、`hn-top`、`reddit`、`producthunt`、`cn-hotlist`、`pdf-document`、`youtube-transcript`、`bilibili-subtitle`、`arxiv`、`gdelt`、`hackernews`）已直接内置为系统默认能力，**无需在「设置 → 连接」新建空连接，也无需在内容方案里逐个勾选授权**。
-2. **「设置 → 连接 → 信息来源增强」只管理付费或自建服务**：博查（Bocha）、Tavily、Exa、Serper、Brave、SearXNG、Firecrawl、Jina、RSSHub、Whisper ASR 与浏览器扩展。配好后自动接入全局优先级路由与降级链。
+2. **「设置 → 连接 → 信息来源增强」只管理付费或自建服务**：博查（Bocha）、Keenable、Tavily、Exa、Serper、Brave、SearXNG、Firecrawl、Jina、RSSHub、Whisper ASR 与浏览器扩展。配好后自动接入全局优先级路由与降级链。
 3. **统一 3 工具面**：主内容 Agent 只需调用 `fetch_url`（按 URL 自动分流 PDF/视频/播客/登录态扩展/Firecrawl/Jina/Auto 降级）、`search_web`（按中英文自动路由并降级）、`browse_feed`。
 
 | 能力            | 接口                 | 职责边界                                                                                                                       | 智能路由与预采集策略                                                                                  |
 | --------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
 | `source-feed`   | `SourceFeedClient`   | 拉取榜单或订阅流（GitHub Trending / HF Papers / HN / Reddit / RSS / RSSHub / 中文热榜），返回带热度分的候选清单                | 定时任务启动前并发预采集、单源过滤权重打分、跨源聚类与 3 层去重                                       |
-| `source-search` | `SourceSearchClient` | 按关键词、时效窗口（`24h`/`72h`/`7d`/`30d`）与限定/排除域名返回候选清单；摘要只做初筛，**绝不直接当事实证据入库**              | 中文优先博查、英文优先 Tavily/Exa/Serper/Brave，未配置时自动降级内置 DuckDuckGo                       |
+| `source-search` | `SourceSearchClient` | 按关键词、时效窗口（`24h`/`72h`/`7d`/`30d`）与限定/排除域名返回候选清单；摘要只做初筛，**绝不直接当事实证据入库**              | 中文优先博查、英文优先 Keenable/Tavily/Exa/Serper/Brave，未配置时自动降级内置 DuckDuckGo                       |
 | `source-fetch`  | `SourceFetchClient`  | 吃 URL，吐完整原文（网页 Readability Markdown / PDF / YouTube / B 站字幕 / 播客音频转写 / 浏览器扩展反向采集）；内置 SSRF 防护 | 按 URL 类型自动路由，微信/知乎/小红书等需登录页优先走在线扩展，失败逐级降级至 Firecrawl / Jina / Auto |
 
 独立「数据源（`Source`）」实体支持 **8 种结构化类型**：`rss`、`site-monitor`（无 RSS 官博/新闻列表页增量监控）、`feed`、`search`、`media-channel`（YouTube 频道 / B 站 UP / 播客 RSS）、`url`、`custom-api`（JSON 路径映射）与 `webhook`（独立令牌推流 + 浏览器扩展一键「剪藏入源」）。支持万能粘贴自动探测、一键试拉预览、行业预设包、OPML 导入、3 层跨源/跨天去重（URL + 标题聚类 + 可选 Embedding 向量语义去重 + 近 7 天历史避重）、无新信号静默跳过，以及单源连续失败 ≥ 3 次自动触发飞书/钉钉/Bark 告警。
@@ -80,8 +80,10 @@ Datasource v2 把「采集引擎」与「业务数据源」彻底解耦：
 为了避免不同外部服务混排，每个内置 Connector 都声明了显式 `category`（并在 **设置 → 连接** 顶部以 Tab 分类展示）：
 
 - **模型与生成（`model`）**：`openai-compatible`、`gemini`、`dashscope`、`minimax`
-- **信息来源（`source`，共 28 个内置源）**：
-  - **联网搜索（13 个）**：`tavily-search`、`exa-search`、`brave-search`、`serper-search`、`bocha-search`（博查中文 AI 搜索）、`duckduckgo`（免 Key 搜索）、`searxng`（自托管元搜索）、`jina-search`、`newsapi`、`twitter`（支持切换 `twitterapi.io` 与官方 X API，默认 `twitterapi.io`）、`gdelt`、`hackernews`、`arxiv`
+添加 Keenable 连接时，请填写 Keenable 自己的 API Key。英文检索会优先使用已配置的 Keenable 连接，其次是 Tavily 等其他已连接的搜索服务；中文检索仍优先使用博查。显式指定的优先连接仍然最先使用，Tavily 连接可以继续使用。Keenable 默认会记录带密钥和无密钥的请求，仅企业版零数据保留（ZDR）例外，详见 [Keenable 数据隐私说明](https://docs.keenable.ai/data-privacy)。
+
+- **信息来源（`source`，共 29 个内置源）**：
+  - **联网搜索（14 个）**：`keenable-search`、`tavily-search`、`exa-search`、`brave-search`、`serper-search`、`bocha-search`（博查中文 AI 搜索）、`duckduckgo`（免 Key 搜索）、`searxng`（自托管元搜索）、`jina-search`、`newsapi`、`twitter`（支持切换 `twitterapi.io` 与官方 X API，默认 `twitterapi.io`）、`gdelt`、`hackernews`、`arxiv`
   - **榜单与订阅流（8 个 `source-feed`）**：`rss`（真实 RSS 2.0 / Atom 1.0 XML 解析）、`rsshub`（自托管/公共 RSSHub 路由）、`github-trending`（GitHub 趋势榜）、`hf-papers`（Hugging Face 每日论文）、`hn-top`（Hacker News 榜单）、`reddit`（任意 Subreddit 热门/新帖）、`producthunt`（新品榜）、`cn-hotlist`（V2EX / 36Kr / 少数派 / IT 之家 / 爱范儿 / 虎嗅中文科技热榜）
   - **网页抓取（3 个）**：`auto`（内置 `parse5` Readability 正文 Markdown 提取 + 作者/发布时间元数据）、`firecrawl`、`jina`
   - **多模态与文档解析（4 个）**：`pdf-document`（纯 JS 解析研报/论文 PDF，25MB 上限 + SSRF 防护）、`youtube-transcript`（YouTube 公开 CC/自动字幕）、`bilibili-subtitle`（B 站视频信息与公开 CC 字幕）、`audio-transcribe`（OpenAI Whisper 兼容接口转写播客 RSS 音频与直链）

@@ -45,6 +45,7 @@ const AUDIO_EXTENSIONS = [".mp3", ".m4a", ".wav", ".ogg", ".aac", ".flac", ".opu
 
 const CN_SEARCH_PRIORITY = [
   "bocha-search",
+  "keenable-search",
   "tavily-search",
   "exa-search",
   "serper-search",
@@ -55,6 +56,7 @@ const CN_SEARCH_PRIORITY = [
 ];
 
 const GLOBAL_SEARCH_PRIORITY = [
+  "keenable-search",
   "tavily-search",
   "exa-search",
   "serper-search",

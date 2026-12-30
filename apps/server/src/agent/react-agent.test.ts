@@ -3,7 +3,7 @@ import type { ChatClient } from "#connectors";
 import { MemoryTaskStore, TaskRunner } from "#runtime";
 import { ReactAgent, ReactAgentFinalizationError } from "./react-agent.ts";
 
-test("native ReAct keeps model turns transient while checkpointing tools and submission", async () => {
+test("native ReAct checkpoints model turns, tools and submission for fast resume", async () => {
   let modelCalls = 0;
   let toolCalls = 0;
   let observedResults = 0;
@@ -27,6 +27,7 @@ test("native ReAct keeps model turns transient while checkpointing tools and sub
             toolCalls: [
               { id: "search-1", name: "search_news", arguments: JSON.stringify({ query: "AI" }) },
             ],
+            raw: { hiddenReasoning: "must-not-persist" },
           };
     },
   };
@@ -68,10 +69,12 @@ test("native ReAct keeps model turns transient while checkpointing tools and sub
 
   await expect(run()).resolves.toEqual({ title: "完成" });
   await expect(run()).resolves.toEqual({ title: "完成" });
-  expect(modelCalls).toBe(4);
+  expect(modelCalls).toBe(2);
   expect(toolCalls).toBe(1);
   expect(observedResults).toBe(2);
-  expect(await store.get("agent-job", "agent/turn/1")).toBeNull();
+  const cachedTurn = await store.get("agent-job", "agent/turn/1");
+  expect(cachedTurn?.status).toBe("succeeded");
+  expect(JSON.stringify(cachedTurn)).not.toContain("must-not-persist");
   expect(
     (await store.list("agent-job")).some((task) =>
       task.taskId.startsWith("agent/submission/2/1-submit_result/"),

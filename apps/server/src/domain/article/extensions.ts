@@ -103,6 +103,8 @@ export interface ResearchFeedTool extends ResearchToolBase {
 
 export interface ResearchFetchOptions {
   useExtension?: boolean;
+  /** Agent-chosen retry: skip configured third-party fetchers and use built-in fetch routing. */
+  useBuiltIn?: boolean;
   preferredConnectionId?: string;
 }
 

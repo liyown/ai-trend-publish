@@ -465,23 +465,35 @@ export class RunManager implements RunTaskActivityObserver {
     session: RunSession,
     activity: RunActivity,
   ): Promise<void> {
+    // Tool/submission failures are ReAct observations the agent can recover from; they must not
+    // flip the session to Failed or leave a stale error while later activities keep running.
+    const recoverableFailure =
+      activity.status === RunActivityStatus.Failed &&
+      (activity.kind === RunActivityKind.ToolCall ||
+        activity.kind === RunActivityKind.Submission ||
+        activity.kind === RunActivityKind.HistoricalTask);
     const nextStatus =
       activity.kind === RunActivityKind.Receipt && activity.status === RunActivityStatus.Succeeded
         ? RunStatus.Succeeded
         : activity.status === RunActivityStatus.Running
           ? RunStatus.Running
           : activity.status === RunActivityStatus.Failed
-            ? RunStatus.Failed
+            ? recoverableFailure
+              ? session.status === RunStatus.Queued
+                ? RunStatus.Running
+                : session.status
+              : RunStatus.Failed
             : activity.status === RunActivityStatus.NeedsAttention
               ? RunStatus.NeedsAttention
               : session.status === RunStatus.Queued
                 ? RunStatus.Running
                 : session.status;
+    const error = recoverableFailure ? undefined : activity.error;
     await this.store.updateSession({
       ...session,
       status: nextStatus,
       currentActivity: activity.label,
-      error: activity.error ?? session.error,
+      error,
       startedAt: session.startedAt ?? activity.startedAt,
       updatedAt: activity.updatedAt,
     });

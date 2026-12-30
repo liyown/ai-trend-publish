@@ -81,7 +81,7 @@ test("ReactAgent retries a retryable model error within one turn", async () => {
       description: "提交结果",
       inputSchema: { type: "object" },
       parse(value) {
-        return { title: String(value.title) };
+        return { title: typeof value.title === "string" ? value.title : "" };
       },
     },
     task: new TaskRunner(new MemoryTaskStore()).forJob("retry-model-job"),
@@ -90,10 +90,10 @@ test("ReactAgent retries a retryable model error within one turn", async () => {
   expect(calls).toBe(2);
 });
 
-test("resumed runs execute changed tool arguments at the same turn instead of checkpoint conflicts", async () => {
+test("resumed runs with changed model context reset stale cached turns without task conflicts", async () => {
   const store = new MemoryTaskStore();
   const executed: string[] = [];
-  const runWith = (query: string) =>
+  const runWith = (system: string, query: string) =>
     new ReactAgent({
       async complete(input) {
         const observed = input.messages.some((message) => message.role === "tool");
@@ -120,7 +120,7 @@ test("resumed runs execute changed tool arguments at the same turn instead of ch
             };
       },
     }).run({
-      system: "使用工具",
+      system,
       user: "生成内容",
       tools: [
         {
@@ -129,7 +129,7 @@ test("resumed runs execute changed tool arguments at the same turn instead of ch
           description: "搜索新闻",
           inputSchema: { type: "object" },
           async execute(value) {
-            executed.push(String(value.query));
+            executed.push(typeof value.query === "string" ? value.query : "");
             return { ok: true };
           },
         },
@@ -139,13 +139,87 @@ test("resumed runs execute changed tool arguments at the same turn instead of ch
         description: "提交结果",
         inputSchema: { type: "object" },
         parse(value) {
-          return { title: String(value.title) };
+          return { title: typeof value.title === "string" ? value.title : "" };
         },
       },
-      task: new TaskRunner(store).forJob("resume-args-job"),
+      task: new TaskRunner(store, { resetStaleCheckpoints: true }).forJob("resume-args-job"),
     });
 
-  await expect(runWith("first")).resolves.toEqual({ title: "完成" });
-  await expect(runWith("second")).resolves.toEqual({ title: "完成" });
+  await expect(runWith("指令甲", "first")).resolves.toEqual({ title: "完成" });
+  await expect(runWith("指令乙", "second")).resolves.toEqual({ title: "完成" });
   expect(executed).toEqual(["first", "second"]);
+});
+
+test("resumed agent replays cached model turns and retries only the failed turn", async () => {
+  const store = new MemoryTaskStore();
+  const executed: string[] = [];
+  const spec = () => ({
+    system: "使用工具",
+    user: "生成内容",
+    tools: [
+      {
+        name: "search_news",
+        version: "1",
+        description: "搜索新闻",
+        inputSchema: { type: "object" },
+        async execute(value: { query?: unknown }) {
+          executed.push(typeof value.query === "string" ? value.query : "");
+          return { ok: true };
+        },
+      },
+    ],
+    terminal: {
+      name: "submit_result",
+      description: "提交结果",
+      inputSchema: { type: "object" },
+      parse(value: { title?: unknown }) {
+        return { title: typeof value.title === "string" ? value.title : "" };
+      },
+    },
+    task: new TaskRunner(store).forJob("resume-turn-job"),
+  });
+
+  let firstRunCalls = 0;
+  const firstModel: ChatClient = {
+    async complete() {
+      firstRunCalls += 1;
+      if (firstRunCalls === 1) {
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: "search-1",
+              name: "search_news",
+              arguments: JSON.stringify({ query: "first" }),
+            },
+          ],
+        };
+      }
+      throw new Error("模型暂时不可用");
+    },
+  };
+  await expect(new ReactAgent(firstModel).run(spec())).rejects.toThrow("模型暂时不可用");
+  expect(executed).toEqual(["first"]);
+
+  let resumedCalls = 0;
+  const resumedModel: ChatClient = {
+    async complete() {
+      resumedCalls += 1;
+      return {
+        content: "",
+        toolCalls: [
+          {
+            id: "submit-1",
+            name: "submit_result",
+            arguments: JSON.stringify({ title: "完成" }),
+          },
+        ],
+      };
+    },
+  };
+  await expect(new ReactAgent(resumedModel).run(spec())).resolves.toEqual({
+    title: "完成",
+  });
+  expect(resumedCalls).toBe(1);
+  expect(executed).toEqual(["first"]);
 });

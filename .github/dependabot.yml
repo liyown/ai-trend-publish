@@ -1,0 +1,70 @@
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 10
+    versioning-strategy: increase
+    groups:
+      react:
+        patterns:
+          - "react"
+          - "react-dom"
+          - "@types/react"
+          - "@types/react-dom"
+          - "@gsap/react"
+          - "lucide-react"
+      tanstack:
+        patterns:
+          - "@tanstack/*"
+      test-and-build:
+        patterns:
+          - "vite"
+          - "vitest"
+          - "@vitejs/*"
+          - "@vitest/*"
+          - "@tailwindcss/*"
+          - "tailwindcss"
+          - "tsx"
+          - "esbuild"
+      typescript:
+        patterns:
+          - "typescript"
+          - "@types/node"
+          - "oxlint"
+          - "oxlint-tsgolint"
+          - "oxfmt"
+      aws-sdk:
+        patterns:
+          - "@aws-sdk/*"
+      hono:
+        patterns:
+          - "hono"
+          - "@hono/*"
+      zod:
+        patterns:
+          - "zod"
+          - "zod-to-json-schema"
+      database:
+        patterns:
+          - "drizzle-orm"
+          - "drizzle-kit"
+          - "better-sqlite3"
+          - "@types/better-sqlite3"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns:
+          - "*"

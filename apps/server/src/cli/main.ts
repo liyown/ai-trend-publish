@@ -4,11 +4,16 @@ import { createServer } from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  backupsDir,
   CLI_PORT,
   dashboardUrl,
+  dotenvPath,
   initConfig,
+  loadEnvFileIfExists,
+  objectsPath,
   prepareStartEnv,
   readConfig,
+  sqlitePath,
   stateDir,
   writeRelayCredential,
 } from "./state.ts";
@@ -34,6 +39,7 @@ import {
   normalizeLogLines,
 } from "./daemon.ts";
 import { resolveServicePlatform, serviceInstall, serviceUninstall } from "./service.ts";
+import { backupState } from "../ops/backup.ts";
 
 const out = (text: string): void => {
   process.stdout.write(`${text}\n`);
@@ -57,6 +63,7 @@ export function usage(): string {
     "  open                 打开浏览器进入 Dashboard（未运行时自动后台启动）",
     "  login                登录 becomeopc 获取 relay 订阅凭证（OAuth loopback）",
     "  doctor               检查配置、端口、服务与订阅状态",
+    "  backup [--output <dir>]  在线备份 SQLite 数据库与本地对象存储（默认 ~/.trendpublish/backups）",
     "  daemon start         后台启动（pm2；已在健康运行时不会重启）",
     "  daemon stop          停止后台服务",
     "  daemon restart       重启后台服务",
@@ -263,6 +270,27 @@ export interface RunCommandDeps {
   serviceUninstall?: typeof serviceUninstall;
   servicePlatform?: typeof resolveServicePlatform;
   openBrowser?: (url: string) => void;
+  backupState?: typeof backupState;
+}
+
+function parseBackupArgs(args: string[]): { output?: string; error?: string } {
+  let output: string | undefined;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]!;
+    if (arg === "--output") {
+      const value = args[index + 1];
+      if (!value || value.startsWith("--")) return { error: "--output 需要一个目录参数" };
+      output = value;
+      index += 1;
+    } else if (arg.startsWith("--output=")) {
+      const value = arg.slice("--output=".length);
+      if (!value) return { error: "--output 需要一个目录参数" };
+      output = value;
+    } else {
+      return { error: `未知 backup 参数: ${arg}` };
+    }
+  }
+  return { output };
 }
 
 export async function runCommand(argv: string[], deps: RunCommandDeps = {}): Promise<number> {
@@ -386,6 +414,38 @@ export async function runCommand(argv: string[], deps: RunCommandDeps = {}): Pro
         );
       }
       return 0;
+    }
+    case "backup": {
+      const parsed = parseBackupArgs(rest);
+      if (parsed.error) {
+        err(parsed.error);
+        return 1;
+      }
+      const dbPath = sqlitePath();
+      if (!existsSync(dbPath)) {
+        err(`数据库不存在：${dbPath}（请先运行 trendpublish start 生成数据）`);
+        return 1;
+      }
+      // Respect an explicit/.env object storage directory the same way `start` does; the CLI
+      // SQLite path always lives in the state directory.
+      loadEnvFileIfExists(dotenvPath());
+      const objectStoragePath =
+        process.env.TRENDPUBLISH_OBJECT_STORAGE_PATH?.trim() || objectsPath();
+      const outputDir = parsed.output ? path.resolve(parsed.output) : backupsDir();
+      const runBackup = deps.backupState ?? backupState;
+      try {
+        const result = await runBackup({
+          sqlitePath: dbPath,
+          outputDir,
+          objectStoragePath,
+        });
+        out(`备份完成: ${result.sqliteBackupPath}`);
+        if (result.objectsBackupPath) out(`对象存储: ${result.objectsBackupPath}`);
+        return 0;
+      } catch (error) {
+        err(`备份失败：${messageOf(error)}`);
+        return 1;
+      }
     }
     case "daemon": {
       const sub = rest[0];

@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import { WorkspaceKind, type WorkspaceSnapshot } from "@trendpublish/contracts";
 import { CONTENT_STRATEGIES } from "#article/application";
 import { listAllWritingStyles } from "#publishing";
+import { getAppConfig, type ResolvedTrendPublishConfig } from "#shared/config";
+import { buildHealthReport, type HealthReportConfigSnapshot } from "../../ops/health-report.ts";
 import { factory, type AppVariables } from "../deps.ts";
 
 const health = factory.createHandlers(async (c) => {
@@ -31,6 +33,47 @@ const health = factory.createHandlers(async (c) => {
     );
   }
 });
+
+const healthReport = factory.createHandlers(async (c) => {
+  const runtime = await c.var.deps.getRuntime();
+  let config: HealthReportConfigSnapshot | undefined;
+  let configError: string | undefined;
+  try {
+    config = toHealthConfigSnapshot(getAppConfig());
+  } catch (error) {
+    configError = error instanceof Error ? error.message : String(error);
+  }
+  const report = await buildHealthReport(runtime, {
+    mode: c.var.deps.mode,
+    env: process.env,
+    config,
+    configError,
+  });
+  c.header("Cache-Control", "no-store");
+  return c.json(report);
+});
+
+const metrics = factory.createHandlers(async (c) => {
+  const runtime = await c.var.deps.getRuntime();
+  c.header("Cache-Control", "no-store");
+  return c.json(runtime.metrics.snapshot());
+});
+
+function toHealthConfigSnapshot(config: ResolvedTrendPublishConfig): HealthReportConfigSnapshot {
+  return {
+    database: { sqlitePath: config.database.sqlitePath },
+    objectStorage: {
+      mode: config.objectStorage.mode,
+      local: { path: config.objectStorage.local.path },
+      s3: {
+        bucket: config.objectStorage.s3.bucket,
+        region: config.objectStorage.s3.region,
+        endpoint: config.objectStorage.s3.endpoint,
+        prefix: config.objectStorage.s3.prefix,
+      },
+    },
+  };
+}
 
 const workspace = factory.createHandlers(async (c) => {
   const runtime = await c.var.deps.getRuntime();
@@ -100,4 +143,6 @@ const workspace = factory.createHandlers(async (c) => {
 
 export const healthRoutes = new Hono<{ Variables: AppVariables }>()
   .get("/api/health", ...health)
+  .get("/api/health/report", ...healthReport)
+  .get("/api/metrics", ...metrics)
   .get("/api/workspace", ...workspace);

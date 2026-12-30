@@ -1,4 +1,6 @@
 import { lookup } from "node:dns/promises";
+import type { LookupAddress } from "node:dns";
+import type { LookupFunction } from "node:net";
 import { ConnectorError } from "./errors.ts";
 
 /**
@@ -38,23 +40,33 @@ export function isPublicHttpUrl(value: string): boolean {
 
 export type HostLookup = (hostname: string) => Promise<string[]>;
 
+export interface ResolvedPublicHttpUrl {
+  url: URL;
+  hostname: string;
+  /** Validated public IP addresses resolved once; direct sockets must connect only to these. */
+  addresses: string[];
+}
+
 const defaultHostLookup: HostLookup = async (hostname) => {
   const entries = await lookup(hostname, { all: true, verbatim: true });
   return entries.map((entry) => entry.address);
 };
 
 /**
- * Validates both the literal URL and its resolved DNS records against private/internal IP ranges.
- * Used by public-facing fetchers (such as the hosted WeChat relay) to mitigate DNS-rebinding /
- * nip.io-style SSRF into localhost, VPC, or cloud metadata endpoints.
+ * Validates both the literal URL and its resolved DNS records against private/internal IP ranges,
+ * returning the validated addresses so callers can pin the socket to them (defeating DNS
+ * rebinding between validation and connection).
  */
-export async function assertPublicHttpUrlWithDns(
+export async function resolvePublicHttpUrl(
   value: string,
   lookupImpl: HostLookup = defaultHostLookup,
-): Promise<void> {
+): Promise<ResolvedPublicHttpUrl> {
   assertPublicHttpUrl(value);
-  const hostname = normalizeHostname(new URL(value).hostname);
-  if (isIpLiteral(hostname)) return;
+  const url = new URL(value);
+  const hostname = normalizeHostname(url.hostname);
+  if (isIpLiteral(hostname)) {
+    return { url, hostname, addresses: [hostname] };
+  }
   let addresses: string[];
   try {
     addresses = await lookupImpl(hostname);
@@ -65,15 +77,63 @@ export async function assertPublicHttpUrlWithDns(
       cause,
     });
   }
+  const normalizedAddresses = addresses.map((address) => normalizeHostname(address));
   if (
-    !addresses.length ||
-    addresses.some((address) => isPrivateAddress(normalizeHostname(address)))
+    !normalizedAddresses.length ||
+    normalizedAddresses.some((address) => isPrivateAddress(address))
   ) {
     throw new ConnectorError({
       kind: "configuration",
       message: "来源 URL 解析到内网或保留地址，已拒绝抓取",
     });
   }
+  return { url, hostname, addresses: normalizedAddresses };
+}
+
+/**
+ * Validates both the literal URL and its resolved DNS records against private/internal IP ranges.
+ * Used by public-facing fetchers (such as the hosted WeChat relay) to mitigate DNS-rebinding /
+ * nip.io-style SSRF into localhost, VPC, or cloud metadata endpoints.
+ */
+export async function assertPublicHttpUrlWithDns(
+  value: string,
+  lookupImpl: HostLookup = defaultHostLookup,
+): Promise<void> {
+  await resolvePublicHttpUrl(value, lookupImpl);
+}
+
+/**
+ * Builds a Node-compatible `lookup` function that only ever returns the already-validated
+ * addresses for the validated hostname. Any other host (for example a redirect target or a
+ * rebinding DNS answer fetched after validation) fails with ENOTFOUND instead of resolving.
+ */
+export function createPinnedLookup(hostname: string, addresses: readonly string[]): LookupFunction {
+  const normalizedHost = normalizeHostname(hostname);
+  const pinned = addresses.map((address) => normalizeHostname(address)).filter(Boolean);
+  return (requestedHostname, options, callback) => {
+    const requested = normalizeHostname(requestedHostname);
+    if (requested !== normalizedHost || pinned.length === 0) {
+      callback(notFoundError(requestedHostname), options?.all ? [] : "");
+      return;
+    }
+    const family = normalizeAddressFamily(options?.family);
+    const selected = family
+      ? pinned.filter((address) => addressFamily(address) === family)
+      : pinned;
+    if (selected.length === 0) {
+      callback(notFoundError(requestedHostname), options?.all ? [] : "");
+      return;
+    }
+    if (options?.all) {
+      callback(
+        null,
+        selected.map((address): LookupAddress => ({ address, family: addressFamily(address) })),
+      );
+      return;
+    }
+    const address = selected[0]!;
+    callback(null, address, addressFamily(address));
+  };
 }
 
 function normalizeHostname(raw: string): string {
@@ -81,6 +141,23 @@ function normalizeHostname(raw: string): string {
     .toLowerCase()
     .replace(/^\[|\]$/g, "")
     .replace(/\.+$/, "");
+}
+
+function normalizeAddressFamily(value: unknown): 4 | 6 | undefined {
+  if (value === 4 || value === "IPv4") return 4;
+  if (value === 6 || value === "IPv6") return 6;
+  return undefined;
+}
+
+function addressFamily(address: string): 4 | 6 {
+  return address.includes(":") ? 6 : 4;
+}
+
+function notFoundError(hostname: string): NodeJS.ErrnoException {
+  return Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), {
+    code: "ENOTFOUND",
+    hostname,
+  }) as NodeJS.ErrnoException;
 }
 
 function isIpLiteral(hostname: string): boolean {

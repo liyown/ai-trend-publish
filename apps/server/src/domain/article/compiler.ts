@@ -64,7 +64,9 @@ export class ArticleCompiler {
     };
 
     try {
-      const tokens = marked.lexer(normalizeMarkdownTypography(input.article.source.bodyMarkdown));
+      const tokens = marked.lexer(normalizeMarkdownTypography(input.article.source.bodyMarkdown), {
+        pedantic: true,
+      });
       if (containsRawHtml(tokens)) {
         diagnostics.push({
           sourceHash,

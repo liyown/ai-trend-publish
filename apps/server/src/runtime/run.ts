@@ -2,6 +2,7 @@ import type { RuntimeEventPublisher } from "./events.ts";
 import { finishJob, type JobRecord, type JobStore } from "./job.ts";
 import { JobStatus, type TaskEffect } from "./constants.ts";
 import type { JobCancellationRegistry } from "./cancellation.ts";
+import { defaultMetrics, METRIC_NAMES, type MetricsRegistry } from "#shared/observability";
 
 type ValueOf<T> = T[keyof T];
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
@@ -193,6 +194,7 @@ export class RunManager implements RunTaskActivityObserver {
     private readonly jobs: JobStore,
     private readonly events: RuntimeEventPublisher,
     private readonly now: () => Date = () => new Date(),
+    private readonly metrics: MetricsRegistry = defaultMetrics,
   ) {}
 
   async createRun(input: {
@@ -326,6 +328,14 @@ export class RunManager implements RunTaskActivityObserver {
       await this.closeInterruptedActivities(updatedSession);
     }
     await this.reconcileRun(runId);
+    if (
+      seen.size > 0 ||
+      sessions.length > 0 ||
+      run.status === RunStatus.Queued ||
+      run.status === RunStatus.Running
+    ) {
+      this.metrics.increment(METRIC_NAMES.RunCancellations, { kind: run.kind });
+    }
     return await this.getDetail(runId);
   }
 

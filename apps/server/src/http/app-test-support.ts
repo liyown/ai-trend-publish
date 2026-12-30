@@ -34,6 +34,7 @@ import {
   MemoryChatStore,
   type ChatbotProfile,
 } from "#chatbot";
+import { defaultMetrics } from "#shared/observability";
 
 export const API_KEY = "test-key-12345";
 
@@ -158,6 +159,7 @@ export function buildTestDeps(overrides: Partial<ApplicationRuntime> = {}): Http
     sourceSignals,
     researchRouter,
     sourceGatherer,
+    metrics: defaultMetrics,
     executors: {
       upsertHeartbeat: async () => {
         throw new Error("not implemented in mock runtime");

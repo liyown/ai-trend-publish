@@ -186,13 +186,30 @@ function SectionContent({
       typeof selectedModelSettings.contextWindowTokens === "number"
         ? selectedModelSettings.contextWindowTokens
         : undefined;
+    const nativeToolCalling = selectedModelSettings.nativeToolCalling !== false;
+    const streamingMode = selectedModelSettings.streamingMode === "buffered" ? "buffered" : "auto";
+    const recommendedMaxTurns =
+      typeof selectedModelSettings.recommendedMaxTurns === "number"
+        ? selectedModelSettings.recommendedMaxTurns
+        : undefined;
+    const maxTurns = agent.budget?.maxTurns ?? 24;
     const modelConnectionHelper = selectedModelConnection
-      ? `当前模型：${selectedModelName ?? "未命名模型"}${
+      ? [
+          `当前模型：${selectedModelName ?? "未命名模型"}`,
           selectedContextWindowTokens
-            ? ` · 上下文窗口 ${selectedContextWindowTokens} tokens`
-            : " · 未填写上下文窗口（默认按 64000 tokens 裁剪，可在连接设置中补充）"
-        }`
+            ? `上下文窗口 ${selectedContextWindowTokens} tokens`
+            : "未填写上下文窗口（默认按 64000 tokens 裁剪，可在连接设置中补充）",
+          `原生 Tool Calling：${nativeToolCalling ? "已启用" : "未启用"}`,
+          `流式模式：${streamingMode === "buffered" ? "缓冲（非流式）" : "自动（SSE）"}`,
+          ...(recommendedMaxTurns !== undefined ? [`推荐最大轮次：${recommendedMaxTurns}`] : []),
+        ].join(" · ")
       : "Agent 需要支持原生 Tool Calling 的对话模型；本地或自建服务请先测试连接，并建议在连接设置中填写真实上下文窗口。";
+    const maxTurnsHelper =
+      recommendedMaxTurns === undefined
+        ? "默认 24，范围 1–100；最后一轮只用于提交当前最佳结果。模型较慢或上下文较小时，过多轮次更容易超时"
+        : maxTurns === recommendedMaxTurns
+          ? `默认 24，范围 1–100；当前模型推荐 ${recommendedMaxTurns} 轮（已与当前设置一致）。最后一轮只用于提交当前最佳结果。`
+          : `默认 24，范围 1–100；当前模型推荐 ${recommendedMaxTurns} 轮（当前设置为 ${maxTurns} 轮，可参考调整）。最后一轮只用于提交当前最佳结果。模型较慢或上下文较小时，过多轮次更容易超时`;
     const toolConnections = workspace.connections.filter((connection) => {
       if (!connection.enabled) return false;
       const definition = definitions.get(connection.connectorId);
@@ -246,6 +263,12 @@ function SectionContent({
             ))}
           </NativeSelect>
         </FormField>
+        {selectedModelConnection && !nativeToolCalling ? (
+          <p role="alert" className="text-xs leading-5 text-[var(--danger)] md:col-span-2">
+            该模型连接未启用原生 Tool Calling，不能用于内容 Agent
+            的内容生成与发布工具。请在连接设置中启用原生 Tool Calling 或改选其他模型。
+          </p>
+        ) : null}
         <FormField label="内容策略" required className="md:col-span-2">
           <NativeSelect
             value={agent.strategyId}
@@ -326,15 +349,12 @@ function SectionContent({
         <details className="border-t border-[var(--border)] pt-4 md:col-span-2">
           <summary className="cursor-pointer text-sm font-medium">运行预算</summary>
           <div className="mt-4 max-w-sm">
-            <FormField
-              label="最大 Agent 轮次"
-              helper="默认 24，范围 1–100；最后一轮只用于提交当前最佳结果。模型较慢或上下文较小时，过多轮次更容易超时"
-            >
+            <FormField label="最大 Agent 轮次" helper={maxTurnsHelper}>
               <Input
                 type="number"
                 min={1}
                 max={100}
-                value={agent.budget?.maxTurns ?? 24}
+                value={maxTurns}
                 onChange={(event) =>
                   update({
                     ...form,

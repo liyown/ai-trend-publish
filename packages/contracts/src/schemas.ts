@@ -467,11 +467,22 @@ export const publishContentSchema = z
 export const objectIdParam = z.object({ id: idParam });
 export const jobIdParam = z.object({ jobId: idParam });
 
+const queryPage = z
+  .union([z.string(), z.number()])
+  .transform((value) => Number(value))
+  .pipe(z.number().int().min(1))
+  .default(1);
+const queryPageSize = z
+  .union([z.string(), z.number()])
+  .transform((value) => Number(value))
+  .pipe(z.number().int().min(1).max(100))
+  .default(20);
+
 export const channelTemplateQuerySchema = z.object({
   channel: idParam,
   publicationType: idParam,
-  page: z.coerce.number().int().min(1).default(1),
-  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  page: queryPage,
+  pageSize: queryPageSize,
 });
 
 export const activateChannelTemplateSchema = z.object({ revision });
@@ -489,7 +500,7 @@ export const chatTurnParamSchema = z.object({ sessionId: chatId, turnId: chatId 
 
 export const createChatSessionSchema = z.object({
   profileId: chatId,
-  context: z.record(z.unknown()).default({}),
+  context: z.record(z.string(), z.unknown()).default({}),
 });
 
 export const chatTurnInputSchema = z

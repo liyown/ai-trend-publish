@@ -3,6 +3,7 @@ import { useWorkspaceSnapshot } from "#platform/api/use-workspace-snapshot.ts";
 import { Badge } from "#components/ui/badge.tsx";
 import { EntityList, EntityRow } from "#components/product/entity-list.tsx";
 import { PageGrid } from "#components/product/page-grid.tsx";
+import { HealthCheckPanel } from "#components/product/health-check-panel.tsx";
 
 export const Route = createFileRoute("/_app/settings")({ component: SettingsPage });
 
@@ -10,6 +11,7 @@ function SettingsPage() {
   const { data: workspace } = useWorkspaceSnapshot({ live: false });
   return (
     <PageGrid>
+      <HealthCheckPanel />
       <EntityList
         title="内置内容策略与渠道"
         description="只读展示当前可用的内容策略、渠道和发布类型；内部提示词与 Schema 不对外暴露。"

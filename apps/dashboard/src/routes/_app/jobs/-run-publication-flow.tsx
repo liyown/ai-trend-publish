@@ -300,7 +300,7 @@ export function ChannelPreviewDialog({
         <div className="grid min-h-48 content-center gap-3">
           <FormError error={error} />
           <p className="text-center text-xs leading-5 text-[var(--muted)]">
-            渠道 ReAct 完成内容准备后即可查看，不需要等待发布执行结束。
+            渠道内容准备完成后即可查看，不需要等待发布执行结束。
           </p>
         </div>
       ) : mode === "cover" ? (

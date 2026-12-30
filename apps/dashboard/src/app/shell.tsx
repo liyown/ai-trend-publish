@@ -386,7 +386,7 @@ function workspaceHeaderModel({
         { label: creating ? "新建" : "编辑" },
       ],
       title: creating ? "新建内容方案" : "编辑内容方案",
-      detail: "配置 ReAct 策略、身份、授权工具与发布账号。",
+      detail: "配置内容策略、身份、授权工具与发布账号。",
     };
   }
 

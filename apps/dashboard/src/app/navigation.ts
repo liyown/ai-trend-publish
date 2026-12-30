@@ -106,8 +106,8 @@ export const navDomains = [
       {
         to: "/content-plans",
         label: "内容方案",
-        description: "ReAct 策略与工具",
-        detail: "组合 Agent 策略、身份、知识库、授权工具和发布配置。",
+        description: "内容策略与工具",
+        detail: "组合内容策略、身份、知识库、授权工具和发布配置。",
         icon: ListChecks,
       },
     ],

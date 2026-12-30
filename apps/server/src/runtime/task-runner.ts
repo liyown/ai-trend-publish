@@ -12,6 +12,7 @@ import {
 import { describeUnknown, fingerprint } from "./value.ts";
 import { isCancellationAbort, JOB_CANCELLED_MESSAGE } from "./cancellation.ts";
 import type { RunTaskActivityObserver } from "./run.ts";
+import { defaultMetrics, METRIC_NAMES, type MetricsRegistry } from "#shared/observability";
 
 export interface TaskRunnerOptions {
   leaseMs?: number;
@@ -23,6 +24,7 @@ export interface TaskRunnerOptions {
   activities?: RunTaskActivityObserver;
   /** Replace stale Pure/Idempotent checkpoints when a resumed job's input changed. */
   resetStaleCheckpoints?: boolean;
+  metrics?: MetricsRegistry;
 }
 
 export class TaskRunner {
@@ -33,6 +35,7 @@ export class TaskRunner {
   private readonly events?: RuntimeEventPublisher;
   private readonly activities?: RunTaskActivityObserver;
   private readonly resetStaleCheckpoints: boolean;
+  private readonly metrics: MetricsRegistry;
 
   constructor(
     private readonly store: TaskStore,
@@ -45,6 +48,7 @@ export class TaskRunner {
     this.events = options.events;
     this.activities = options.activities;
     this.resetStaleCheckpoints = options.resetStaleCheckpoints === true;
+    this.metrics = options.metrics ?? defaultMetrics;
   }
 
   forJob(jobId: string): TaskContext {
@@ -160,6 +164,9 @@ export class TaskRunner {
         this.now().toISOString(),
         claim.record.attempt,
       );
+      if (claim.record.attempt > 1) {
+        this.metrics.increment(METRIC_NAMES.TaskRecoveries, { kind: "retry" });
+      }
       this.publish({ type: "task.succeeded", jobId, taskId });
       await this.notifyActivity({
         jobId,
@@ -189,6 +196,7 @@ export class TaskRunner {
           this.now().toISOString(),
           claim.record.attempt,
         );
+        this.metrics.increment(METRIC_NAMES.TaskFailures, { outcome: "needs_attention" });
         this.publish({ type: "task.unknown", jobId, taskId, data: { error: unknownMessage } });
         await this.notifyActivity({
           jobId,
@@ -239,6 +247,7 @@ export class TaskRunner {
             this.now().toISOString(),
             claim.record.attempt,
           );
+          this.metrics.increment(METRIC_NAMES.TaskFailures, { outcome: "failed" });
           this.publish({ type: "task.failed", jobId, taskId, data: { error: fallbackMessage } });
           await this.notifyActivity({
             jobId,
@@ -259,6 +268,7 @@ export class TaskRunner {
           this.now().toISOString(),
           claim.record.attempt,
         );
+        this.metrics.increment(METRIC_NAMES.TaskRecoveries, { kind: "fallback" });
         this.publish({ type: "task.degraded", jobId, taskId, data: { error: message } });
         await this.notifyActivity({
           jobId,
@@ -273,6 +283,7 @@ export class TaskRunner {
         return output;
       }
       await this.store.fail(jobId, taskId, message, this.now().toISOString(), claim.record.attempt);
+      this.metrics.increment(METRIC_NAMES.TaskFailures, { outcome: "failed" });
       this.publish({ type: "task.failed", jobId, taskId, data: { error: message } });
       await this.notifyActivity({
         jobId,
@@ -366,6 +377,7 @@ export class TaskRunner {
       }
       if (spec.optional && spec.fallback) {
         const output = await spec.fallback(error);
+        this.metrics.increment(METRIC_NAMES.TaskRecoveries, { kind: "fallback" });
         this.publish({
           type: "task.degraded",
           jobId,
@@ -389,6 +401,7 @@ export class TaskRunner {
         taskId,
         data: { error: message, transient: true },
       });
+      this.metrics.increment(METRIC_NAMES.TaskFailures, { outcome: "failed" });
       await this.notifyActivity({
         jobId,
         taskId,

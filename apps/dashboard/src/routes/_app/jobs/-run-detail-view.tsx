@@ -196,7 +196,7 @@ export function RunDetailView({
           className,
         )}
         title="选择一次运行"
-        description="查看动态 ReAct 活动、实时模型输出和独立发布结果。"
+        description="查看内容生成流程、实时模型输出和独立发布结果。"
       />
     );
   if (monitor.error)

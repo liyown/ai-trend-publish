@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import Database from "better-sqlite3";
 import { browserOpenCommand, runCommand } from "./main.ts";
 import { CLI_PORT, readConfig, stateDir } from "./state.ts";
 import { writeRelayCredential } from "../relay/credential.ts";
@@ -302,4 +303,55 @@ test("doctor reports a corrupt config and a missing dashboard bundle", async () 
 test("init prints the fixed port", async () => {
   await runCommand(["init"]);
   expect(output()).toContain(`端口: ${CLI_PORT}`);
+});
+
+test("backup creates an integrity-checked database backup and copies local objects", async () => {
+  await runCommand(["init"]);
+  stdout = [];
+  const dbPath = path.join(stateDir(), "trendpublish.sqlite3");
+  const live = new Database(dbPath);
+  live.pragma("journal_mode = WAL");
+  live.exec("CREATE TABLE notes (body TEXT)");
+  live.prepare("INSERT INTO notes (body) VALUES (?)").run("keep-me");
+  try {
+    writeFileSync(path.join(stateDir(), "objects", "asset.bin"), "asset-bytes");
+    expect(await runCommand(["backup"])).toBe(0);
+    expect(output()).toContain("备份完成:");
+    expect(output()).toContain("对象存储:");
+
+    const backupsDir = path.join(stateDir(), "backups");
+    const entries = readdirSync(backupsDir);
+    const dbBackup = entries.find((name) => /^trendpublish-.*\.sqlite3$/.test(name));
+    expect(dbBackup).toBeDefined();
+    const backupDb = new Database(path.join(backupsDir, dbBackup!), { readonly: true });
+    try {
+      expect(backupDb.prepare("SELECT body FROM notes").all()).toEqual([{ body: "keep-me" }]);
+      expect(backupDb.pragma("integrity_check", { simple: true })).toBe("ok");
+    } finally {
+      backupDb.close();
+    }
+    const objectsBackup = entries.find((name) => name.startsWith("objects-"));
+    expect(objectsBackup).toBeDefined();
+    expect(readFileSync(path.join(backupsDir, objectsBackup!, "asset.bin"), "utf8")).toBe(
+      "asset-bytes",
+    );
+
+    stdout = [];
+    const customDir = path.join(home, "custom-backups");
+    expect(await runCommand(["backup", `--output=${customDir}`])).toBe(0);
+    expect(output()).toContain(customDir);
+  } finally {
+    live.close();
+  }
+});
+
+test("backup reports a missing database and invalid arguments", async () => {
+  expect(await runCommand(["backup"])).toBe(1);
+  expect(stderr.join("")).toContain("数据库不存在");
+  stderr = [];
+  expect(await runCommand(["backup", "--output"])).toBe(1);
+  expect(stderr.join("")).toContain("--output");
+  stderr = [];
+  expect(await runCommand(["backup", "--unknown"])).toBe(1);
+  expect(stderr.join("")).toContain("未知 backup 参数");
 });

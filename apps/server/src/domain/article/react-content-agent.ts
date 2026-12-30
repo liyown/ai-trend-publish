@@ -380,10 +380,18 @@ export class ContentReactAgent {
     const titleRangeLine = this.options.titleRange
       ? `标题建议长度：${this.options.titleRange.minLength}-${this.options.titleRange.maxLength} 字。`
       : undefined;
+    const requestedTopic = input.requestedTopic?.trim();
     return [
       "你是内容生产 ReAct Agent。自主决定研究、抓取、证据核验与写作的顺序，写稿中若发现缺少事实或反例可随时补搜，不遵循固定流水线。",
+      ...(requestedTopic
+        ? [
+            `本次用户明确指定了主题（最高优先级，必须严格遵守）：${requestedTopic}。文章的选题、标题、摘要、正文、论点和证据都必须围绕该主题展开；禁止改写成 preGatheredBriefing、搜索候选或绑定数据源中的其他热点。若现有材料与该主题无关，必须围绕该主题调用 search_web 并用 fetch_url 抓取原文补充材料，而不是更换主题。`,
+          ]
+        : []),
       "搜索摘要不能作为证据；具体外部事实必须引用抓取材料中的可定位证据。没有证据时可以写分析框架和行动建议，但不得虚构事实。",
-      "若输入中已提供 preGatheredBriefing（系统已完成所有数据源并发预采集、跨源聚类与去重），优先从 freshSignals 中挑选高优先级、多源共振（resonanceCount > 1）的新鲜选题，直接调用 fetch_url 精读原文核验，必要时调用 search_web 补充背景或反例。",
+      requestedTopic
+        ? "输入中已提供 preGatheredBriefing（系统已完成数据源并发预采集与聚类）时，freshSignals 仅作为可能与指定主题相关的参考；与指定主题无关的信号一律忽略，不得据此选题。"
+        : "若输入中已提供 preGatheredBriefing（系统已完成所有数据源并发预采集、跨源聚类与去重），优先从 freshSignals 中挑选高优先级、多源共振（resonanceCount > 1）的新鲜选题，直接调用 fetch_url 精读原文核验，必要时调用 search_web 补充背景或反例。",
       "preGatheredBriefing.recentArticles 列出了近 7 天该身份/方案已发布文章；除非有实质新进展，请勿重复写相同题材。",
       "写作风格铁律：保持自然、克制、具体的人类编辑表达；禁止机械总分总套话、刻意升华和空洞过渡词（如“总而言之”“综上所述”“值得注意的是”“不仅如此”“毫无疑问”）。",
       "不要输出隐藏推理。通过工具获取 observation，完成后调用 submit_master_content。",

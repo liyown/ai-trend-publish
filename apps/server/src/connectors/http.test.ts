@@ -5,6 +5,7 @@ import {
   ConnectorExecutor,
   FetchHttpTransport,
   HttpStreamResponse,
+  resolveProxyEnvironment,
   type OperationEndEvent,
   type HttpTransport,
 } from "./http.ts";
@@ -474,4 +475,33 @@ test("fetch transport reports each aggregate connection failure code", async () 
       return true;
     },
   );
+});
+
+test("proxy environment resolution prefers explicit proxy vars and falls back to ALL_PROXY", () => {
+  deepStrictEqual(
+    resolveProxyEnvironment({
+      HTTPS_PROXY: "http://proxy.example.com:8080",
+      NO_PROXY: "localhost,127.0.0.1",
+    }),
+    {
+      httpsProxy: "http://proxy.example.com:8080",
+      noProxy: "localhost,127.0.0.1",
+    },
+  );
+  deepStrictEqual(resolveProxyEnvironment({ ALL_PROXY: "http://all.example.com:8080" }), {
+    httpProxy: "http://all.example.com:8080",
+    httpsProxy: "http://all.example.com:8080",
+  });
+  deepStrictEqual(
+    resolveProxyEnvironment({
+      all_proxy: "http://all.example.com:8080",
+      http_proxy: "http://http.example.com:8080",
+      https_proxy: "http://https.example.com:8080",
+    }),
+    {
+      httpProxy: "http://http.example.com:8080",
+      httpsProxy: "http://https.example.com:8080",
+    },
+  );
+  equal(resolveProxyEnvironment({ NO_PROXY: "example.com" }), null);
 });

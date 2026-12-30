@@ -690,3 +690,56 @@ test("search candidates cannot be read as materials and the error points to fetc
   expect(calls).toBe(4);
   expect(result.brief.materials.map((item) => item.id)).toEqual(["material-1"]);
 });
+
+test("requested topic becomes a hard constraint in the ReAct system prompt", async () => {
+  let systemPrompt = "";
+  const model: ChatClient = {
+    async complete(input) {
+      systemPrompt = input.messages.find((message) => message.role === "system")?.content ?? "";
+      return {
+        content: "",
+        toolCalls: [
+          {
+            id: "submit",
+            name: "submit_master_content",
+            arguments: JSON.stringify(submission("工具调用提高适应性")),
+          },
+        ],
+      };
+    },
+  };
+  await new ContentReactAgent({
+    model,
+    modelConnectionId: "model-1",
+    strategyId: "brief",
+    strategyInstructions: "准确提交",
+  }).produce(
+    {
+      identity: {
+        id: "identity-1",
+        name: "技术作者",
+        positioning: "工程解释",
+        audience: "开发者",
+        tone: "清晰",
+        revision: 1,
+      },
+      requestedTopic: "AI 编程工具评测",
+      requestedAt: "2026-08-04T00:00:00.000Z",
+      materials: [
+        {
+          id: "material-1",
+          mediaType: "webpage",
+          title: "资料",
+          content: "工具调用提高适应性",
+          retrievedAt: "2026-08-04T00:00:00.000Z",
+          contentHash: "hash",
+        },
+      ],
+    },
+    new TaskRunner(new MemoryTaskStore()).forJob("topic-constraint-agent"),
+  );
+
+  expect(systemPrompt).toContain("AI 编程工具评测");
+  expect(systemPrompt).toContain("最高优先级");
+  expect(systemPrompt).toContain("不得据此选题");
+});

@@ -98,12 +98,21 @@ interface HttpStreamSemanticOutcome {
   fail(error: unknown): ConnectorError;
 }
 
+type HttpFetcher = (input: string, init?: RequestInit) => Promise<Response>;
+
 export class FetchHttpTransport implements HttpTransport {
+  private defaultFetcher?: Promise<HttpFetcher>;
+
   constructor(
-    private readonly fetcher: typeof fetch = fetch,
+    private readonly fetcher?: HttpFetcher,
     /** 缓冲请求默认超时，防止外部服务挂起无限阻塞任务；流式响应不受此限制。 */
     private readonly timeoutMs = 120_000,
   ) {}
+
+  private resolveFetcher(): Promise<HttpFetcher> {
+    if (this.fetcher) return Promise.resolve(this.fetcher);
+    return (this.defaultFetcher ??= createEnvironmentAwareFetcher());
+  }
 
   async send(request: HttpRequest, context: TransportContext): Promise<HttpResponse> {
     const response = await this.fetch(request, {
@@ -167,8 +176,9 @@ export class FetchHttpTransport implements HttpTransport {
     let body = request.body;
 
     try {
+      const fetcher = await this.resolveFetcher();
       for (let hop = 0; hop <= maxRedirects; hop += 1) {
-        const response = await this.fetcher(currentUrl, {
+        const response = await fetcher(currentUrl, {
           method,
           headers,
           body,
@@ -245,6 +255,13 @@ interface UndiciProxyModule {
   ProxyAgent: new (uri: string) => {
     close(): Promise<void>;
   };
+  EnvHttpProxyAgent: new (options?: {
+    httpProxy?: string;
+    httpsProxy?: string;
+    noProxy?: string;
+  }) => {
+    close(): Promise<void>;
+  };
   fetch(
     input: string,
     init: RequestInit & { dispatcher: unknown },
@@ -254,6 +271,61 @@ interface UndiciProxyModule {
     headers: Iterable<[string, string]>;
     arrayBuffer(): Promise<ArrayBuffer>;
   }>;
+}
+
+let sharedEnvironmentAwareFetcher: Promise<HttpFetcher> | undefined;
+
+/**
+ * When the deployment sits behind an outbound HTTP proxy (common for China-hosted servers reaching
+ * OpenAI-compatible models or Jina), Node's built-in fetch ignores HTTPS_PROXY unless the process
+ * was started with NODE_USE_ENV_PROXY. Resolve standard proxy env vars explicitly so every
+ * connector (buffered and streaming) routes through the configured proxy.
+ */
+function createEnvironmentAwareFetcher(): Promise<HttpFetcher> {
+  return (sharedEnvironmentAwareFetcher ??= buildEnvironmentAwareFetcher());
+}
+
+async function buildEnvironmentAwareFetcher(): Promise<HttpFetcher> {
+  const proxy = resolveProxyEnvironment();
+  if (!proxy) return (input, init) => fetch(input, init);
+  try {
+    const module = (await import(undiciModuleName)) as unknown as UndiciProxyModule;
+    const dispatcher = new module.EnvHttpProxyAgent(proxy);
+    return (input, init) =>
+      module.fetch(input, { ...init, dispatcher }) as unknown as Promise<Response>;
+  } catch {
+    return (input, init) => fetch(input, init);
+  }
+}
+
+export interface ProxyEnvironmentOptions {
+  httpProxy?: string;
+  httpsProxy?: string;
+  noProxy?: string;
+}
+
+/** Resolves standard proxy environment variables, falling back to ALL_PROXY. */
+export function resolveProxyEnvironment(
+  env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {},
+): ProxyEnvironmentOptions | null {
+  const fallback = firstNonEmpty(env.all_proxy, env.ALL_PROXY);
+  const httpProxy = firstNonEmpty(env.http_proxy, env.HTTP_PROXY) ?? fallback;
+  const httpsProxy = firstNonEmpty(env.https_proxy, env.HTTPS_PROXY) ?? fallback;
+  const noProxy = firstNonEmpty(env.no_proxy, env.NO_PROXY);
+  if (!httpProxy && !httpsProxy) return null;
+  return {
+    ...(httpProxy ? { httpProxy } : {}),
+    ...(httpsProxy ? { httpsProxy } : {}),
+    ...(noProxy ? { noProxy } : {}),
+  };
+}
+
+function firstNonEmpty(...values: Array<string | undefined>): string | undefined {
+  for (const value of values) {
+    const trimmed = value?.trim();
+    if (trimmed) return trimmed;
+  }
+  return undefined;
 }
 
 /** Node-only HTTP CONNECT transport, loaded lazily so non-Node runtimes can still use connectors. */
@@ -547,11 +619,33 @@ function normalizeStreamReadError(error: unknown, signal?: AbortSignal): Connect
 /** Builds a user-actionable transport error that keeps the underlying socket/DNS/TLS cause. */
 function transportFailureMessage(headline: string, request: HttpRequest, cause: unknown): string {
   const detail = describeTransportFailure(cause);
+  const hint = transportFailureHint(`${headline}\n${detail}`);
   return [
     headline,
     `请求：${(request.method ?? "GET").toUpperCase()} ${safeRequestUrl(request.url)}`,
-    ...(detail ? [`原因：${detail}`] : []),
+    ...(detail ? [`原因：${detail}${hint ? `（${hint}）` : ""}`] : hint ? [`提示：${hint}`] : []),
   ].join("\n");
+}
+
+const TRANSPORT_FAILURE_HINTS: Array<[RegExp, string]> = [
+  [/ENOTFOUND|EAI_AGAIN/i, "域名解析失败，请检查网络、DNS 或代理设置"],
+  [/ECONNREFUSED/i, "目标拒绝连接，请检查服务地址、端口或代理设置"],
+  [
+    /ECONNRESET|EPIPE|UND_ERR_SOCKET|UND_ERR_CLOSED/i,
+    "连接被重置，可能是网络不稳定、防火墙阻断或代理限制",
+  ],
+  [
+    /ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT|TIMEOUT/i,
+    "连接超时，请检查网络、代理或防火墙出口",
+  ],
+  [
+    /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|ERR_TLS|ERR_SSL/i,
+    "TLS/证书校验失败，请检查系统时间、证书或代理",
+  ],
+];
+
+function transportFailureHint(text: string): string | undefined {
+  return TRANSPORT_FAILURE_HINTS.find(([pattern]) => pattern.test(text))?.[1];
 }
 
 /**

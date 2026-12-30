@@ -50,6 +50,13 @@ export interface PreGatheredBriefing {
   sourceReports: PreGatheredSourceReport[];
 }
 
+export interface PreGatherFocus {
+  /** User-requested topic for this run; unrelated pre-gathered signals must not hijack it. */
+  topic?: string;
+  /** Automation keywords that describe the intended focus. */
+  keywords?: string[];
+}
+
 export interface PreGatherOutcome {
   briefing: PreGatheredBriefing;
   preFetchedMaterials: MaterialSnapshot[];

@@ -143,6 +143,12 @@ export class ArticleApplication {
       const hasBoundSources =
         (plan.sourceIds?.length ?? 0) > 0 || (plan.sourceTags?.length ?? 0) > 0;
       if (this.options.sourceGatherer && hasBoundSources) {
+        const metadataKeywords = Array.isArray(job.input.metadata?.keywords)
+          ? job.input.metadata.keywords.filter(
+              (item): item is string => typeof item === "string" && item.trim().length > 0,
+            )
+          : [];
+        const focusTopic = job.input.requestedTopic?.trim();
         preGather = await taskContext.run(
           {
             id: "research/pre-gather",
@@ -155,11 +161,22 @@ export class ArticleApplication {
             },
           },
           async (signal) =>
-            await this.options.sourceGatherer!.gatherForPlan(plan, {
-              task: taskContext,
-              signal,
-              now: this.now,
-            }),
+            await this.options.sourceGatherer!.gatherForPlan(
+              plan,
+              {
+                task: taskContext,
+                signal,
+                now: this.now,
+              },
+              focusTopic
+                ? {
+                    focus: {
+                      topic: focusTopic,
+                      ...(metadataKeywords.length ? { keywords: metadataKeywords } : {}),
+                    },
+                  }
+                : {},
+            ),
         );
 
         const emptyPolicy = plan.emptySignalPolicy ?? EmptySignalPolicy.Skip;

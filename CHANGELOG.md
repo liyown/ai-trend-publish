@@ -1,5 +1,12 @@
 # 更新日志
 
+## [4.2.0](https://github.com/liyown/ai-trend-publish/compare/ai-trend-publish-v4.1.2...ai-trend-publish-v4.2.0) (2026-12-30)
+
+
+### Features
+
+* implement upgrade roadmap and operational hardening ([#110](https://github.com/liyown/ai-trend-publish/issues/110)) ([a4a90dd](https://github.com/liyown/ai-trend-publish/commit/a4a90dd5c67bc8cd1cf450232fe6c80ec7fcd4f7))
+
 ## [4.1.2](https://github.com/liyown/ai-trend-publish/compare/ai-trend-publish-v4.1.1...ai-trend-publish-v4.1.2) (2026-12-30)
 
 

@@ -658,8 +658,11 @@ export class SourceGatherer {
     const pullOutcomes = await Promise.all(
       resolvedSources.map(async (source) => {
         const timeoutController = new AbortController();
-        const timer = setTimeout(() => timeoutController.abort(), PER_SOURCE_TIMEOUT_MS);
-        const onParentAbort = () => timeoutController.abort();
+        const timer = setTimeout(
+          () => timeoutController.abort(new DOMException("数据源拉取超时", "TimeoutError")),
+          PER_SOURCE_TIMEOUT_MS,
+        );
+        const onParentAbort = () => timeoutController.abort(context.signal.reason);
         context.signal.addEventListener("abort", onParentAbort, { once: true });
         try {
           const result = await this.pullSource(
@@ -1400,8 +1403,12 @@ const FOCUS_STOP_BIGRAMS = new Set([
  */
 export function extractFocusTerms(focus: PreGatherFocus | undefined): string[] {
   if (!focus) return [];
+  // An explicit requested topic is authoritative; automation keywords only act as a fallback when
+  // no topic was provided, so a broad keyword cannot re-admit unrelated signals.
+  const topic = focus.topic?.trim();
+  const sources = topic ? [topic] : (focus.keywords ?? []);
   const terms = new Set<string>();
-  for (const source of [focus.topic ?? "", ...(focus.keywords ?? [])]) {
+  for (const source of sources) {
     const normalized = source.trim().toLowerCase();
     if (!normalized) continue;
     const cleaned = normalized.replace(FOCUS_FILLER_PATTERN, " ").replace(/[的了吗呢]+/g, " ");
@@ -1503,8 +1510,8 @@ function createAdHocContext(
 ): ArticleOperationContext {
   const controller = new AbortController();
   if (signal) {
-    if (signal.aborted) controller.abort();
-    else signal.addEventListener("abort", () => controller.abort(), { once: true });
+    if (signal.aborted) controller.abort(signal.reason);
+    else signal.addEventListener("abort", () => controller.abort(signal.reason), { once: true });
   }
   return {
     signal: controller.signal,

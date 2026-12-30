@@ -1,6 +1,15 @@
 import type { ChatClient, ChatMessage, ChatToolCall, ChatToolDefinition } from "#connectors";
 import type { JsonObject, JsonValue } from "@trendpublish/contracts";
-import { describeUnknown, TaskEffect, type TaskContext } from "#runtime";
+import {
+  describeUnknown,
+  fingerprint,
+  TaskBusyError,
+  TaskEffect,
+  TaskFingerprintConflictError,
+  TaskNeedsAttentionError,
+  type TaskContext,
+} from "#runtime";
+import { completeWithRetry, type ModelRetryOptions } from "./model-retry.ts";
 
 export interface AgentToolContext {
   signal: AbortSignal;
@@ -57,7 +66,10 @@ const CONTEXT_WINDOW_TARGET_TOKENS = 64_000;
 
 /** A durable native-tool-calling loop. It stores public actions and observations, never hidden reasoning. */
 export class ReactAgent {
-  constructor(private readonly model: ChatClient) {}
+  constructor(
+    private readonly model: ChatClient,
+    private readonly retryOptions?: ModelRetryOptions,
+  ) {}
 
   async run<T>(input: RunReactAgentInput<T>): Promise<T> {
     const maxTurns = bounded(input.budget?.maxTurns, 24, 1, 100);
@@ -101,6 +113,7 @@ export class ReactAgent {
     ];
     let terminalCandidate: JsonObject | undefined;
     let finalizationFailure: string | undefined;
+    let lastFailure: string | undefined;
 
     for (let turn = 1; turn <= maxTurns; turn += 1) {
       const finalTurn = turn === maxTurns;
@@ -108,10 +121,16 @@ export class ReactAgent {
         terminalCandidate && input.terminal.repair
           ? input.terminal.repair.name
           : input.terminal.name;
+      const remainingTurns = maxTurns - turn;
       if (finalTurn) {
         messages.push({
           role: "user",
           content: `这是最后一个允许轮次。停止继续研究，不要调用普通工具；现在必须调用 ${finalToolName} 提交当前最佳结构化结果。`,
+        });
+      } else if (remainingTurns === 2) {
+        messages.push({
+          role: "user",
+          content: `只剩最后 ${remainingTurns} 轮。停止扩展研究，先整理已有材料，尽快调用 ${finalToolName} 提交结构化结果；剩余轮次只用于修补校验错误。`,
         });
       }
       const modelMessages = fitContext(messages, CONTEXT_WINDOW_TARGET_TOKENS);
@@ -128,11 +147,11 @@ export class ReactAgent {
           transient: true,
         },
         (signal, task) =>
-          this.model.complete(
+          completeWithToolChoiceFallback(
+            this.model,
             {
               messages: structuredClone(modelMessages),
               tools: availableDefinitions,
-              toolChoice: finalTurn ? { name: finalToolName } : "auto",
             },
             {
               signal,
@@ -159,6 +178,8 @@ export class ReactAgent {
                 }
               },
             },
+            finalTurn ? finalToolName : undefined,
+            this.retryOptions,
           ),
       );
       const calls = output.toolCalls ?? [];
@@ -184,22 +205,29 @@ export class ReactAgent {
         try {
           parsed = parseArguments(call);
         } catch (error) {
-          messages.push(toolObservation(call, { ok: false, error: describeUnknown(error) }));
+          const message = describeUnknown(error);
+          lastFailure = message;
+          messages.push(toolObservation(call, { ok: false, error: message }));
           continue;
         }
+        // Include the arguments digest in task IDs so a resumed run whose model repeats a
+        // different call at the same turn/index executes it instead of colliding with the
+        // previous checkpoint fingerprint.
+        const callKey = `${turn}/${index + 1}-${call.name}/${(await fingerprint(parsed)).slice(0, 12)}`;
         if (call.name === input.terminal.name) {
           terminalCandidate = structuredClone(parsed);
           try {
             return await input.task.run(
               {
-                id: `agent/submission/${turn}/${index + 1}-${input.terminal.name}`,
+                id: `agent/submission/${callKey}`,
                 version: "1",
                 input: parsed,
               },
               async () => await input.terminal.parse(terminalCandidate!),
             );
           } catch (error) {
-            if (finalTurn) finalizationFailure = describeUnknown(error);
+            lastFailure = describeUnknown(error);
+            if (finalTurn) finalizationFailure = lastFailure;
             messages.push(terminalFailureObservation(call, error, input.terminal.repair?.name));
             continue;
           }
@@ -220,16 +248,22 @@ export class ReactAgent {
               parsed,
             );
             terminalCandidate = structuredClone(repaired);
+            // Repair checkpoints must key on both the retained candidate and the patch, otherwise a
+            // replayed patch could return a cached parse result from a different candidate.
+            const repairKey = (
+              await fingerprint({ candidate: terminalCandidate, patch: parsed })
+            ).slice(0, 12);
             return await input.task.run(
               {
-                id: `agent/repair/${turn}/${index + 1}-${input.terminal.repair.name}`,
+                id: `agent/repair/${turn}/${index + 1}-${input.terminal.repair.name}/${repairKey}`,
                 version: "1",
-                input: parsed,
+                input: { candidate: terminalCandidate, patch: parsed },
               },
               async () => await input.terminal.parse(terminalCandidate!),
             );
           } catch (error) {
-            if (finalTurn) finalizationFailure = describeUnknown(error);
+            lastFailure = describeUnknown(error);
+            if (finalTurn) finalizationFailure = lastFailure;
             messages.push(terminalFailureObservation(call, error, input.terminal.repair.name));
             continue;
           }
@@ -242,7 +276,7 @@ export class ReactAgent {
         try {
           const result = await input.task.run(
             {
-              id: `agent/tool/${turn}/${index + 1}-${tool.name}`,
+              id: `agent/tool/${callKey}`,
               version: tool.version,
               input: parsed,
               effect: tool.effect ?? TaskEffect.Pure,
@@ -257,20 +291,74 @@ export class ReactAgent {
             }),
           );
         } catch (error) {
-          messages.push(toolObservation(call, { ok: false, error: describeUnknown(error) }));
+          // Task-level recovery signals must not be converted into tool observations: retrying the
+          // tool call with a new task id could repeat an unsafe external side effect.
+          if (
+            error instanceof TaskNeedsAttentionError ||
+            error instanceof TaskBusyError ||
+            error instanceof TaskFingerprintConflictError
+          ) {
+            throw error;
+          }
+          const message = describeUnknown(error);
+          lastFailure = message;
+          messages.push(toolObservation(call, { ok: false, error: message }));
         }
       }
     }
     throw new ReactAgentFinalizationError(
       finalizationFailure
         ? `Agent 最后一轮未能提交有效结果：${finalizationFailure}`
-        : `Agent 最后一轮未能通过 ${input.terminal.name} 提交有效结果`,
+        : `Agent 最后一轮未能通过 ${input.terminal.name} 提交有效结果${
+            lastFailure ? `（最近一次错误：${truncate(lastFailure, 500)}）` : ""
+          }`,
     );
   }
 }
 
 function toolDefinition(tool: AgentTool): ChatToolDefinition {
   return { name: tool.name, description: tool.description, inputSchema: tool.inputSchema };
+}
+
+/**
+ * The final turn forces a named tool choice so the model submits. Some OpenAI-compatible relays
+ * reject named `tool_choice` with HTTP 400; retry that turn once with `auto` (the final-turn
+ * instruction already tells the model which tool to call) instead of failing a whole run at the
+ * finish line.
+ */
+async function completeWithToolChoiceFallback(
+  model: ChatClient,
+  input: { messages: ChatMessage[]; tools: ChatToolDefinition[] },
+  context: Parameters<typeof completeWithRetry>[2],
+  forcedToolName: string | undefined,
+  retryOptions?: ModelRetryOptions,
+): Promise<Awaited<ReturnType<ChatClient["complete"]>>> {
+  if (!forcedToolName) {
+    return await completeWithRetry(model, { ...input, toolChoice: "auto" }, context, retryOptions);
+  }
+  try {
+    return await completeWithRetry(
+      model,
+      { ...input, toolChoice: { name: forcedToolName } },
+      context,
+      retryOptions,
+    );
+  } catch (error) {
+    if (!isUnsupportedNamedToolChoice(error)) throw error;
+    return await completeWithRetry(model, { ...input, toolChoice: "auto" }, context, retryOptions);
+  }
+}
+
+function isUnsupportedNamedToolChoice(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const candidate = error as { kind?: unknown; statusCode?: unknown; message?: unknown };
+  const status = typeof candidate.statusCode === "number" ? candidate.statusCode : undefined;
+  const kind = typeof candidate.kind === "string" ? candidate.kind : "";
+  if (!(status === 400 || status === 422 || kind === "invalid_request")) return false;
+  const message = typeof candidate.message === "string" ? candidate.message : "";
+  return /tool_choice|tool choice|tool[_\s-]?(?:calls?|functions?).*(?:not\s+support|unsupported|invalid|unknown)|(?:not\s+support|unsupported).*tool/i.test(
+    message,
+  );
 }
 
 function parseArguments(call: ChatToolCall): JsonObject {
@@ -301,10 +389,14 @@ function terminalFailureObservation(
     candidateRetained: true,
     ...(repairToolName
       ? {
-          nextAction: `只修正失败字段，然后调用 ${repairToolName}；不要重新生成或重新提交完整内容`,
+          nextAction: `只修正失败字段后调用 ${repairToolName}；未列出的字段保持不变，可修补 evidence、bodyMarkdown、title、digest、topic、claims、outline 等失败字段，不要丢弃已通过的其他字段`,
         }
       : {}),
   });
+}
+
+function truncate(value: string, maximum: number): string {
+  return value.length > maximum ? `${value.slice(0, maximum)}…` : value;
 }
 
 function assertToolName(name: string): void {

@@ -259,6 +259,11 @@ export class RunManager implements RunTaskActivityObserver {
     return run ? { run, sessions: await this.store.listSessions(runId) } : null;
   }
 
+  /** Recomputes aggregate run status/error after an out-of-band session update. */
+  async reconcile(runId: string): Promise<void> {
+    await this.reconcileRun(runId);
+  }
+
   async onJobChanged(job: JobRecord): Promise<void> {
     if (!job.runId) return;
     if (job.sessionId) {
@@ -670,7 +675,7 @@ function taskPresentation(taskId: string): {
 } {
   if (/agent\/turn\/\d+$/.test(taskId))
     return { kind: RunActivityKind.ModelTurn, label: "模型生成" };
-  const tool = /agent\/tool\/\d+\/\d+-([^/]+)$/.exec(taskId)?.[1];
+  const tool = /agent\/tool\/\d+\/\d+-([^/]+)/.exec(taskId)?.[1];
   if (tool) return { kind: RunActivityKind.ToolCall, label: `调用工具 ${humanize(tool)}` };
   if (/agent\/submission\//.test(taskId))
     return { kind: RunActivityKind.Submission, label: "提交结构化内容" };
@@ -727,6 +732,14 @@ function aggregateRunStatus(
     publications.some((item) => item.status === RunStatus.Running)
   )
     return RunStatus.Running;
+  // A terminal outer job failure (e.g. automation/plan disabled before the child article job was
+  // created) must not leave the run stuck as queued while its sessions never started.
+  if (latestJob?.status === "needs_attention") {
+    return RunStatus.NeedsAttention;
+  }
+  if (latestJob?.status === "failed" && main?.status !== RunStatus.Succeeded) {
+    return RunStatus.Failed;
+  }
   if (kind === RunKind.Content && main?.status === RunStatus.Succeeded) {
     if (publications.some((item) => item.status === RunStatus.Queued)) return RunStatus.Running;
     return publications.some((item) => item.status === RunStatus.Failed)

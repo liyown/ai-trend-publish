@@ -8,24 +8,38 @@ export class MemoryTaskStore implements TaskStore {
     const key = taskKey(input.jobId, input.taskId);
     const existing = this.records.get(key) as TaskRecord<T> | undefined;
     if (existing) {
-      if (existing.fingerprint !== input.fingerprint) {
-        return { kind: TaskClaimKind.Conflict, record: clone(existing) };
-      }
-      if (existing.status === TaskStatus.Succeeded || existing.status === TaskStatus.Degraded) {
-        return { kind: TaskClaimKind.Replay, record: clone(existing) };
-      }
-      if (existing.status === TaskStatus.Unknown) {
-        return { kind: TaskClaimKind.Unknown, record: clone(existing) };
-      }
-      if (existing.status === TaskStatus.Running && !leaseExpired(existing, input.now)) {
-        return { kind: TaskClaimKind.Busy, record: clone(existing) };
-      }
-      if (existing.status === TaskStatus.Running && existing.effect === TaskEffect.Unsafe) {
-        const unknown = finish(existing, TaskStatus.Unknown, input.now, {
-          error: "执行器失联，无法确认外部副作用是否已经发生",
-        });
-        this.records.set(key, unknown);
-        return { kind: TaskClaimKind.Unknown, record: clone(unknown as TaskRecord<T>) };
+      const mismatched =
+        existing.fingerprint !== input.fingerprint || existing.version !== input.version;
+      if (mismatched) {
+        const activeLease =
+          existing.status === TaskStatus.Running &&
+          Boolean(existing.leaseExpiresAt) &&
+          Date.parse(existing.leaseExpiresAt!) > Date.parse(input.now);
+        const resettable =
+          input.resetOnConflict === true &&
+          existing.effect !== TaskEffect.Unsafe &&
+          input.effect !== TaskEffect.Unsafe &&
+          !activeLease;
+        if (!resettable) {
+          return { kind: TaskClaimKind.Conflict, record: clone(existing) };
+        }
+      } else {
+        if (existing.status === TaskStatus.Succeeded || existing.status === TaskStatus.Degraded) {
+          return { kind: TaskClaimKind.Replay, record: clone(existing) };
+        }
+        if (existing.status === TaskStatus.Unknown) {
+          return { kind: TaskClaimKind.Unknown, record: clone(existing) };
+        }
+        if (existing.status === TaskStatus.Running && !leaseExpired(existing, input.now)) {
+          return { kind: TaskClaimKind.Busy, record: clone(existing) };
+        }
+        if (existing.status === TaskStatus.Running && existing.effect === TaskEffect.Unsafe) {
+          const unknown = finish(existing, TaskStatus.Unknown, input.now, {
+            error: "执行器失联，无法确认外部副作用是否已经发生",
+          });
+          this.records.set(key, unknown);
+          return { kind: TaskClaimKind.Unknown, record: clone(unknown as TaskRecord<T>) };
+        }
       }
     }
 

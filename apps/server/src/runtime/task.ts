@@ -26,6 +26,11 @@ export interface TaskClaimInput {
   effect: TaskEffect;
   leaseMs: number;
   now: string;
+  /**
+   * When true, a changed input fingerprint may replace a stale Pure/Idempotent checkpoint with a
+   * fresh claim instead of permanently failing the job. Unsafe tasks always keep their conflict.
+   */
+  resetOnConflict?: boolean;
 }
 
 export type TaskClaim<T = unknown> =

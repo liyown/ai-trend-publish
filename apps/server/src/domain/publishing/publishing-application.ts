@@ -11,6 +11,7 @@ import type {
   PublicationDestination as PublishingDestination,
   PublishReceipt,
 } from "./domain.ts";
+import { publicationDestinationId } from "./domain.ts";
 import {
   createJob,
   describeUnknown,
@@ -55,7 +56,7 @@ export interface PublishingApplicationOptions {
   publishing: PublicationRunner;
   now?: () => Date;
   events?: RuntimeEventPublisher;
-  runs?: Pick<RunManager, "onTaskActivity">;
+  runs?: Pick<RunManager, "onTaskActivity"> & Partial<Pick<RunManager, "attachJob">>;
 }
 
 export class PublishingApplication {
@@ -68,6 +69,7 @@ export class PublishingApplication {
       now: this.now,
       events: options.events,
       activities: options.runs,
+      resetStaleCheckpoints: true,
     });
   }
 
@@ -133,8 +135,10 @@ export class PublishingApplication {
     const now = this.now();
     const timestamp = now.toISOString();
     const tasks = await this.options.tasks.list(input.jobId);
+    const destinationPrefix = `destination:${input.destinationId}/`;
     for (const task of tasks) {
       if (task.status !== TaskStatus.Unknown) continue;
+      if (!task.taskId.startsWith(destinationPrefix)) continue;
       if (input.resolution.outcome === "not_created") {
         await this.options.tasks.resolve(
           input.jobId,
@@ -242,6 +246,21 @@ export class PublishingApplication {
           return await toPublishingDestination(selection, account);
         }),
       );
+      // Link the publish job to its pre-created destination sessions so early failures can still
+      // be retried/reconciled from the run UI.
+      if (job.runId && this.options.runs?.attachJob) {
+        for (const destination of destinations) {
+          try {
+            await this.options.runs.attachJob(
+              job.runId,
+              `${job.runId}:destination:${destination.id}`,
+              job.id,
+            );
+          } catch {
+            // Ad-hoc publication jobs may not have pre-created sessions; task activities resolve them.
+          }
+        }
+      }
       const parent = job.parentJobId ? await this.options.jobs.get(job.parentJobId) : null;
       // Automation also has parent jobs. Only an explicit publication retry reuses frozen preparation.
       const isRetry = parent?.type === JobType.PublishContent;
@@ -300,17 +319,16 @@ async function toPublishingDestination(
   selection: PublicationDestinationSelection,
   account: WorkspaceChannelAccount,
 ): Promise<PublishingDestination> {
-  const identity = {
+  const id = await publicationDestinationId({
     accountId: account.id,
     channel: account.channel,
     publicationType: selection.publicationType,
     ...(selection.layout ? { layout: selection.layout } : {}),
     ...(selection.writingStyle ? { writingStyle: selection.writingStyle } : {}),
-    options: selection.options ?? {},
-  };
-  const checksum = await fingerprint(identity);
+    options: selection.options,
+  });
   return {
-    id: `destination_${checksum.slice(0, 24)}`,
+    id,
     channel: account.channel,
     accountId: account.id,
     publicationType: selection.publicationType,

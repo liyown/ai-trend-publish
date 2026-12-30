@@ -53,7 +53,7 @@ export interface PreGatheredBriefing {
 export interface PreGatherFocus {
   /** User-requested topic for this run; unrelated pre-gathered signals must not hijack it. */
   topic?: string;
-  /** Automation keywords that describe the intended focus. */
+  /** Automation keywords; only used when no explicit topic is provided. */
   keywords?: string[];
 }
 

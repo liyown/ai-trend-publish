@@ -289,7 +289,9 @@ export function RunDetailView({
           </div>
         </div>
         {detail.run.error ? (
-          <p className="mt-3 text-xs text-[var(--danger)]">{detail.run.error}</p>
+          <p className="mt-3 whitespace-pre-wrap break-words text-xs text-[var(--danger)]">
+            {detail.run.error}
+          </p>
         ) : null}
       </header>
       {sectionSwitcher}

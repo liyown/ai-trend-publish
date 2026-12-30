@@ -18,6 +18,8 @@ export interface TaskRunnerOptions {
   createSignal?: (taskId: string) => AbortSignal;
   events?: RuntimeEventPublisher;
   activities?: RunTaskActivityObserver;
+  /** Replace stale Pure/Idempotent checkpoints when a resumed job's input changed. */
+  resetStaleCheckpoints?: boolean;
 }
 
 export class TaskRunner {
@@ -26,6 +28,7 @@ export class TaskRunner {
   private readonly createSignal: (taskId: string) => AbortSignal;
   private readonly events?: RuntimeEventPublisher;
   private readonly activities?: RunTaskActivityObserver;
+  private readonly resetStaleCheckpoints: boolean;
 
   constructor(
     private readonly store: TaskStore,
@@ -36,6 +39,7 @@ export class TaskRunner {
     this.createSignal = options.createSignal ?? (() => new AbortController().signal);
     this.events = options.events;
     this.activities = options.activities;
+    this.resetStaleCheckpoints = options.resetStaleCheckpoints === true;
   }
 
   forJob(jobId: string): TaskContext {
@@ -81,6 +85,7 @@ export class TaskRunner {
       effect: spec.effect ?? TaskEffect.Pure,
       leaseMs: this.leaseMs,
       now,
+      resetOnConflict: this.resetStaleCheckpoints,
     });
 
     if (claim.kind === TaskClaimKind.Replay) return claim.record.output as T;
@@ -101,7 +106,7 @@ export class TaskRunner {
       taskId,
       data: { version: spec.version, attempt: claim.record.attempt, effect: claim.record.effect },
     });
-    await this.activities?.onTaskActivity({
+    await this.notifyActivity({
       jobId,
       taskId,
       attempt: claim.record.attempt,
@@ -115,7 +120,7 @@ export class TaskRunner {
       const output = await execute(this.createSignal(taskId), this.createContext(jobId, taskId));
       await this.store.succeed(jobId, taskId, output, this.now().toISOString());
       this.publish({ type: "task.succeeded", jobId, taskId });
-      await this.activities?.onTaskActivity({
+      await this.notifyActivity({
         jobId,
         taskId,
         attempt: claim.record.attempt,
@@ -133,7 +138,7 @@ export class TaskRunner {
       ) {
         await this.store.markUnknown(jobId, taskId, message, this.now().toISOString());
         this.publish({ type: "task.unknown", jobId, taskId, data: { error: message } });
-        await this.activities?.onTaskActivity({
+        await this.notifyActivity({
           jobId,
           taskId,
           attempt: claim.record.attempt,
@@ -145,10 +150,27 @@ export class TaskRunner {
         throw new TaskNeedsAttentionError(jobId, taskId, message);
       }
       if (spec.optional && spec.fallback) {
-        const output = await spec.fallback(error);
+        let output: T;
+        try {
+          output = await spec.fallback(error);
+        } catch (fallbackError) {
+          const fallbackMessage = `任务 ${taskId} 降级处理失败：${errorMessage(fallbackError)}（原始错误：${message}）`;
+          await this.store.fail(jobId, taskId, fallbackMessage, this.now().toISOString());
+          this.publish({ type: "task.failed", jobId, taskId, data: { error: fallbackMessage } });
+          await this.notifyActivity({
+            jobId,
+            taskId,
+            attempt: claim.record.attempt,
+            effect: claim.record.effect,
+            error: fallbackMessage,
+            status: "failed",
+            occurredAt: this.now().toISOString(),
+          });
+          throw new Error(fallbackMessage, { cause: fallbackError });
+        }
         await this.store.degrade(jobId, taskId, output, message, this.now().toISOString());
         this.publish({ type: "task.degraded", jobId, taskId, data: { error: message } });
-        await this.activities?.onTaskActivity({
+        await this.notifyActivity({
           jobId,
           taskId,
           attempt: claim.record.attempt,
@@ -162,7 +184,7 @@ export class TaskRunner {
       }
       await this.store.fail(jobId, taskId, message, this.now().toISOString());
       this.publish({ type: "task.failed", jobId, taskId, data: { error: message } });
-      await this.activities?.onTaskActivity({
+      await this.notifyActivity({
         jobId,
         taskId,
         attempt: claim.record.attempt,
@@ -193,7 +215,7 @@ export class TaskRunner {
       taskId,
       data: { version: spec.version, attempt, effect, transient: true },
     });
-    await this.activities?.onTaskActivity({
+    await this.notifyActivity({
       jobId,
       taskId,
       attempt,
@@ -204,7 +226,7 @@ export class TaskRunner {
     try {
       const output = await execute(this.createSignal(taskId), this.createContext(jobId, taskId));
       this.publish({ type: "task.succeeded", jobId, taskId, data: { transient: true } });
-      await this.activities?.onTaskActivity({
+      await this.notifyActivity({
         jobId,
         taskId,
         attempt,
@@ -223,7 +245,7 @@ export class TaskRunner {
           taskId,
           data: { error: message, transient: true },
         });
-        await this.activities?.onTaskActivity({
+        await this.notifyActivity({
           jobId,
           taskId,
           attempt,
@@ -240,7 +262,7 @@ export class TaskRunner {
         taskId,
         data: { error: message, transient: true },
       });
-      await this.activities?.onTaskActivity({
+      await this.notifyActivity({
         jobId,
         taskId,
         attempt,
@@ -250,6 +272,18 @@ export class TaskRunner {
         occurredAt: this.now().toISOString(),
       });
       throw error;
+    }
+  }
+
+  /** Activity recording is observational and must never leave a task stuck in Running. */
+  private async notifyActivity(
+    input: Parameters<NonNullable<RunTaskActivityObserver["onTaskActivity"]>>[0],
+  ): Promise<void> {
+    if (!this.activities) return;
+    try {
+      await this.activities.onTaskActivity(input);
+    } catch {
+      // Run activity persistence is best-effort; checkpoint state remains authoritative.
     }
   }
 

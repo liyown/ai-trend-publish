@@ -571,14 +571,22 @@ function compileStructuredStyle(value: WeixinStructuredStyle, context: RenderCon
         : `radial-gradient(${stops})`;
   }
   if (background?.image) {
-    const assetId = background.image.assetId ?? context.bindings[background.image.slotId ?? ""];
-    if (!assetId || !context.assets.has(assetId)) throw new Error("背景图片没有可用素材绑定");
-    context.contentAssetIds.add(assetId);
-    css["background-image"] =
-      `${css["background-image"] ? `${css["background-image"]},` : ""}url('${articleAssetUri(assetId)}')`;
-    add("background-size", background.image.size);
-    add("background-position", background.image.position);
-    add("background-repeat", background.image.repeat);
+    const slotId = background.image.slotId;
+    const assetId = background.image.assetId ?? (slotId ? context.bindings[slotId] : undefined);
+    if (assetId && context.assets.has(assetId)) {
+      context.contentAssetIds.add(assetId);
+      css["background-image"] =
+        `${css["background-image"] ? `${css["background-image"]},` : ""}url('${articleAssetUri(assetId)}')`;
+      add("background-size", background.image.size);
+      add("background-position", background.image.position);
+      add("background-repeat", background.image.repeat);
+    } else if (
+      background.image.assetId ||
+      (slotId && context.dsl.assetSlots.some((slot) => slot.id === slotId && slot.required))
+    ) {
+      throw new Error("背景图片没有可用素材绑定");
+    }
+    // An unbound optional dynamic slot simply omits the background image and keeps other styles.
   }
   add("box-shadow", value.shadow);
   add("opacity", value.opacity);

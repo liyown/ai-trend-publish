@@ -72,7 +72,7 @@ export class ContentReactAgent {
         repair: {
           name: "repair_master_content",
           description:
-            "修补上一次未通过校验的候选稿。只提交出错证据的替换字段；正文引用有误时可提交 bodyMarkdown。系统保留标题和其他已通过内容。",
+            "修补上一次未通过校验的候选稿。只提交出错字段的替换值；未提交字段保持不变。可修补 evidence（增量合并，新 ID 会追加）、bodyMarkdown、title、digest、topic、angle、synopsis、thesis、outline 和 claims。",
           inputSchema: masterContentRepairSchema,
           apply: applyMasterContentRepair,
         },
@@ -399,7 +399,8 @@ export class ContentReactAgent {
       "每条 evidence 必须有非空且唯一的 id、statement、materialId 和 locator；materialId 必须原样使用 fetch_url 返回的材料 ID，禁止留空或自行编造。",
       "search_web / browse_feed 返回的 candidateId 只是候选标识，不是材料 ID，不能传给 read_material_content 或 locate_material_quotes；必须先用 fetch_url 抓取对应 url，再用 fetch_url 返回的材料 ID 读取和引用。",
       '正文引用格式必须是 [来源](evidence://证据ID)，其中证据 ID 必须与 evidence 数组中的 id 完全一致。提交文本证据前，把所有 evidence 的 materialId 和待核验陈述批量传给 locate_material_quotes；locator 使用返回的 {type:"text",source,start,end}，不要抄写 excerpt。',
-      "首次完整提交失败后，候选稿会被保留。证据定位失败时使用 locate_material_quotes 批量定位并只修补对应 locator；正文引用缺失或错误时只提交修正后的 bodyMarkdown。不要重新生成标题、摘要和全部证据，也不要再次完整提交。",
+      "正文使用纯 Markdown / annotated Markdown，禁止包含原始 HTML 标签（如 <br>、<div>）、远程图片（![...](https://...)）或 asset-request 资源引用；配图会由发布层按渠道布局另行处理。",
+      "首次完整提交失败后，候选稿会被保留，之后只能调用 repair_master_content 修补失败字段（未提交的字段保持不变）：证据定位或摘录失败时先用 locate_material_quotes 批量定位再只提交修正后的 evidence（新证据 ID 会追加）；正文引用缺失/错误或原始 HTML 时只提交修正后的 bodyMarkdown；标题、摘要、结构、论点等字段有误时直接提交对应字段（claims 需提交完整数组）。不要丢弃已通过的其他字段，也不要再次完整提交。",
       `策略：${this.options.strategyInstructions}`,
       ...(titleRangeLine ? [titleRangeLine] : []),
       `内容身份：${JSON.stringify(input.identity)}`,
@@ -495,11 +496,50 @@ const masterContentSchema: JsonObject = {
 const masterContentRepairSchema: JsonObject = {
   type: "object",
   additionalProperties: false,
+  description:
+    "修补上一次未通过校验的候选稿。只提交需要修正的字段；未提交字段保持不变。evidence 按 ID 增量合并，新 ID 会追加到候选稿。",
   properties: {
+    topic: { type: "string", minLength: 1 },
+    angle: { type: "string", minLength: 1 },
+    synopsis: { type: "string", minLength: 1 },
+    thesis: { type: "string", minLength: 1 },
+    outline: {
+      type: "array",
+      minItems: 1,
+      items: { type: "string", minLength: 1 },
+      description: "非空文章结构列表。",
+    },
+    title: { type: "string", minLength: 1 },
+    digest: { type: "string", minLength: 1 },
+    bodyMarkdown: {
+      type: "string",
+      minLength: 1,
+      description: "仅当需要替换正文（引用缺失/错误、原始 HTML 等）时提交完整修正后的正文。",
+    },
+    claims: {
+      type: "array",
+      minItems: 1,
+      description: "核心论点完整数组；仅当论点为失败字段时提交。",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "statement", "evidenceIds"],
+        properties: {
+          id: { type: "string", minLength: 1 },
+          statement: { type: "string", minLength: 1 },
+          evidenceIds: {
+            type: "array",
+            uniqueItems: true,
+            items: { type: "string", minLength: 1 },
+          },
+        },
+      },
+    },
     evidence: {
       type: "array",
       minItems: 1,
-      description: "只包含需要修补的证据；未列出的证据和其他候选稿字段保持不变。",
+      description:
+        "只包含需要修补或新增的证据；已有 ID 按字段合并，新 ID 会追加；未列出的证据保持不变。",
       items: {
         type: "object",
         additionalProperties: false,
@@ -527,46 +567,64 @@ const masterContentRepairSchema: JsonObject = {
         },
       },
     },
-    bodyMarkdown: {
-      type: "string",
-      minLength: 1,
-      description: "仅当证据 ID 变化导致正文引用也必须变化时才提交完整替换正文。",
-    },
   },
 };
 
+const REPAIR_TEXT_FIELDS: Array<{ key: string; label: string }> = [
+  { key: "topic", label: "主题" },
+  { key: "angle", label: "角度" },
+  { key: "synopsis", label: "内容概要" },
+  { key: "thesis", label: "核心论点" },
+  { key: "title", label: "标题" },
+  { key: "digest", label: "摘要" },
+  { key: "bodyMarkdown", label: "正文" },
+];
+
 function applyMasterContentRepair(candidate: JsonObject, patch: JsonObject): JsonObject {
-  if (patch.evidence === undefined && patch.bodyMarkdown === undefined) {
-    throw new Error("结构化内容修补至少需要 evidence 或 bodyMarkdown");
+  const presentTextFields = REPAIR_TEXT_FIELDS.filter(({ key }) => patch[key] !== undefined);
+  const hasEvidence = patch.evidence !== undefined;
+  const hasClaims = patch.claims !== undefined;
+  const hasOutline = patch.outline !== undefined;
+  if (!presentTextFields.length && !hasEvidence && !hasClaims && !hasOutline) {
+    throw new Error(
+      "结构化内容修补至少需要提交一个失败字段（例如 evidence、bodyMarkdown、title、digest、claims 或 outline）",
+    );
   }
-  const evidence = requiredArray(candidate.evidence, "候选稿证据").map((item, index) =>
-    structuredClone(jsonObject(item, `候选稿证据 ${index + 1}`)),
-  );
-  for (const [index, item] of array(patch.evidence).entries()) {
-    const repair = jsonObject(item, `证据修补 ${index + 1}`);
-    const id = requiredText(repair.id, `证据修补 ${index + 1} ID`);
-    const target = evidence.findIndex((current) => current.id === id);
-    if (target < 0) throw new Error(`证据修补引用了候选稿中不存在的证据 ${id}`);
-    evidence[target] = {
-      ...evidence[target]!,
-      ...(repair.statement !== undefined
-        ? { statement: requiredText(repair.statement, `证据 ${id}陈述`) }
-        : {}),
-      ...(repair.materialId !== undefined
-        ? { materialId: requiredText(repair.materialId, `证据 ${id}材料`) }
-        : {}),
-      ...(repair.locator !== undefined
-        ? { locator: structuredClone(jsonObject(repair.locator, `证据 ${id}定位`)) }
-        : {}),
-    };
+  const next = structuredClone(candidate);
+  for (const { key, label } of presentTextFields) {
+    next[key] = requiredText(patch[key], label);
   }
-  return {
-    ...structuredClone(candidate),
-    evidence,
-    ...(patch.bodyMarkdown !== undefined
-      ? { bodyMarkdown: requiredText(patch.bodyMarkdown, "正文") }
-      : {}),
-  };
+  if (hasOutline) next.outline = requiredNonEmptyTextArray(patch.outline, "文章结构");
+  if (hasClaims) next.claims = structuredClone(requiredArray(patch.claims, "论点"));
+  if (hasEvidence) {
+    const evidence = requiredArray(candidate.evidence, "候选稿证据").map((item, index) =>
+      structuredClone(jsonObject(item, `候选稿证据 ${index + 1}`)),
+    );
+    for (const [index, item] of array(patch.evidence).entries()) {
+      const repair = jsonObject(item, `证据修补 ${index + 1}`);
+      const id = requiredText(repair.id, `证据修补 ${index + 1} ID`);
+      const target = evidence.findIndex((current) => current.id === id);
+      if (target < 0) {
+        // New evidence IDs are appended so missing evidence can be added during repair.
+        evidence.push(structuredClone(repair));
+        continue;
+      }
+      evidence[target] = {
+        ...evidence[target]!,
+        ...(repair.statement !== undefined
+          ? { statement: requiredText(repair.statement, `证据 ${id}陈述`) }
+          : {}),
+        ...(repair.materialId !== undefined
+          ? { materialId: requiredText(repair.materialId, `证据 ${id}材料`) }
+          : {}),
+        ...(repair.locator !== undefined
+          ? { locator: structuredClone(jsonObject(repair.locator, `证据 ${id}定位`)) }
+          : {}),
+      };
+    }
+    next.evidence = evidence;
+  }
+  return next;
 }
 
 function parseMasterContent(

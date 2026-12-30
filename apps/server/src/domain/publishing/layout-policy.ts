@@ -100,14 +100,27 @@ export async function resolvePublicationLayout(input: {
   if (!version.artifact || !isObject(version.artifact)) {
     throw new Error("固定模板版本没有新协议 Artifact；请先完成模板迁移");
   }
-  const actualChecksum = await fingerprint({
+  const canonicalChecksum = await fingerprint({
     profileId: version.profileId,
     profileVersion: version.profileVersion,
     kind: template.templateKind,
     schemaVersion: version.artifactSchemaVersion,
     payload: version.artifact,
   });
-  if (actualChecksum !== version.checksum) throw new Error("固定模板版本完整性校验失败");
+  // Legacy chatbot versions stored the chat-artifact checksum (which also hashed
+  // `basedOnArtifactId: null`) in `checksum`; accept that exact legacy formula so existing
+  // first-generation templates keep working while new versions use the canonical checksum.
+  const legacyNullBaseChecksum = await fingerprint({
+    profileId: version.profileId,
+    profileVersion: version.profileVersion,
+    kind: template.templateKind,
+    schemaVersion: version.artifactSchemaVersion,
+    payload: version.artifact,
+    basedOnArtifactId: null,
+  });
+  if (canonicalChecksum !== version.checksum && legacyNullBaseChecksum !== version.checksum) {
+    throw new Error("固定模板版本完整性校验失败");
+  }
   const prompt = requiredText(version.artifact.prompt, "固定模板 Prompt");
   const outputMode = parseOutputMode(version.artifact.outputMode, version.artifact.dsl);
   const dsl =

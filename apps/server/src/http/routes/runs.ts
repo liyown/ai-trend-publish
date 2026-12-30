@@ -15,8 +15,8 @@ import {
   type RunSession,
 } from "@trendpublish/contracts";
 import type { JobRecord, RuntimeEvent } from "#runtime";
-import { JobStatus } from "#runtime";
-import type { PublishContentInput } from "#publishing";
+import { finishJob, JobStatus } from "#runtime";
+import { publicationDestinationId, type PublishContentInput } from "#publishing";
 import { encodeContentDataUri } from "#article";
 import { parseObjectStorageUri, type ObjectStorageReader } from "#storage";
 import { type AppVariables, factory } from "../deps.ts";
@@ -246,15 +246,28 @@ const retryDestination = factory.createHandlers(
     if (session.status === RunStatus.NeedsAttention) {
       throw new HttpError("该目的地存在未确认外部副作用，不能自动重试", 409);
     }
+    if (session.status !== RunStatus.Failed) {
+      throw new HttpError("只有失败的目的地才能重试", 409);
+    }
     const sourceJobs = await Promise.all(session.jobIds.map((id) => runtime.jobs.get(id)));
     const source = sourceJobs.findLast((job) => job?.type === JobType.PublishContent) as
       | JobRecord<PublishContentInput>
       | undefined;
-    const selection = source?.input.destinations.find(
-      (item) =>
-        item.accountId === session.destination?.accountId &&
-        item.publicationType === session.destination?.publicationType,
-    );
+    const selection = (
+      await Promise.all(
+        (source?.input.destinations ?? []).map(async (item) => ({
+          item,
+          id: await publicationDestinationId({
+            accountId: item.accountId,
+            channel: session.destination?.channel ?? "unknown",
+            publicationType: item.publicationType,
+            layout: item.layout,
+            writingStyle: item.writingStyle,
+            options: item.options ?? {},
+          }),
+        })),
+      )
+    ).find((entry) => entry.id === destinationId)?.item;
     if (!source || !selection || !detail.run.packageId) {
       throw new HttpError("无法恢复该发布目的地的输入", 409);
     }
@@ -312,6 +325,27 @@ const reconcileDestination = factory.createHandlers(
       finishedAt: timestamp,
       updatedAt: timestamp,
     });
+    if (source.parentJobId) {
+      const parent = await runtime.jobs.get(source.parentJobId);
+      if (
+        parent &&
+        parent.type === JobType.RunAutomation &&
+        (parent.status === JobStatus.NeedsAttention || parent.status === JobStatus.Failed)
+      ) {
+        await runtime.jobs.update(
+          finishJob(
+            parent,
+            succeeded ? JobStatus.Succeeded : JobStatus.Failed,
+            {
+              output: parent.output,
+              error: succeeded ? undefined : "人工核销：确认外部副作用未发生",
+            },
+            new Date(timestamp),
+          ),
+        );
+      }
+    }
+    await runtime.runs.reconcile(runId);
     return c.json({ status: result.status, run: (await runtime.runs.getDetail(runId))!.run }, 200);
   },
 );

@@ -127,3 +127,19 @@ test("transient tasks stream lifecycle without persisting input or output", asyn
 function spec(input: unknown) {
   return { id: "example", version: "1", input };
 }
+
+test("resetStaleCheckpoints replaces changed Pure task inputs instead of blocking resume", async () => {
+  const store = new MemoryTaskStore();
+  const task = new TaskRunner(store, { resetStaleCheckpoints: true }).forJob("job-reset");
+  expect(await task.run(spec({ value: 1 }), async () => "first")).toBe("first");
+  expect(await task.run(spec({ value: 2 }), async () => "second")).toBe("second");
+});
+
+test("resetStaleCheckpoints never overrides Unsafe checkpoints", async () => {
+  const store = new MemoryTaskStore();
+  const task = new TaskRunner(store, { resetStaleCheckpoints: true }).forJob("job-unsafe");
+  await task.run({ ...spec({ value: 1 }), effect: "unsafe" }, async () => "first");
+  await expect(
+    task.run({ ...spec({ value: 2 }), effect: "unsafe" }, async () => "second"),
+  ).rejects.toBeInstanceOf(TaskFingerprintConflictError);
+});

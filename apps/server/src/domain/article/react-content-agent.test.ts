@@ -743,3 +743,85 @@ test("requested topic becomes a hard constraint in the ReAct system prompt", asy
   expect(systemPrompt).toContain("最高优先级");
   expect(systemPrompt).toContain("不得据此选题");
 });
+
+test("repair_master_content can fix non-evidence fields and append missing evidence", async () => {
+  let calls = 0;
+  let repairArguments = "";
+  const model: ChatClient = {
+    async complete() {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: "submit-1",
+              name: "submit_master_content",
+              arguments: JSON.stringify({
+                ...submission("工具调用提高适应性"),
+                outline: [],
+                evidence: [],
+              }),
+            },
+          ],
+        };
+      }
+      const repair = {
+        id: "repair-1",
+        name: "repair_master_content",
+        arguments: JSON.stringify({
+          outline: ["变化", "影响"],
+          evidence: [
+            {
+              id: "evidence-1",
+              statement: "工具调用提高适应性",
+              materialId: "material-1",
+              locator: { type: "text", excerpt: "工具调用提高适应性" },
+            },
+          ],
+        }),
+      };
+      repairArguments = repair.arguments;
+      return { content: "", toolCalls: [repair] };
+    },
+  };
+
+  const result = await new ContentReactAgent({
+    model,
+    modelConnectionId: "model-1",
+    strategyId: "brief",
+    strategyInstructions: "准确提交",
+  }).produce(
+    {
+      identity: {
+        id: "identity-1",
+        name: "技术作者",
+        positioning: "工程解释",
+        audience: "开发者",
+        tone: "清晰",
+        revision: 1,
+      },
+      requestedTopic: "Agent",
+      requestedAt: "2026-08-04T00:00:00.000Z",
+      materials: [
+        {
+          id: "material-1",
+          mediaType: "webpage",
+          title: "资料",
+          content: "工具调用提高适应性",
+          retrievedAt: "2026-08-04T00:00:00.000Z",
+          contentHash: "hash",
+        },
+      ],
+    },
+    new TaskRunner(new MemoryTaskStore()).forJob("repair-fields-agent"),
+  );
+
+  expect(calls).toBe(2);
+  expect(repairArguments).toContain("outline");
+  expect(repairArguments).toContain("evidence-1");
+  expect(repairArguments).not.toContain("title");
+  expect(repairArguments).not.toContain("bodyMarkdown");
+  expect(result.brief.outline).toEqual(["变化", "影响"]);
+  expect(result.brief.evidence[0]?.id).toBe("evidence-1");
+});

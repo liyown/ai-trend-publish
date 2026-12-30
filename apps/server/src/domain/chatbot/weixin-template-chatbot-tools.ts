@@ -3,6 +3,7 @@ import {
   ImageCapability,
   SourceFetchCapability,
   SourceSearchCapability,
+  environmentAwareFetch,
   type ConnectorClientResolver,
 } from "#connectors";
 import {
@@ -179,7 +180,7 @@ export function createTemplateAssetTool(
         aspectRatio: optionalText(value.aspectRatio) ?? "1:1",
         signal: context.signal,
         traceId: "weixin-template-chatbot",
-        fetcher: fetcher ?? fetch,
+        fetcher: fetcher ?? environmentAwareFetch,
         objectStorage,
         source: "weixin-template-chatbot",
       });

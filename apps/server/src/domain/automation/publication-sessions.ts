@@ -1,8 +1,9 @@
 import { WorkspaceKind, type PublicationDestinationSelection } from "@trendpublish/contracts";
-import { fingerprint, type RunManager } from "#runtime";
+import { publicationDestinationId } from "#publishing";
+import type { RunManager } from "#runtime";
 import type { WorkspaceRepository } from "#workspace";
 
-/** Ensures one publication session per destination selection, keyed by a stable destination fingerprint. */
+/** Ensures one publication session per destination selection, keyed by the shared destination identity. */
 export async function createPublicationSessions(
   runs: Pick<RunManager, "ensurePublicationSession">,
   workspace: Pick<WorkspaceRepository, "get">,
@@ -13,14 +14,16 @@ export async function createPublicationSessions(
     destinations.map(async (selection) => {
       const account = await workspace.get(WorkspaceKind.ChannelAccount, selection.accountId);
       const channel = account?.channel ?? "unknown";
-      const checksum = await fingerprint({
+      const destinationId = await publicationDestinationId({
         accountId: selection.accountId,
         channel,
         publicationType: selection.publicationType,
+        layout: selection.layout,
+        writingStyle: selection.writingStyle,
         options: selection.options ?? {},
       });
       return await runs.ensurePublicationSession(runId, {
-        destinationId: `destination_${checksum.slice(0, 24)}`,
+        destinationId,
         accountId: selection.accountId,
         accountName: account?.name ?? "发布账号",
         channel,

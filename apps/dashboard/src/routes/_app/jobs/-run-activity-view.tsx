@@ -192,7 +192,9 @@ function ActivityRow({
         </span>
       </button>
       {activity.error ? (
-        <p className="mt-2 text-xs text-[var(--danger)]">{activity.error}</p>
+        <p className="mt-2 whitespace-pre-wrap break-words text-xs text-[var(--danger)]">
+          {activity.error}
+        </p>
       ) : null}
       {isModel && (modelOutput || activity.status === RunActivityStatus.Running) ? (
         <ModelActivityOutput activity={activity} output={modelOutput} />

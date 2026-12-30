@@ -1,6 +1,13 @@
 import { Cron } from "croner";
 import { RunKind, RunTriggerKind, WorkspaceKind } from "@trendpublish/contracts";
-import type { BackgroundTasks, JobStore, RunManager } from "#runtime";
+import {
+  finishJob,
+  JobStatus,
+  type BackgroundTasks,
+  type JobRecord,
+  type JobStore,
+  type RunManager,
+} from "#runtime";
 import { Logger } from "#shared/logging";
 import type { Automation, ContentPlan, WorkspaceRepository } from "#workspace";
 import type { AutomationApplication } from "./automation-application.ts";
@@ -98,7 +105,14 @@ export class AutomationScheduler {
           if (now.getTime() - fireAt.getTime() > this.catchUpWindowMs) continue;
           const jobId = scheduledJobId(automation.id, fireAt);
           if (await this.options.jobs.get(jobId)) continue;
-          await this.fire(automation.id, automation.contentPlanId, jobId);
+          try {
+            await this.fire(automation.id, automation.contentPlanId, jobId);
+          } catch (error) {
+            logger.error(
+              `定时触发失败 (${automation.name}):`,
+              error instanceof Error ? error.message : String(error),
+            );
+          }
           continue;
         }
         if (automation.trigger.type === "hotspot" && this.options.hotspotProbe) {
@@ -142,9 +156,10 @@ export class AutomationScheduler {
     const plan = await this.options.workspace.get(WorkspaceKind.ContentPlan, contentPlanId);
     if (!plan || !plan.enabled) return;
     const runId = `run-${crypto.randomUUID()}`;
+    let job: JobRecord;
     try {
       // 先以确定性 jobId 抢占执行权，冲突时直接跳过，避免留下孤儿 Run/Session。
-      await this.options.automations.createRunJob(
+      job = await this.options.automations.createRunJob(
         {
           automationId,
           destinations: plan.publishing.destinations,
@@ -155,21 +170,36 @@ export class AutomationScheduler {
     } catch {
       return;
     }
-    const run = await this.options.runs.createRun({
-      id: runId,
-      kind: RunKind.Content,
-      trigger: { kind: RunTriggerKind.Automation, automationId },
-      planId: plan.id,
-      planRevision: plan.revision,
-      planName: plan.name,
-    });
-    await this.options.runs.createMainSession(run.id);
-    await createPublicationSessions(
-      this.options.runs,
-      this.options.workspace,
-      run.id,
-      plan.publishing.destinations,
-    );
+    try {
+      const run = await this.options.runs.createRun({
+        id: runId,
+        kind: RunKind.Content,
+        trigger: { kind: RunTriggerKind.Automation, automationId },
+        planId: plan.id,
+        planRevision: plan.revision,
+        planName: plan.name,
+      });
+      await this.options.runs.createMainSession(run.id);
+      await createPublicationSessions(
+        this.options.runs,
+        this.options.workspace,
+        run.id,
+        plan.publishing.destinations,
+      );
+    } catch (error) {
+      // Do not leave a queued deterministic job that every future tick skips forever.
+      await this.options.jobs.update(
+        finishJob(
+          job,
+          JobStatus.Failed,
+          {
+            error: `创建自动化运行失败：${error instanceof Error ? error.message : String(error)}`,
+          },
+          this.now(),
+        ),
+      );
+      throw error;
+    }
     this.options.background.start(`automation:${jobId}`, () =>
       this.options.automations.resume(jobId),
     );

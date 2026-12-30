@@ -82,9 +82,17 @@ export class PublicationRunner {
       throw new Error(`内容包 ${request.contentPackage.id} 完整性校验失败`);
     }
     const requestInput = normalizedRequest(request);
-    const model = this.options.resolveModel
-      ? await this.options.resolveModel(request.contentPackage)
-      : undefined;
+    let model: ChatClient | undefined;
+    let modelResolutionError: string | undefined;
+    if (this.options.resolveModel) {
+      try {
+        model = await this.options.resolveModel(request.contentPackage);
+      } catch (error) {
+        // A broken model connection must only fail destinations that actually need it; generic
+        // channels still publish independently.
+        modelResolutionError = errorMessage(error);
+      }
+    }
     const requestId = await fingerprint(requestInput);
     await task.run(
       { id: "publication-request", version: "1", input: requestInput },
@@ -136,6 +144,7 @@ export class PublicationRunner {
           account,
           adapter,
           model,
+          modelResolutionError,
           image,
           task.scope(`destination:${destination.id}`),
           executionOptions,
@@ -157,6 +166,7 @@ export class PublicationRunner {
     account: ChannelAccount,
     adapter: ChannelAdapter,
     model: ChatClient | undefined,
+    modelResolutionError: string | undefined,
     image: ImageClient | undefined,
     task: TaskContext,
     executionOptions?: PublishExecutionOptions,
@@ -272,7 +282,17 @@ export class PublicationRunner {
         });
       }
     } catch (error) {
-      return failedDestination(destination, account.id, errorMessage(error));
+      const unknown = error instanceof TaskNeedsAttentionError;
+      const message =
+        !model && modelResolutionError
+          ? `${errorMessage(error)}（模型连接不可用：${modelResolutionError}）`
+          : errorMessage(error);
+      return {
+        destinationId: destination.id,
+        accountId: account.id,
+        status: unknown ? PublicationTargetStatus.Unknown : PublicationTargetStatus.Failed,
+        error: message,
+      };
     }
 
     // 幂等键只覆盖语义内容；账号的装饰性 revision/名称变化不应使崩溃恢复撞指纹冲突。

@@ -11,6 +11,7 @@ import {
   type JsonValue,
 } from "@trendpublish/contracts";
 import { createWorkspaceEntity, reviseWorkspaceEntity, type WorkspaceRepository } from "#workspace";
+import { fingerprint } from "#runtime";
 import {
   WEIXIN_LAYOUT_COMPILER_VERSION,
   WEIXIN_LAYOUT_DSL_SCHEMA,
@@ -353,11 +354,21 @@ export function createWeixinTemplateChatbotProfile(input: {
       }
       const now = new Date().toISOString();
       const provenance = payload.provenance;
+      // Template versions use the canonical (revision-independent) artifact checksum so
+      // resolvePublicationLayout can re-verify integrity; the chat artifact checksum additionally
+      // hashes basedOnArtifactId for candidate dedup and is kept separately in artifactChecksum.
+      const versionChecksum = await fingerprint({
+        profileId: WEIXIN_TEMPLATE_CHATBOT_PROFILE_ID,
+        profileVersion: WEIXIN_TEMPLATE_CHATBOT_PROFILE_VERSION,
+        kind: artifact.kind,
+        schemaVersion: artifact.schemaVersion,
+        payload: artifact.payload,
+      });
       const version: ChannelTemplateVersion = {
         id: `template-version-${artifact.checksum.slice(0, 24)}`,
         version: (current?.versions.at(-1)?.version ?? 0) + 1,
         schemaVersion: WEIXIN_LAYOUT_SCHEMA_VERSION,
-        checksum: artifact.checksum,
+        checksum: versionChecksum,
         compilerVersion: WEIXIN_LAYOUT_COMPILER_VERSION,
         artifact: artifact.payload as unknown as JsonValue,
         artifactSchemaVersion: artifact.schemaVersion,

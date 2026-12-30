@@ -997,3 +997,70 @@ class StreamingTransport implements HttpTransport {
     );
   }
 }
+
+test("OpenAI-compatible chat accepts a buffered JSON response when a relay ignores streaming", async () => {
+  const payload = JSON.stringify({
+    model: "answer-model",
+    choices: [{ message: { content: "fallback ok" }, finish_reason: "stop" }],
+    usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+  });
+  const transport: HttpTransport = {
+    async send() {
+      throw new Error("buffered request was not expected");
+    },
+    stream() {
+      return Promise.resolve(
+        new HttpStreamResponse(
+          200,
+          new Headers({ "content-type": "application/json; charset=utf-8" }),
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode(payload));
+              controller.close();
+            },
+          }),
+        ),
+      );
+    },
+  };
+  const clients = createStandaloneConnectorClients(openAICompatibleConnector, {
+    id: "ai-json-fallback",
+    settings: { baseUrl: "https://models.example/v1", model: "default-model" },
+    credentials: { apiKey: "secret" },
+    transport,
+  });
+  const events: string[] = [];
+  const output = await clients.chat!.complete(
+    { messages: [{ role: "user", content: "hello" }] },
+    { onEvent: (event) => events.push(event.type) },
+  );
+  equal(output.content, "fallback ok");
+  equal(output.finishReason, "stop");
+  equal(output.usage?.totalTokens, 5);
+  deepStrictEqual(events, ["response.started", "response.completed"]);
+});
+
+test("OpenAI-compatible chat synthesizes missing tool-call ids", async () => {
+  const transport = new RecordingTransport({
+    choices: [
+      {
+        message: {
+          content: null,
+          tool_calls: [{ type: "function", function: { name: "search_web", arguments: "{}" } }],
+        },
+        finish_reason: "tool_calls",
+      },
+    ],
+  });
+  const clients = createStandaloneConnectorClients(openAICompatibleConnector, {
+    id: "ai-missing-id",
+    settings: { baseUrl: "https://models.example/v1", model: "default-model" },
+    credentials: { apiKey: "secret" },
+    transport,
+  });
+  const output = await clients.chat!.complete({
+    messages: [{ role: "user", content: "hello" }],
+  });
+  equal(output.toolCalls?.[0]?.name, "search_web");
+  equal(Boolean(output.toolCalls?.[0]?.id), true);
+});

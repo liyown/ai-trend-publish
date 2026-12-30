@@ -298,6 +298,19 @@ async function buildEnvironmentAwareFetcher(): Promise<HttpFetcher> {
   }
 }
 
+/**
+ * Shared fetch entrypoint for non-Connector downloads (e.g. publication asset/image URLs) so they
+ * follow the same outbound proxy configuration as connector traffic.
+ */
+export async function environmentAwareFetch(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  if (typeof input !== "string" && !(input instanceof URL)) return await fetch(input, init);
+  const fetcher = await createEnvironmentAwareFetcher();
+  return await fetcher(typeof input === "string" ? input : input.href, init);
+}
+
 export interface ProxyEnvironmentOptions {
   httpProxy?: string;
   httpsProxy?: string;

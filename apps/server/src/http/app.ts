@@ -15,6 +15,7 @@ import { healthRoutes } from "./routes/health.ts";
 import { mcpRoutes } from "./routes/mcp.ts";
 import { publishingConfigRoutes } from "./routes/publishing-config.ts";
 import { runRoutes } from "./routes/runs.ts";
+import { scheduleRoutes } from "./routes/schedules.ts";
 
 export function createApiRoutes(oauthHub: OAuthCallbackHub) {
   return new Hono<{ Variables: AppVariables }>()
@@ -28,6 +29,7 @@ export function createApiRoutes(oauthHub: OAuthCallbackHub) {
     .route("/", executionRoutes)
     .route("/", executorRoutes)
     .route("/", runRoutes)
+    .route("/", scheduleRoutes)
     .route("/", mcpRoutes);
 }
 

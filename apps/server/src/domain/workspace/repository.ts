@@ -11,6 +11,7 @@ import type {
   StoredContentPackage,
   StoredReviewRequest,
   StoredPublication,
+  PublicationSchedule,
   WorkspaceDataSnapshot,
   WritingStyle,
 } from "./domain.ts";
@@ -29,6 +30,7 @@ export interface WorkspaceDocumentMap {
   [WorkspaceKind.ContentPackage]: StoredContentPackage;
   [WorkspaceKind.ReviewRequest]: StoredReviewRequest;
   [WorkspaceKind.Publication]: StoredPublication;
+  [WorkspaceKind.PublicationSchedule]: PublicationSchedule;
   [WorkspaceKind.WritingStyle]: WritingStyle;
 }
 
@@ -59,6 +61,7 @@ export async function loadWorkspaceSnapshot(
     contentPackages,
     reviewRequests,
     publications,
+    publicationSchedules,
     channelTemplates,
     channelTemplateBuilds,
     writingStyles,
@@ -72,6 +75,7 @@ export async function loadWorkspaceSnapshot(
     repository.list(WorkspaceKind.ContentPackage),
     repository.list(WorkspaceKind.ReviewRequest),
     repository.list(WorkspaceKind.Publication),
+    repository.list(WorkspaceKind.PublicationSchedule),
     repository.list(WorkspaceKind.ChannelTemplate),
     repository.list(WorkspaceKind.ChannelTemplateBuild),
     repository.list(WorkspaceKind.WritingStyle),
@@ -86,6 +90,7 @@ export async function loadWorkspaceSnapshot(
     contentPackages,
     reviewRequests,
     publications,
+    publicationSchedules,
     channelTemplates,
     channelTemplateBuilds,
     writingStyles,
@@ -106,6 +111,7 @@ export class MemoryWorkspaceRepository implements WorkspaceRepository {
       [WorkspaceKind.ContentPackage, initial.contentPackages],
       [WorkspaceKind.ReviewRequest, initial.reviewRequests],
       [WorkspaceKind.Publication, initial.publications],
+      [WorkspaceKind.PublicationSchedule, initial.publicationSchedules],
       [WorkspaceKind.ChannelTemplate, initial.channelTemplates],
       [WorkspaceKind.ChannelTemplateBuild, initial.channelTemplateBuilds],
       [WorkspaceKind.WritingStyle, initial.writingStyles],

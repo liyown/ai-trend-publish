@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from "./routes/__root";
 import { Route as IndexRouteImport } from "./routes/index";
 import { Route as AppRouteImport } from "./routes/_app";
 import { Route as AppAutomationsRouteImport } from "./routes/_app/automations";
+import { Route as AppCalendarRouteImport } from "./routes/_app/calendar";
 import { Route as AppConnectionsRouteImport } from "./routes/_app/connections";
 import { Route as AppContentPlansRouteImport } from "./routes/_app/content-plans";
 import { Route as AppIdentitiesRouteImport } from "./routes/_app/identities";
@@ -41,6 +42,11 @@ const AppRoute = AppRouteImport.update({
 const AppAutomationsRoute = AppAutomationsRouteImport.update({
   id: "/automations",
   path: "/automations",
+  getParentRoute: () => AppRoute,
+} as any);
+const AppCalendarRoute = AppCalendarRouteImport.update({
+  id: "/calendar",
+  path: "/calendar",
   getParentRoute: () => AppRoute,
 } as any);
 const AppConnectionsRoute = AppConnectionsRouteImport.update({
@@ -129,6 +135,7 @@ const AppPublishingTemplatesSessionsSessionIdRoute =
 export interface FileRoutesByFullPath {
   "/": typeof IndexRoute;
   "/automations": typeof AppAutomationsRoute;
+  "/calendar": typeof AppCalendarRoute;
   "/connections": typeof AppConnectionsRoute;
   "/content-plans": typeof AppContentPlansRoute;
   "/identities": typeof AppIdentitiesRoute;
@@ -149,6 +156,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   "/": typeof IndexRoute;
   "/automations": typeof AppAutomationsRoute;
+  "/calendar": typeof AppCalendarRoute;
   "/connections": typeof AppConnectionsRoute;
   "/content-plans": typeof AppContentPlansRoute;
   "/identities": typeof AppIdentitiesRoute;
@@ -171,6 +179,7 @@ export interface FileRoutesById {
   "/": typeof IndexRoute;
   "/_app": typeof AppRouteWithChildren;
   "/_app/automations": typeof AppAutomationsRoute;
+  "/_app/calendar": typeof AppCalendarRoute;
   "/_app/connections": typeof AppConnectionsRoute;
   "/_app/content-plans": typeof AppContentPlansRoute;
   "/_app/identities": typeof AppIdentitiesRoute;
@@ -193,6 +202,7 @@ export interface FileRouteTypes {
   fullPaths:
     | "/"
     | "/automations"
+    | "/calendar"
     | "/connections"
     | "/content-plans"
     | "/identities"
@@ -213,6 +223,7 @@ export interface FileRouteTypes {
   to:
     | "/"
     | "/automations"
+    | "/calendar"
     | "/connections"
     | "/content-plans"
     | "/identities"
@@ -234,6 +245,7 @@ export interface FileRouteTypes {
     | "/"
     | "/_app"
     | "/_app/automations"
+    | "/_app/calendar"
     | "/_app/connections"
     | "/_app/content-plans"
     | "/_app/identities"
@@ -278,6 +290,13 @@ declare module "@tanstack/react-router" {
       path: "/automations";
       fullPath: "/automations";
       preLoaderRoute: typeof AppAutomationsRouteImport;
+      parentRoute: typeof AppRoute;
+    };
+    "/_app/calendar": {
+      id: "/_app/calendar";
+      path: "/calendar";
+      fullPath: "/calendar";
+      preLoaderRoute: typeof AppCalendarRouteImport;
       parentRoute: typeof AppRoute;
     };
     "/_app/connections": {
@@ -397,6 +416,7 @@ declare module "@tanstack/react-router" {
 
 interface AppRouteChildren {
   AppAutomationsRoute: typeof AppAutomationsRoute;
+  AppCalendarRoute: typeof AppCalendarRoute;
   AppConnectionsRoute: typeof AppConnectionsRoute;
   AppContentPlansRoute: typeof AppContentPlansRoute;
   AppIdentitiesRoute: typeof AppIdentitiesRoute;
@@ -417,6 +437,7 @@ interface AppRouteChildren {
 
 const AppRouteChildren: AppRouteChildren = {
   AppAutomationsRoute: AppAutomationsRoute,
+  AppCalendarRoute: AppCalendarRoute,
   AppConnectionsRoute: AppConnectionsRoute,
   AppContentPlansRoute: AppContentPlansRoute,
   AppIdentitiesRoute: AppIdentitiesRoute,

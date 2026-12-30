@@ -28,7 +28,10 @@ import type {
   JsonObject,
   PreparedPublication,
   PublicationBatchResult,
+  PublicationDestinationSelection,
   PublicationLayoutSelection,
+  PublicationScheduleDecision,
+  PublicationScheduleStatus,
   PublishReceipt,
   ReviewRequest,
   RunActivity,
@@ -384,6 +387,35 @@ export const publications = sqliteTable(
   (table) => [
     index("idx_publications_updated").on(table.updatedAt),
     index("idx_publications_package").on(table.packageId),
+  ],
+);
+
+export const publicationSchedules = sqliteTable(
+  "publication_schedules",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    packageId: text("package_id").notNull(),
+    packageTitle: text("package_title"),
+    destinations: text("destinations", { mode: "json" })
+      .$type<PublicationDestinationSelection[]>()
+      .notNull(),
+    scheduledFor: text("scheduled_for").notNull(),
+    status: text("status").$type<PublicationScheduleStatus>().notNull(),
+    requireApproval: integer("require_approval", { mode: "boolean" }).notNull().default(true),
+    note: text("note"),
+    decision: text("decision", { mode: "json" }).$type<PublicationScheduleDecision>(),
+    dispatchedAt: text("dispatched_at"),
+    runId: text("run_id"),
+    jobId: text("job_id"),
+    error: text("error"),
+    revision: integer("revision").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    index("idx_publication_schedules_scheduled").on(table.scheduledFor),
+    index("idx_publication_schedules_status").on(table.status),
   ],
 );
 

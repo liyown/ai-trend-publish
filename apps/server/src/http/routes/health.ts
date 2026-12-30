@@ -87,6 +87,7 @@ const workspace = factory.createHandlers(async (c) => {
     channelTemplates,
     channelTemplateBuilds,
     customWritingStyles,
+    publicationSchedules,
     jobs,
     connections,
   ] = await Promise.all([
@@ -99,6 +100,7 @@ const workspace = factory.createHandlers(async (c) => {
     runtime.workspace.list(WorkspaceKind.ChannelTemplate),
     runtime.workspace.list(WorkspaceKind.ChannelTemplateBuild),
     runtime.workspace.list(WorkspaceKind.WritingStyle),
+    runtime.workspace.list(WorkspaceKind.PublicationSchedule),
     runtime.jobs.list(undefined, 100),
     runtime.connectionManager.list(),
   ]);
@@ -126,6 +128,7 @@ const workspace = factory.createHandlers(async (c) => {
     contentPackages: [],
     reviewRequests: [],
     publications: [],
+    publicationSchedules,
     channelTemplates,
     channelTemplateBuilds,
     writingStyles: listAllWritingStyles(customWritingStyles),

@@ -467,6 +467,34 @@ export const publishContentSchema = z
 export const objectIdParam = z.object({ id: idParam });
 export const jobIdParam = z.object({ jobId: idParam });
 
+export const savePublicationScheduleSchema = z.object({
+  revision: revision.optional(),
+  name: z.string().trim().min(1).max(120).optional(),
+  packageId: idParam,
+  destinations: z.array(destinationSelectionSchema).min(1).max(50),
+  scheduledFor: z.string().datetime({ offset: true }),
+  requireApproval: z.boolean().default(true),
+  note: z.string().trim().max(1000).optional(),
+});
+
+export const updatePublicationScheduleSchema = z.object({
+  revision,
+  name: z.string().trim().min(1).max(120).optional(),
+  destinations: z.array(destinationSelectionSchema).min(1).max(50).optional(),
+  scheduledFor: z.string().datetime({ offset: true }).optional(),
+  requireApproval: z.boolean().optional(),
+  note: z.string().trim().max(1000).optional(),
+});
+
+export const decidePublicationScheduleSchema = z.object({
+  revision,
+  comment: z.string().trim().max(1000).optional(),
+});
+
+export const cancelPublicationScheduleSchema = z.object({
+  revision,
+});
+
 const queryPage = z
   .union([z.string(), z.number()])
   .transform((value) => Number(value))

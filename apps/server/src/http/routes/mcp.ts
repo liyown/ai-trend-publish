@@ -14,7 +14,7 @@ import { buildRunDiagnostics } from "../../ops/run-diagnostics.ts";
 import type { ApplicationRuntime } from "../../application/runtime.ts";
 import { type AppVariables, factory } from "../deps.ts";
 import { HttpError } from "../middleware/errors.ts";
-import { startArticleForPlan, startPublicationForPackage } from "./executions.ts";
+import { startArticleForPlan, startPublicationForPackage } from "../../application/actions.ts";
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const;
 const DEFAULT_PROTOCOL_VERSION = "2025-06-18";

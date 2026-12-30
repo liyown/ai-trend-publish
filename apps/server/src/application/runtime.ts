@@ -72,6 +72,7 @@ import {
   createWeixinTemplateChatbotProfile,
 } from "#chatbot";
 import { defaultMetrics, METRIC_NAMES, type MetricsRegistry } from "#shared/observability";
+import { dispatchDuePublicationSchedules } from "./publication-schedules.ts";
 
 export interface ApplicationRuntime {
   workspace: WorkspaceRepository;
@@ -335,6 +336,7 @@ export async function createLocalApplicationRuntime(
     cancellations,
   });
   const background = new InProcessBackgroundTasks();
+  let runtimeRef: ApplicationRuntime | undefined;
   const scheduler = new AutomationScheduler({
     workspace,
     jobs,
@@ -348,6 +350,9 @@ export async function createLocalApplicationRuntime(
         keywords: automation.keywords,
         now,
       });
+    },
+    onPublicationSchedulesDue: async (now) => {
+      if (runtimeRef) await dispatchDuePublicationSchedules(runtimeRef, now);
     },
     onHourlyMaintenance: async (now) => {
       const cutoff = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
@@ -382,6 +387,7 @@ export async function createLocalApplicationRuntime(
       database.close();
     },
   };
+  runtimeRef = runtime;
   await recoverBackgroundJobs({
     jobs,
     tasks,

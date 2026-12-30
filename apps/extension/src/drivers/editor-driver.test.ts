@@ -307,13 +307,17 @@ describe("editor-inject browser delivery", () => {
       username: "Writer",
       profileUrl: `${weixin}/cgi-bin/home?t=home%2Findex`,
     });
-    expect(JSON.stringify(session)).not.toContain("42");
+    // Compare stable metadata only: checkedAt contains millisecond digits and may randomly
+    // include "42" without any token leaking into session fields.
+    const { checkedAt: _checkedAt, ...stableSession } = session;
+    expect(JSON.stringify(stableSession)).not.toContain("42");
 
     const anonymousFetcher = vi.fn<typeof fetch>().mockResolvedValue(htmlResponse(home, ""));
     const anonymous = await weixinWebDriver.checkSession(anonymousFetcher);
     expect(anonymous.loggedIn).toBe(true);
     expect(anonymous.platformUserId).toBeUndefined();
-    expect(JSON.stringify(anonymous)).not.toContain("42");
+    const { checkedAt: _anonymousCheckedAt, ...stableAnonymous } = anonymous;
+    expect(JSON.stringify(stableAnonymous)).not.toContain("42");
   });
 
   test("classifies transient session probe errors as API_ERROR rather than NOT_LOGGED_IN", async () => {

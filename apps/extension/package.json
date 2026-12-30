@@ -13,7 +13,7 @@
     "zip:firefox": "wxt zip -b firefox",
     "prepare:wxt": "wxt prepare",
     "typecheck": "wxt prepare && tsc --noEmit",
-    "test": "vitest run"
+    "test": "wxt prepare && vitest run"
   },
   "dependencies": {
     "@trendpublish/contracts": "workspace:*",

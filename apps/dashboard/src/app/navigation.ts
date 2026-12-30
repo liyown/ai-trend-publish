@@ -1,6 +1,7 @@
 import type React from "react";
 import {
   Cable,
+  CalendarDays,
   FileArchive,
   Fingerprint,
   Gauge,
@@ -25,6 +26,7 @@ export type DashboardRoute =
   | "/publishing"
   | "/publishing/styles"
   | "/publishing/templates"
+  | "/calendar"
   | "/jobs"
   | "/library"
   | "/connections"
@@ -126,6 +128,13 @@ export const navDomains = [
         description: "身份 + 账号",
         detail: "维护渠道、接入方式与账号凭证。",
         icon: RadioTower,
+      },
+      {
+        to: "/calendar",
+        label: "内容日历",
+        description: "排期与审批",
+        detail: "查看月度排期、自动化触发与待审批的发布计划。",
+        icon: CalendarDays,
       },
       {
         to: "/publishing/styles",

@@ -93,6 +93,7 @@ export class ContentReactAgent {
             article: result.article,
             evidence: result.brief.evidence,
             materials: result.brief.materials,
+            identity: input.identity,
           });
           const failures = inspection.diagnostics.filter(
             (diagnostic) =>

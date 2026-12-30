@@ -10,6 +10,7 @@ import {
   type KnowledgeBase,
   type Source,
   type StoredContentPackage,
+  type PublicationSchedule,
   type StoredPublication,
   type StoredReviewRequest,
   type WorkspaceJson,
@@ -33,6 +34,7 @@ import {
   identities,
   knowledgeBases,
   knowledgeDocuments,
+  publicationSchedules,
   publications,
   reviewRequests,
   sources,
@@ -49,6 +51,7 @@ import {
   toIdentity,
   toKnowledgeBase,
   toPublication,
+  toPublicationSchedule,
   toReviewRequest,
   toSource,
   toWritingStyle,
@@ -125,6 +128,12 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
         break;
       case WorkspaceKind.Publication:
         changes = db.delete(publications).where(eq(publications.id, id)).run().changes;
+        break;
+      case WorkspaceKind.PublicationSchedule:
+        changes = db
+          .delete(publicationSchedules)
+          .where(eq(publicationSchedules.id, id))
+          .run().changes;
         break;
       case WorkspaceKind.WritingStyle:
         changes = db.delete(writingStyles).where(eq(writingStyles.id, id)).run().changes;
@@ -222,6 +231,13 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
           .orderBy(desc(publications.updatedAt))
           .all()
           .map(toPublication);
+      case WorkspaceKind.PublicationSchedule:
+        return db
+          .select()
+          .from(publicationSchedules)
+          .orderBy(desc(publicationSchedules.updatedAt))
+          .all()
+          .map(toPublicationSchedule);
       case WorkspaceKind.WritingStyle:
         return db
           .select()
@@ -296,6 +312,14 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
       case WorkspaceKind.Publication: {
         const row = db.select().from(publications).where(eq(publications.id, id)).get();
         return row ? toPublication(row) : null;
+      }
+      case WorkspaceKind.PublicationSchedule: {
+        const row = db
+          .select()
+          .from(publicationSchedules)
+          .where(eq(publicationSchedules.id, id))
+          .get();
+        return row ? toPublicationSchedule(row) : null;
       }
       case WorkspaceKind.WritingStyle: {
         const row = db.select().from(writingStyles).where(eq(writingStyles.id, id)).get();
@@ -393,6 +417,14 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
             .select({ revision: publications.revision })
             .from(publications)
             .where(eq(publications.id, id))
+            .get()?.revision ?? null
+        );
+      case WorkspaceKind.PublicationSchedule:
+        return (
+          tx
+            .select({ revision: publicationSchedules.revision })
+            .from(publicationSchedules)
+            .where(eq(publicationSchedules.id, id))
             .get()?.revision ?? null
         );
       case WorkspaceKind.WritingStyle:
@@ -668,6 +700,33 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
         tx.insert(publications)
           .values(row)
           .onConflictDoUpdate({ target: publications.id, set: row })
+          .run();
+        return;
+      }
+      case WorkspaceKind.PublicationSchedule: {
+        const value = raw as PublicationSchedule;
+        const row = {
+          id: value.id,
+          name: value.name,
+          packageId: value.packageId,
+          packageTitle: value.packageTitle ?? null,
+          destinations: value.destinations,
+          scheduledFor: value.scheduledFor,
+          status: value.status,
+          requireApproval: value.requireApproval,
+          note: value.note ?? null,
+          decision: value.decision ?? null,
+          dispatchedAt: value.dispatchedAt ?? null,
+          runId: value.runId ?? null,
+          jobId: value.jobId ?? null,
+          error: value.error ?? null,
+          revision: value.revision,
+          createdAt: value.createdAt,
+          updatedAt: value.updatedAt,
+        };
+        tx.insert(publicationSchedules)
+          .values(row)
+          .onConflictDoUpdate({ target: publicationSchedules.id, set: row })
           .run();
         return;
       }

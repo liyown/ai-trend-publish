@@ -55,15 +55,17 @@ curl -X POST http://localhost:8000/api/publications \
 
 完整的执行与恢复路由：
 
-| 操作               | 路径                                                                       | 行为说明                                       |
-| ------------------ | -------------------------------------------------------------------------- | ---------------------------------------------- |
-| 自动化任务管理     | `GET\|POST\|PATCH\|DELETE /api/automations[/:id]`                          | 支持时区感知 Cron                              |
-| 触发 / 恢复自动化  | `POST /api/automations/:id/run`、`POST /api/automation-runs/:jobId/resume` | 原子恢复子 Job，不重复建任务                   |
-| 异步生成内容包     | `POST /api/articles`、`POST /api/articles/:jobId/resume`                   | 返回 `202`，从检查点续跑                       |
-| 发布与恢复         | `POST /api/publications`、`POST /api/publications/:jobId/resume`           | 已记录回执的成功目的地自动跳过                 |
-| 运行记录查询       | `GET /api/runs`、`GET /api/runs/:runId`、`GET /api/runs/:runId/activities` | 查看主会话与发布子会话                         |
-| 单目的地重试       | `POST /api/runs/:runId/destinations/:destinationId/retry`                  | 状态为 `needs_attention` 时返回 `409` 防重发   |
-| 人工核销未知副作用 | `POST /api/runs/:runId/destinations/:destinationId/reconcile`              | 确认外部已创建（补录回执）或未创建（解锁重试） |
+| 操作               | 路径                                                                           | 行为说明                                                                                                                                            |
+| ------------------ | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 自动化任务管理     | `GET\|POST\|PATCH\|DELETE /api/automations[/:id]`                              | 支持时区感知 Cron                                                                                                                                   |
+| 触发 / 恢复自动化  | `POST /api/automations/:id/run`、`POST /api/automation-runs/:jobId/resume`     | 原子恢复子 Job，不重复建任务                                                                                                                        |
+| 异步生成内容包     | `POST /api/articles`、`POST /api/articles/:jobId/resume`                       | 返回 `202`，从检查点续跑                                                                                                                            |
+| 发布与恢复         | `POST /api/publications`、`POST /api/publications/:jobId/resume`               | 已记录回执的成功目的地自动跳过                                                                                                                      |
+| 运行记录查询       | `GET /api/runs`、`GET /api/runs/:runId`、`GET /api/runs/:runId/activities`     | 查看主会话与发布子会话                                                                                                                              |
+| 单目的地重试       | `POST /api/runs/:runId/destinations/:destinationId/retry`                      | 状态为 `needs_attention` 时返回 `409` 防重发                                                                                                        |
+| 人工核销未知副作用 | `POST /api/runs/:runId/destinations/:destinationId/reconcile`                  | 确认外部已创建（补录回执）或未创建（解锁重试）                                                                                                      |
+| 发布排期与审批     | `GET\|POST /api/publication-schedules`、`PATCH /api/publication-schedules/:id` | 创建预约发布（可选人工审批）；`POST .../:id/approve`、`POST .../:id/reject`、`POST .../:id/cancel` 推进状态机，到期的已批准排期由调度器自动触发发布 |
+| 内容日历           | `GET /api/calendar?from=&to=`                                                  | 聚合时间范围内的发布排期、运行记录与启用中 Cron 自动化的下一次触发时间                                                                              |
 
 ### 浏览器扩展执行器协议（`/api/executors/*`）
 

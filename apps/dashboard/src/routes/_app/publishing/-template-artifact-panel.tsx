@@ -443,7 +443,7 @@ export function TemplateArtifactPanel({
               <iframe
                 title="微信文章手机端预览"
                 sandbox=""
-                srcDoc={`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"></head><body style="margin:16px;background:#fff">${html}</body></html>`}
+                srcDoc={`<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: http: https:; style-src 'unsafe-inline'; font-src data: http: https:; base-uri 'none'; form-action 'none'"><style>*,*::before,*::after{box-sizing:border-box}body *{max-width:100%}img{max-width:100%;height:auto}table{max-width:100%;border-collapse:collapse}</style></head><body style="margin:16px;background:#fff">${html}</body></html>`}
                 className="min-h-0 size-full bg-white"
               />
             ) : (

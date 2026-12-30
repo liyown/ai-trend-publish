@@ -17,6 +17,7 @@ export * from "./rendering/article-html-renderer.ts";
 export * from "./channels/weixin.ts";
 export * from "./channels/weixin-preparation-agent.ts";
 export * from "./channels/weixin-profile.ts";
+export * from "./channels/weixin-newspic.ts";
 export * from "./channels/weixin-layout/index.ts";
 export * from "./channels/weixin-style-extractor.ts";
 export * from "./channels/standard-channel.ts";

@@ -317,10 +317,12 @@ class OpenAICompatibleChatClient implements ChatClient {
 
   private async completeStreaming(body: JsonObject, callContext: CallContext): Promise<ChatOutput> {
     body.stream = true;
+    // Ask OpenAI-compatible providers to append a final usage-only chunk after finish_reason.
+    // Providers that reject the field are retried once without it.
+    body.stream_options = { include_usage: true };
     const watchdog = createStreamWatchdog(callContext.signal);
-    let response: HttpStreamResponse;
-    try {
-      response = await this.context.executeStream(
+    const openStream = () =>
+      this.context.executeStream(
         chatOperation,
         {
           url: joinUrl(this.context.settings.baseUrl, "chat/completions"),
@@ -331,9 +333,21 @@ class OpenAICompatibleChatClient implements ChatClient {
         { ...callContext, signal: watchdog.signal },
         authorization(this.context.credentials.apiKey),
       );
+    let response: HttpStreamResponse;
+    try {
+      response = await openStream();
     } catch (error) {
-      watchdog.dispose();
-      throw error;
+      if (!isUnsupportedStreamOptions(error)) {
+        watchdog.dispose();
+        throw error;
+      }
+      delete body.stream_options;
+      try {
+        response = await openStream();
+      } catch (retryError) {
+        watchdog.dispose();
+        throw retryError;
+      }
     }
     // Some OpenAI-compatible relays ignore `stream: true` and answer with a buffered JSON body.
     // Accept that shape instead of failing with a generic truncated-stream error.
@@ -375,14 +389,15 @@ class OpenAICompatibleChatClient implements ChatClient {
     let finishReason: ChatFinishReason = "unknown";
     const streamedToolCalls = new Map<number, ChatToolCall>();
     let started = false;
-    let terminated = false;
+    let finishSeen = false;
+    let doneSeen = false;
     let eventName = "";
     let eventData: string[] = [];
 
     const consumeEvent = (payload: string, currentEventName: string) => {
-      if (!payload || terminated) return;
+      if (!payload || doneSeen) return;
       if (payload === "[DONE]") {
-        terminated = true;
+        doneSeen = true;
         return;
       }
       let parsed: unknown;
@@ -443,14 +458,12 @@ class OpenAICompatibleChatClient implements ChatClient {
       )?.finish_reason;
       if (providerFinishReason) {
         finishReason = normalizeFinishReason(providerFinishReason);
-        terminated = true;
+        finishSeen = true;
+        // Keep reading after finish_reason: providers send the usage-only chunk and [DONE]
+        // afterwards, and stopping here silently drops token/cache accounting.
       }
       if (chunk.usage) {
-        usage = {
-          inputTokens: chunk.usage.prompt_tokens,
-          outputTokens: chunk.usage.completion_tokens,
-          totalTokens: chunk.usage.total_tokens,
-        };
+        usage = openAIUsageFromResponse(chunk.usage);
       }
     };
 
@@ -496,19 +509,21 @@ class OpenAICompatibleChatClient implements ChatClient {
     };
 
     try {
-      while (!terminated) {
-        const { value, done } = await reader.read();
-        if (done) {
-          pending += decoder.decode();
-          consumePendingLines(true);
-          flushEvent();
+      while (!doneSeen) {
+        const result = await readStreamChunkAfterFinish(reader, finishSeen);
+        if (result.done) {
+          if (!result.timedOut) {
+            pending += decoder.decode();
+            consumePendingLines(true);
+            flushEvent();
+          }
           break;
         }
         watchdog.touch();
-        pending += decoder.decode(value, { stream: true });
+        pending += decoder.decode(result.value, { stream: true });
         consumePendingLines();
       }
-      if (!terminated) {
+      if (!finishSeen && !doneSeen) {
         throw new ConnectorError({
           kind: "invalid_response",
           message: "模型服务响应流在完成标记前已结束",
@@ -620,7 +635,14 @@ interface OpenAIChatResponse {
     };
     finish_reason?: string | null;
   }>;
-  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+    /** OpenAI: prompt_tokens_details.cached_tokens; DeepSeek/Qwen compatible: prompt_cache_hit_tokens. */
+    prompt_tokens_details?: { cached_tokens?: number };
+    prompt_cache_hit_tokens?: number;
+  };
 }
 
 interface OpenAIChatChunk {
@@ -746,14 +768,25 @@ function chatOutputFromResponse(data: OpenAIChatResponse, includeRaw = false): C
     ...(toolCalls.length ? { toolCalls } : {}),
     finishReason: normalizeFinishReason(choice?.finish_reason),
     model: data.model,
-    usage: data.usage
-      ? {
-          inputTokens: data.usage.prompt_tokens,
-          outputTokens: data.usage.completion_tokens,
-          totalTokens: data.usage.total_tokens,
-        }
-      : undefined,
+    usage: data.usage ? openAIUsageFromResponse(data.usage) : undefined,
     ...(includeRaw ? { raw: data as unknown as JsonObject } : {}),
+  };
+}
+
+function openAIUsageFromResponse(
+  usage: NonNullable<OpenAIChatResponse["usage"]>,
+): NonNullable<ChatOutput["usage"]> {
+  const cachedInputTokens =
+    usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens;
+  return {
+    inputTokens: usage.prompt_tokens,
+    outputTokens: usage.completion_tokens,
+    totalTokens: usage.total_tokens,
+    ...(typeof cachedInputTokens === "number" &&
+    Number.isFinite(cachedInputTokens) &&
+    cachedInputTokens > 0
+      ? { cachedInputTokens }
+      : {}),
   };
 }
 
@@ -766,6 +799,53 @@ interface StreamWatchdog {
 }
 
 /** Aborts a hung model stream when no new bytes arrive within the idle window. */
+const STREAM_FINISH_GRACE_MS = 400;
+
+function isUnsupportedStreamOptions(error: unknown): boolean {
+  if (!(error instanceof ConnectorError)) return false;
+  const status = error.statusCode;
+  const rejected = status === 400 || status === 422 || error.kind === "invalid_request";
+  return (
+    rejected &&
+    /stream_options|include_usage|unknown (?:field|parameter)|extra fields|unrecognized/i.test(
+      error.message,
+    )
+  );
+}
+
+async function readStreamChunkAfterFinish(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  finishSeen: boolean,
+): Promise<
+  { done: true; timedOut: boolean } | { done: false; value: Uint8Array; timedOut: false }
+> {
+  if (!finishSeen) {
+    const next = await reader.read();
+    return next.done
+      ? { done: true, timedOut: false }
+      : { done: false, value: next.value, timedOut: false };
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const grace = new Promise<{ done: true; timedOut: true }>((resolve) => {
+    timer = setTimeout(() => resolve({ done: true, timedOut: true }), STREAM_FINISH_GRACE_MS);
+  });
+  try {
+    const next = await Promise.race([
+      reader
+        .read()
+        .then((result) =>
+          result.done
+            ? { done: true as const, timedOut: false as const }
+            : { done: false as const, value: result.value, timedOut: false as const },
+        ),
+      grace,
+    ]);
+    return next;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 function createStreamWatchdog(parentSignal?: AbortSignal): StreamWatchdog {
   const controller = new AbortController();
   const forwardAbort = () => controller.abort(parentSignal?.reason);

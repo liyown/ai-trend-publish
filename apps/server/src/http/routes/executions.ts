@@ -19,6 +19,7 @@ import type { RunAutomationInput } from "#automation";
 import { createPublicationSessions } from "#automation";
 import { type AppVariables, factory } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
+import { startArticleForPlan, startPublicationForPackage } from "../../application/actions.ts";
 
 import { paginate, parsePage } from "./helpers.ts";
 
@@ -147,36 +148,8 @@ const startArticleGeneration = factory.createHandlers(
   async (c) => {
     const runtime = await c.var.deps.getRuntime();
     const input = c.req.valid("json") as GenerateArticleInput;
-    const plan = await runtime.workspace.get(WorkspaceKind.ContentPlan, input.planId);
-    if (!plan || !plan.enabled) throw new HttpError("内容方案不存在或已停用", 400);
-    const run = await runtime.runs.createRun({
-      kind: RunKind.Content,
-      trigger: { kind: RunTriggerKind.Debug },
-      planId: plan.id,
-      planRevision: plan.revision,
-      planName: plan.name,
-      requestedTopic: input.requestedTopic,
-    });
-    await runtime.runs.createMainSession(run.id);
-    await createPublicationSessions(
-      runtime.runs,
-      runtime.workspace,
-      run.id,
-      plan.publishing.destinations,
-    );
-    const job = await runtime.automations.createRunJob(
-      {
-        contentPlanId: plan.id,
-        requestedTopic: input.requestedTopic,
-        metadata: input.metadata,
-        destinations: plan.publishing.destinations,
-      },
-      {
-        runId: run.id,
-      },
-    );
-    runtime.background.start(`content-plan:${job.id}`, () => runtime.automations.resume(job.id));
-    return c.json({ job, run: (await runtime.runs.getDetail(run.id))!.run }, 202);
+    const started = await startArticleForPlan(runtime, input);
+    return c.json(started, 202);
   },
 );
 
@@ -218,34 +191,8 @@ const startPublication = factory.createHandlers(
   async (c) => {
     const runtime = await c.var.deps.getRuntime();
     const input = c.req.valid("json") as PublishContentInput;
-    const storedPackage = await runtime.workspace.get(
-      WorkspaceKind.ContentPackage,
-      input.packageId,
-    );
-    if (!storedPackage) throw new HttpError("内容包不存在", 404);
-    const originJob = await runtime.jobs.get(storedPackage.jobId);
-    const plan = await runtime.workspace.get(WorkspaceKind.ContentPlan, storedPackage.planId);
-    const run = await runtime.runs.createRun({
-      kind: RunKind.Publication,
-      trigger: { kind: RunTriggerKind.Manual },
-      packageId: input.packageId,
-      originRunId: originJob?.runId,
-      planId: plan?.id,
-      planRevision: plan?.revision,
-      planName: plan?.name,
-    });
-    const publicationSessions = await createPublicationSessions(
-      runtime.runs,
-      runtime.workspace,
-      run.id,
-      input.destinations,
-    );
-    const job = await runtime.publishing.createPublishJob(input, { runId: run.id });
-    await Promise.all(
-      publicationSessions.map((session) => runtime.runs.attachJob(run.id, session.id, job.id)),
-    );
-    runtime.background.start(`publication:${job.id}`, () => runtime.publishing.resume(job.id));
-    return c.json({ job, run: (await runtime.runs.getDetail(run.id))!.run }, 202);
+    const started = await startPublicationForPackage(runtime, input);
+    return c.json(started, 202);
   },
 );
 

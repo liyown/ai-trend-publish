@@ -879,3 +879,38 @@ test("edited writing style samples invalidate frozen preparation cache", async (
   expect(second.destinations[0]?.prepared?.preparationKey).not.toBe(frozenKey);
   expect(adaptCalls).toBe(2);
 });
+
+test("prepared output that introduces forbidden identity topics is rejected before publishing", async () => {
+  let publishCalls = 0;
+  const adapter: ChannelAdapter = {
+    id: "compliance-adapter",
+    version: "1",
+    channel: "test",
+    publicationType: "article",
+    async prepare(contentPackage) {
+      return {
+        title: "违禁词标题",
+        digest: contentPackage.document.digest,
+        body: { format: "html", content: "<p>正文</p>" },
+        assets: contentPackage.assets,
+      };
+    },
+    async publish(_prepared, _account, context) {
+      publishCalls += 1;
+      return { status: "succeeded", publishedAt: context.now().toISOString() };
+    },
+  };
+  const service = new PublicationRunner(testRegistry(adapter), { now: fixedNow });
+  const base = await publicationRequest();
+  const pkg = await sealContentPackage({
+    ...base.contentPackage,
+    identity: { ...base.contentPackage.identity, forbiddenTopics: ["违禁词"] },
+  });
+  const result = await service.publish(
+    { ...base, contentPackage: pkg },
+    new TaskRunner(new MemoryTaskStore()).forJob("publish-prepared-compliance"),
+  );
+  expect(result.status).toBe("failed");
+  expect(result.destinations[0]?.error).toContain("命中内容身份禁止主题");
+  expect(publishCalls).toBe(0);
+});

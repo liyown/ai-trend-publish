@@ -171,7 +171,7 @@ test("DSL backgrounds bind fixed assets and dynamic slots", async () => {
   expect(render.contentAssetIds).toContain("coverage-asset-2");
 });
 
-test("prompt-only checkpoint keeps model HTML unchanged and is deterministic", async () => {
+test("prompt-only checkpoint normalizes cross-platform styles deterministically", async () => {
   const contentPackage = createWeixinLayoutCoveragePackage();
   const contentHtml =
     '<section style="background:#fff">' +
@@ -192,7 +192,14 @@ test("prompt-only checkpoint keeps model HTML unchanged and is deterministic", a
   const first = await checkpointWeixinHtml(input);
   const second = await checkpointWeixinHtml(input);
   expect(first.mode).toBe("prompt_only");
-  expect(first.html).toBe(contentHtml);
+  expect(first.html).toContain(
+    '<section style="background:#fff;box-sizing:border-box;max-width:100%">',
+  );
+  expect(first.html).toContain('<table style="max-width:100%;box-sizing:border-box">');
+  expect(first.html).toContain(
+    '<img src="asset://coverage-asset-1" style="max-width:100%;height:auto">',
+  );
+  expect(second.html).toBe(first.html);
   expect(second.renderId).toBe(first.renderId);
   await expect(checkpointWeixinHtml({ ...input, contentHtml: "" })).rejects.toThrow(/不能为空/);
 });
@@ -294,6 +301,11 @@ test("prompt-only checkpoint enforces real-device quality guardrails", async () 
         '<section style="background-image:url(asset://coverage-asset-1);color:#ffffff"><p>浅字</p></section>',
       /隐身/,
     ],
+    [base + '<section style="position:absolute;top:0">层</section>', /position 定位/],
+    [base + '<section style="display:grid">网格</section>', /grid 布局/],
+    [base + '<section style="float:left">浮动</section>', /float 浮动布局/],
+    [base + '<section style="width:calc(100% - 20px)">计算</section>', /calc\(\)/],
+    [base + '<section style="display:flex;gap:12px">间距</section>', /flex gap/],
   ];
   for (const [contentHtml, pattern] of cases) {
     await expect(checkpointWeixinHtml({ ...input, contentHtml })).rejects.toThrow(pattern);

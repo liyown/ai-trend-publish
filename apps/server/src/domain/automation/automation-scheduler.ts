@@ -32,6 +32,8 @@ export interface AutomationSchedulerOptions {
     plan: ContentPlan,
     now: Date,
   ) => Promise<HotspotProbeResult>;
+  /** Dispatches approved publication schedules whose scheduledFor is due. */
+  onPublicationSchedulesDue?: (now: Date) => Promise<void>;
   onHourlyMaintenance?: (now: Date) => Promise<void>;
   now?: () => Date;
   /** 扫描间隔；默认 30 秒。 */
@@ -117,6 +119,13 @@ export class AutomationScheduler {
         await Promise.allSettled(
           hotspots.map((automation) => this.handleHotspotAutomation(automation, now)),
         );
+      }
+      if (this.options.onPublicationSchedulesDue) {
+        try {
+          await this.options.onPublicationSchedulesDue(now);
+        } catch (error) {
+          logger.error("发布排期调度失败:", error instanceof Error ? error.message : String(error));
+        }
       }
     } finally {
       this.ticking = false;
@@ -269,6 +278,16 @@ export function previousFireTime(cron: string, timezone: string, now: Date): Dat
   try {
     const schedule = new Cron(cron, { timezone, paused: true });
     return schedule.previousRuns(1, now)[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** 计算不早于 now 的下一次 cron 触发时刻；cron 或时区无效时返回 null。 */
+export function nextFireTime(cron: string, timezone: string, now: Date): Date | null {
+  try {
+    const schedule = new Cron(cron, { timezone, paused: true });
+    return schedule.nextRun(now) ?? null;
   } catch {
     return null;
   }

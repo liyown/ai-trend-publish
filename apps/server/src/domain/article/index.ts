@@ -1,6 +1,7 @@
 export * from "@trendpublish/contracts/article";
 export * from "./asset-integrity.ts";
 export * from "./compiler.ts";
+export * from "./compliance.ts";
 export * from "./domain.ts";
 export * from "./extensions.ts";
 export * from "./pipeline.ts";

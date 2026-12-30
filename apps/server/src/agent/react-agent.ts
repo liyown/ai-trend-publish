@@ -97,6 +97,10 @@ export class ReactAgentFinalizationError extends Error {
 const DEFAULT_CONTEXT_WINDOW_TARGET_TOKENS = 64_000;
 const MIN_CONTEXT_WINDOW_TARGET_TOKENS = 4_000;
 const CONTEXT_WINDOW_UTILIZATION = 0.75;
+/** Hard cap for a single tool observation sent back into the model context. Durable output is untouched. */
+const MAX_OBSERVATION_CHARS = 24_000;
+const OMITTED_TOOL_DIGEST_MAX_ENTRIES = 12;
+const OMITTED_TOOL_ARGUMENT_PREVIEW_CHARS = 160;
 
 /** A durable native-tool-calling loop. It stores public actions and observations, never hidden reasoning. */
 export class ReactAgent {
@@ -515,7 +519,11 @@ function contextWindowTargetTokens(contextWindowTokens: number | undefined): num
 }
 
 function toolObservation(call: ChatToolCall, value: JsonValue): ChatMessage {
-  return { role: "tool", toolCallId: call.id, content: JSON.stringify(value) };
+  return {
+    role: "tool",
+    toolCallId: call.id,
+    content: JSON.stringify(limitObservationValue(value, MAX_OBSERVATION_CHARS)),
+  };
 }
 
 function terminalFailureObservation(
@@ -581,9 +589,18 @@ function fitContext(
   if (estimateTokens(JSON.stringify(messages)) + toolTokens <= maxTokens) {
     return structuredClone(messages);
   }
-  const fixed = messages.slice(0, 2);
-  const fixedTokens = estimateTokens(JSON.stringify(fixed)) + 200;
-  const availableTokens = Math.max(256, maxTokens - toolTokens - fixedTokens);
+  const noticeReserveTokens = 220;
+  let fixed = structuredClone(messages.slice(0, 2));
+  const fixedBudget = Math.max(128, maxTokens - toolTokens - noticeReserveTokens);
+  if (estimateTokens(JSON.stringify(fixed)) > fixedBudget) {
+    fixed = shrinkMessageGroup(fixed, fixedBudget);
+  }
+  if (estimateTokens(JSON.stringify(fixed)) > fixedBudget) {
+    // Only when the system prompt itself overflows a tiny context window do we trim it.
+    fixed = shrinkMessageGroup(fixed, fixedBudget, { allowSystem: true });
+  }
+  const fixedTokens = estimateTokens(JSON.stringify(fixed));
+  const availableTokens = Math.max(256, maxTokens - toolTokens - fixedTokens - noticeReserveTokens);
   const groups: ChatMessage[][] = [];
   for (const message of messages.slice(2)) {
     if (message.role === "assistant" || !groups.length) groups.push([message]);
@@ -591,52 +608,254 @@ function fitContext(
   }
   const selected: ChatMessage[][] = [];
   let usedTokens = 0;
-  for (const group of [...groups].reverse()) {
+  let selectedStart = groups.length;
+  for (let index = groups.length - 1; index >= 0; index -= 1) {
+    const group = groups[index]!;
     const size = estimateTokens(JSON.stringify(group));
     if (usedTokens + size <= availableTokens) {
       selected.unshift(group);
+      selectedStart = index;
       usedTokens += size;
       continue;
     }
     if (!selected.length) {
       const shrunk = shrinkMessageGroup(group, availableTokens);
       selected.unshift(shrunk);
+      selectedStart = index;
+      usedTokens += estimateTokens(JSON.stringify(shrunk));
     }
     break;
   }
-  return [
-    ...structuredClone(fixed),
-    {
-      role: "user",
-      content: "较早的公开 Agent turn 已因上下文长度限制省略；请使用保留的最近 observation 继续。",
-    },
+  const omittedGroups = groups.slice(0, selectedStart);
+  const remainingForNotice = Math.max(80, maxTokens - toolTokens - fixedTokens - usedTokens - 20);
+  const notice = fitNotice(omittedContextNotice(omittedGroups), remainingForNotice);
+  const combined: ChatMessage[] = [
+    ...fixed,
+    { role: "user", content: notice },
     ...structuredClone(selected.flat()),
   ];
+  if (estimateTokens(JSON.stringify(combined)) + toolTokens > maxTokens) {
+    return shrinkMessageGroup(combined, Math.max(128, maxTokens - toolTokens), {
+      allowSystem: true,
+    });
+  }
+  return combined;
 }
 
-function shrinkMessageGroup(group: ChatMessage[], maxTokens: number): ChatMessage[] {
-  const cloned = structuredClone(group);
-  for (let iteration = 0; iteration < 8; iteration += 1) {
-    const tokens = estimateTokens(JSON.stringify(cloned));
-    if (tokens <= maxTokens) break;
-    let longest: ChatMessage | undefined;
-    for (const message of cloned) {
-      if (message.role === "system") continue;
-      if (
-        typeof message.content === "string" &&
-        (!longest || message.content.length > (longest.content?.length ?? 0))
-      ) {
-        longest = message;
+function fitNotice(text: string, maxTokens: number): string {
+  if (estimateTokens(text) <= maxTokens) return text;
+  let current = text;
+  for (let iteration = 0; iteration < 8 && estimateTokens(current) > maxTokens; iteration += 1) {
+    if (current.length <= 80) break;
+    const keep = Math.max(60, Math.floor(current.length * 0.7));
+    current = `${current.slice(0, keep)}…`;
+  }
+  return current;
+}
+
+/**
+ * Keeps a compact, recoverable index of dropped turns so long sessions can tell which calls were
+ * already made (and with what material IDs / queries) instead of blindly repeating them.
+ */
+function omittedContextNotice(omittedGroups: ChatMessage[][]): string {
+  const base = "较早的公开 Agent turn 已因上下文长度限制省略；请使用保留的最近 observation 继续。";
+  const entries: string[] = [];
+  for (const group of omittedGroups) {
+    for (const message of group) {
+      if (message.role !== "assistant" || !message.toolCalls?.length) continue;
+      for (const call of message.toolCalls) {
+        const args = call.arguments.replace(/\s+/g, " ").trim();
+        entries.push(
+          `${call.name} ${
+            args.length > OMITTED_TOOL_ARGUMENT_PREVIEW_CHARS
+              ? `${args.slice(0, OMITTED_TOOL_ARGUMENT_PREVIEW_CHARS)}…`
+              : args
+          }`,
+        );
       }
     }
-    if (!longest || typeof longest.content !== "string" || longest.content.length < 120) break;
-    const ratio = Math.max(0.08, Math.min(0.8, maxTokens / Math.max(1, tokens)));
-    const keep = Math.max(100, Math.floor(longest.content.length * ratio));
-    const head = Math.floor(keep * 0.6);
-    const tail = Math.max(0, keep - head);
-    longest.content = `${longest.content.slice(0, head)}\n…[已截断，共 ${longest.content.length} 字符]…\n${
-      tail ? longest.content.slice(-tail) : ""
-    }`;
+  }
+  if (!entries.length) return base;
+  const kept = entries.slice(-OMITTED_TOOL_DIGEST_MAX_ENTRIES);
+  const truncated = entries.length - kept.length;
+  return `${base}已省略的工具调用${
+    truncated > 0 ? `（仅列最近 ${kept.length}/${entries.length} 次）` : ""
+  }：${kept.join("；")}。如仍需原始结果，请按相同参数重试，或复用其中已返回的材料 ID，不要重复无效查询。`;
+}
+
+function limitObservationValue(value: JsonValue, maxChars: number): JsonValue {
+  const root = structuredClone(value);
+  if (JSON.stringify(root).length <= maxChars) return root;
+  if (typeof root === "string") {
+    return truncateText(root, Math.max(60, maxChars));
+  }
+  shrinkLongestObservationStrings(root, maxChars);
+  if (JSON.stringify(root).length <= maxChars) return root;
+  trimObservationArrays(root, maxChars);
+  if (JSON.stringify(root).length <= maxChars) return root;
+  const serialized = JSON.stringify(root) ?? "";
+  const wrapper: JsonObject = {
+    truncated: true,
+    originalChars: serialized.length,
+    preview: "",
+  };
+  const overhead = JSON.stringify(wrapper).length;
+  let previewBudget = Math.max(0, maxChars - overhead - 10);
+  wrapper.preview = serialized.slice(0, previewBudget);
+  while (JSON.stringify(wrapper).length > maxChars && previewBudget > 0) {
+    previewBudget = Math.floor(previewBudget * 0.8);
+    wrapper.preview = serialized.slice(0, previewBudget);
+  }
+  return wrapper;
+}
+
+function shrinkLongestObservationStrings(root: JsonValue, maxChars: number): void {
+  for (let iteration = 0; iteration < 24; iteration += 1) {
+    const serialized = JSON.stringify(root);
+    if (serialized.length <= maxChars) break;
+    const slots = stringSlots(root).filter((slot) => slot.value.length >= 60);
+    if (!slots.length) break;
+    slots.sort((left, right) => right.value.length - left.value.length);
+    const largest = slots[0]!;
+    const ratio = Math.max(0.1, Math.min(0.6, maxChars / Math.max(1, serialized.length)));
+    const marker = `…[已截断，原长 ${largest.value.length} 字符；请缩小参数或分段读取]…`;
+    const keep = Math.max(marker.length + 40, Math.floor(largest.value.length * ratio));
+    const headLength = Math.floor((keep - marker.length) * 0.65);
+    const tailLength = Math.max(0, keep - marker.length - headLength);
+    largest.set(
+      `${largest.value.slice(0, headLength)}${marker}${
+        tailLength ? largest.value.slice(-tailLength) : ""
+      }`,
+    );
+  }
+}
+
+function trimObservationArrays(root: JsonValue, maxChars: number): void {
+  for (let iteration = 0; iteration < 40; iteration += 1) {
+    if (JSON.stringify(root).length <= maxChars) break;
+    const arrays = collectArrays(root)
+      .filter((entry) => entry.array.length > 1 && entry.size > 80)
+      .sort((left, right) => right.size - left.size);
+    const largest = arrays[0];
+    if (!largest) break;
+    const keep = Math.max(0, Math.floor(largest.array.length * 0.7));
+    const removed = largest.array.length - keep;
+    const nextItems = largest.array.slice(0, keep);
+    nextItems.push("…[已省略 " + removed + " 项]");
+    largest.array.splice(0, largest.array.length, ...nextItems);
+  }
+}
+
+function collectArrays(value: JsonValue): Array<{ array: JsonValue[]; size: number }> {
+  const arrays: Array<{ array: JsonValue[]; size: number }> = [];
+  const visit = (current: JsonValue): void => {
+    if (Array.isArray(current)) {
+      arrays.push({ array: current, size: JSON.stringify(current).length });
+      for (const item of current) visit(item);
+      return;
+    }
+    if (current && typeof current === "object") {
+      for (const item of Object.values(current as JsonObject)) visit(item);
+    }
+  };
+  visit(value);
+  return arrays;
+}
+
+function truncateText(value: string, keep: number): string {
+  if (value.length <= keep) return value;
+  const marker = `…[已截断，原长 ${value.length} 字符；请缩小参数或分段读取]…`;
+  const target = Math.max(marker.length + 20, keep - marker.length);
+  const head = Math.floor(target * 0.65);
+  const tail = Math.max(0, target - head);
+  return `${value.slice(0, head)}${marker}${tail ? value.slice(-tail) : ""}`;
+}
+
+function stringSlots(value: JsonValue): Array<{ value: string; set(next: string): void }> {
+  const slots: Array<{ value: string; set(next: string): void }> = [];
+  const visit = (current: JsonValue, assign: (next: JsonValue) => void): void => {
+    if (typeof current === "string") {
+      let stored = current;
+      slots.push({
+        get value() {
+          return stored;
+        },
+        set(next: string) {
+          stored = next;
+          assign(next);
+        },
+      });
+      return;
+    }
+    if (Array.isArray(current)) {
+      for (let index = 0; index < current.length; index += 1) {
+        visit(current[index]!, (next) => {
+          current[index] = next;
+        });
+      }
+      return;
+    }
+    if (current && typeof current === "object") {
+      const record = current as JsonObject;
+      for (const key of Object.keys(record)) {
+        visit(record[key]!, (next) => {
+          record[key] = next;
+        });
+      }
+    }
+  };
+  visit(value, () => undefined);
+  return slots;
+}
+
+function shrinkMessageGroup(
+  group: ChatMessage[],
+  maxTokens: number,
+  options: { allowSystem?: boolean } = {},
+): ChatMessage[] {
+  const cloned = structuredClone(group);
+  for (let iteration = 0; iteration < 32; iteration += 1) {
+    const tokens = estimateTokens(JSON.stringify(cloned));
+    if (tokens <= maxTokens) break;
+    const fields: Array<{ length: number; shrink(ratio: number): void }> = [];
+    for (const message of cloned) {
+      if (message.role === "system" && !options.allowSystem) continue;
+      if (typeof message.content === "string" && message.content.length >= 60) {
+        fields.push({
+          length: message.content.length,
+          shrink(ratio) {
+            const original = message.content as string;
+            const keep = Math.max(50, Math.floor(original.length * ratio));
+            const head = Math.floor(keep * 0.6);
+            const tail = Math.max(0, keep - head);
+            message.content = `${original.slice(0, head)}\n…[已截断，共 ${original.length} 字符]…\n${
+              tail ? original.slice(-tail) : ""
+            }`;
+          },
+        });
+      }
+      if (message.role === "assistant") {
+        for (const call of message.toolCalls ?? []) {
+          if (call.arguments.length < 60) continue;
+          fields.push({
+            length: call.arguments.length,
+            shrink(ratio) {
+              const original = call.arguments;
+              const keep = Math.max(50, Math.floor(original.length * ratio));
+              const head = Math.floor(keep * 0.6);
+              const tail = Math.max(0, keep - head);
+              call.arguments = `${original.slice(0, head)}…[已截断，共 ${original.length} 字符]…${
+                tail ? original.slice(-tail) : ""
+              }`;
+            },
+          });
+        }
+      }
+    }
+    if (!fields.length) break;
+    fields.sort((left, right) => right.length - left.length);
+    const ratio = Math.max(0.08, Math.min(0.75, maxTokens / Math.max(1, tokens)));
+    fields[0]!.shrink(ratio);
   }
   return cloned;
 }

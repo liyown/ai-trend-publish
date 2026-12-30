@@ -50,6 +50,13 @@
       "when": 1798195021127,
       "tag": "0006_strange_iron_monger",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1798630864124,
+      "tag": "0007_clear_lord_tyger",
+      "breakpoints": true
     }
   ]
 }

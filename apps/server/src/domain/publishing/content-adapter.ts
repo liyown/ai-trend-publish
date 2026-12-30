@@ -126,6 +126,7 @@ export async function adaptContentForWritingStyle(
       article: { source, assetRequests: [] },
       evidence: input.contentPackage.evidence,
       materials: materialsForValidation,
+      identity: input.contentPackage.identity,
     });
     const failures = compilation.diagnostics.filter(
       (diagnostic) =>

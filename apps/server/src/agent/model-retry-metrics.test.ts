@@ -73,6 +73,22 @@ test("model retry counts retryable failures and retries separately from fatal fa
   expect(fatal.counterValue(METRIC_NAMES.ModelRetries)).toBe(0);
 });
 
+test("model retry records cached input tokens separately from total input", async () => {
+  const metrics = new MetricsRegistry();
+  const model: ChatClient = {
+    async complete() {
+      return {
+        content: "ok",
+        usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110, cachedInputTokens: 70 },
+      };
+    },
+  };
+  await completeWithRetry(model, { messages: [] }, {}, { baseDelayMs: 0, metrics });
+  expect(metrics.counterValue(METRIC_NAMES.ModelTokens, { direction: "input" })).toBe(100);
+  expect(metrics.counterValue(METRIC_NAMES.ModelTokens, { direction: "cached_input" })).toBe(70);
+  expect(metrics.counterValue(METRIC_NAMES.ModelTokens, { direction: "output" })).toBe(10);
+});
+
 test("model retry records total tokens when only total usage is provided", async () => {
   const metrics = new MetricsRegistry();
   const model: ChatClient = {

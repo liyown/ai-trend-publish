@@ -13,6 +13,7 @@
     "---开发者与架构---",
     "architecture",
     "connectors",
-    "api/rest-api"
+    "api/rest-api",
+    "api/mcp"
   ]
 }

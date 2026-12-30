@@ -4,6 +4,7 @@ import { ConnectorError, ConnectorOutcome } from "../errors.ts";
 import {
   HttpResponse,
   HttpStreamResponse,
+  httpStatusError,
   type HttpRequest,
   type HttpTransport,
   type OperationEndEvent,
@@ -137,6 +138,79 @@ test("OpenAI-compatible chat maps domain input and sends exactly one request", a
     messages: [{ role: "user", content: "hello" }],
     temperature: 0.3,
     metadata: { source: "dashboard" },
+  });
+});
+
+test("OpenAI-compatible chat preserves provider cached prompt token counts", async () => {
+  const transport = new RecordingTransport({
+    choices: [{ message: { content: "ok" } }],
+    usage: {
+      prompt_tokens: 100,
+      completion_tokens: 10,
+      total_tokens: 110,
+      prompt_tokens_details: { cached_tokens: 64 },
+    },
+  });
+  const clients = createStandaloneConnectorClients(openAICompatibleConnector, {
+    id: "ai-cached-usage",
+    settings: { baseUrl: "https://models.example/v1", model: "default-model" },
+    credentials: { apiKey: "secret" },
+    transport,
+  });
+
+  const output = await clients.chat!.complete({ messages: [{ role: "user", content: "hello" }] });
+  deepStrictEqual(output.usage, {
+    inputTokens: 100,
+    outputTokens: 10,
+    totalTokens: 110,
+    cachedInputTokens: 64,
+  });
+});
+
+test("OpenAI-compatible chat maps DeepSeek-style prompt cache hits", async () => {
+  const transport = new RecordingTransport({
+    choices: [{ message: { content: "ok" } }],
+    usage: {
+      prompt_tokens: 80,
+      completion_tokens: 5,
+      total_tokens: 85,
+      prompt_cache_hit_tokens: 48,
+    },
+  });
+  const clients = createStandaloneConnectorClients(openAICompatibleConnector, {
+    id: "ai-deepseek-usage",
+    settings: { baseUrl: "https://models.example/v1", model: "deepseek-chat" },
+    credentials: { apiKey: "secret" },
+    transport,
+  });
+
+  const output = await clients.chat!.complete({ messages: [{ role: "user", content: "hello" }] });
+  equal(output.usage?.cachedInputTokens, 48);
+});
+
+test("Gemini chat preserves cached content token counts", async () => {
+  const transport = new RecordingTransport({
+    candidates: [{ content: { role: "model", parts: [{ text: "ok" }] }, finishReason: "STOP" }],
+    usageMetadata: {
+      promptTokenCount: 30,
+      candidatesTokenCount: 4,
+      totalTokenCount: 34,
+      cachedContentTokenCount: 12,
+    },
+  });
+  const clients = createStandaloneConnectorClients(geminiConnector, {
+    id: "gemini-cached-usage",
+    settings: { apiHost: "https://generativelanguage.googleapis.com", model: "gemini-2.5-flash" },
+    credentials: { apiKey: "secret" },
+    transport,
+  });
+
+  const output = await clients.chat!.complete({ messages: [{ role: "user", content: "hello" }] });
+  deepStrictEqual(output.usage, {
+    inputTokens: 30,
+    outputTokens: 4,
+    totalTokens: 34,
+    cachedInputTokens: 12,
   });
 });
 
@@ -346,6 +420,89 @@ test("OpenAI-compatible chat accepts an explicit finish reason without DONE", as
     operationEnds.map(({ success, errorKind }) => ({ success, errorKind })),
     [{ success: true, errorKind: undefined }],
   );
+});
+
+test("OpenAI-compatible streaming keeps usage chunks sent after finish_reason", async () => {
+  const transport = new StreamingTransport([
+    'data: {"model":"stream-model","choices":[{"delta":{"content":"hi"}}]}\n\n',
+    'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+    'data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12,"prompt_tokens_details":{"cached_tokens":4}}}\n\n',
+    "data: [DONE]\n\n",
+  ]);
+  const clients = createStandaloneConnectorClients(openAICompatibleConnector, {
+    id: "ai-stream-usage",
+    settings: { baseUrl: "https://models.example/v1", model: "default-model" },
+    credentials: { apiKey: "secret" },
+    transport,
+  });
+  const output = await clients.chat!.complete(
+    { messages: [{ role: "user", content: "hello" }] },
+    { onEvent() {} },
+  );
+  equal(output.content, "hi");
+  equal(output.finishReason, "stop");
+  deepStrictEqual(output.usage, {
+    inputTokens: 10,
+    outputTokens: 2,
+    totalTokens: 12,
+    cachedInputTokens: 4,
+  });
+  const body = JSON.parse(transport.requests[0]!.body as string);
+  deepStrictEqual(body.stream_options, { include_usage: true });
+});
+
+test("OpenAI-compatible streaming retries without stream_options when a provider rejects it", async () => {
+  const requests: HttpRequest[] = [];
+  let attempts = 0;
+  const transport: HttpTransport = {
+    async send() {
+      throw new Error("buffered not expected");
+    },
+    stream(request) {
+      requests.push(request);
+      attempts += 1;
+      if (attempts === 1) {
+        return Promise.reject(
+          new ConnectorError({
+            kind: "invalid_request",
+            statusCode: 400,
+            message: "unknown parameter: stream_options",
+          }),
+        );
+      }
+      const payload = [
+        'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+        "data: [DONE]\n\n",
+      ].join("");
+      return Promise.resolve(
+        new HttpStreamResponse(
+          200,
+          new Headers({ "content-type": "text/event-stream" }),
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode(payload));
+              controller.close();
+            },
+          }),
+        ),
+      );
+    },
+  };
+  const clients = createStandaloneConnectorClients(openAICompatibleConnector, {
+    id: "ai-stream-no-options",
+    settings: { baseUrl: "https://models.example/v1", model: "default-model" },
+    credentials: { apiKey: "secret" },
+    transport,
+  });
+  const output = await clients.chat!.complete(
+    { messages: [{ role: "user", content: "hello" }] },
+    { onEvent() {} },
+  );
+  equal(output.content, "ok");
+  equal(attempts, 2);
+  equal("stream_options" in JSON.parse(requests[0]!.body as string), true);
+  equal("stream_options" in JSON.parse(requests[1]!.body as string), false);
 });
 
 test("OpenAI-compatible chat exposes a streaming length finish reason", async () => {
@@ -733,6 +890,128 @@ test("Weixin direct connector refreshes an expired token once and does not fabri
   equal(new URL(transport.requests[3]!.url).searchParams.get("access_token"), "fresh-token");
 });
 
+test("Weixin direct connector reads back drafts and sends newspic image-message payloads", async () => {
+  const transport = new QueueRecordingTransport([
+    { access_token: "token", expires_in: 7200 },
+    { media_id: "draft-1", news_item: [{ title: "草稿标题" }] },
+    { media_id: "newspic-draft" },
+  ]);
+  const clients = createStandaloneConnectorClients(weixinOfficialAccountConnector, {
+    id: "weixin-newspic",
+    settings: { author: "编辑部" },
+    credentials: { appId: "wx-app", appSecret: "wx-secret" },
+    transport,
+  });
+
+  const readback = await clients.weixin!.getDraft!("draft-1");
+  equal(readback.titles[0], "草稿标题");
+  equal(new URL(transport.requests[1]!.url).pathname, "/cgi-bin/draft/get");
+  equal(transport.requests[1]!.method, "POST");
+  deepStrictEqual(JSON.parse(transport.requests[1]!.body as string), { media_id: "draft-1" });
+
+  const draft = await clients.weixin!.createNewspicDraft!({
+    title: "短标题",
+    content: "纯文本正文",
+    imageMediaIds: ["media-1", "media-2"],
+  });
+  equal(draft.mediaId, "newspic-draft");
+  equal(new URL(transport.requests[2]!.url).pathname, "/cgi-bin/draft/add");
+  deepStrictEqual(JSON.parse(transport.requests[2]!.body as string), {
+    articles: [
+      {
+        article_type: "newspic",
+        title: "短标题",
+        author: "编辑部",
+        content: "纯文本正文",
+        need_open_comment: 0,
+        only_fans_can_comment: 0,
+        image_info: {
+          image_list: [{ image_media_id: "media-1" }, { image_media_id: "media-2" }],
+        },
+      },
+    ],
+  });
+
+  await rejects(
+    () =>
+      clients.weixin!.createNewspicDraft!({
+        title: "标题",
+        content: "正文",
+        imageMediaIds: [],
+      }),
+    /1-20 张永久素材图片/,
+  );
+});
+
+test("Weixin direct connector treats malformed side-effect responses as unknown", async () => {
+  const encoder = new TextEncoder();
+  const json = (value: unknown) => encoder.encode(JSON.stringify(value));
+  const rawTransport = (responses: Uint8Array[]): HttpTransport => ({
+    async send() {
+      const bytes = responses.shift() ?? new Uint8Array();
+      return new HttpResponse(200, new Headers({ "content-type": "application/json" }), bytes);
+    },
+  });
+  const token = json({ access_token: "token", expires_in: 7200 });
+  const assets = {
+    bytes: encoder.encode("cover"),
+    mimeType: "image/jpeg",
+    filename: "cover.jpg",
+  };
+
+  const emptyCover = createStandaloneConnectorClients(weixinOfficialAccountConnector, {
+    id: "weixin-empty-cover",
+    settings: {},
+    credentials: { appId: "wx-app", appSecret: "wx-secret" },
+    transport: rawTransport([token, encoder.encode("")]),
+  });
+  await rejects(
+    () => emptyCover.weixin!.uploadCover(assets),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      equal((error as ConnectorError).outcome, ConnectorOutcome.Unknown);
+      equal((error as ConnectorError).kind, "invalid_response");
+      return true;
+    },
+  );
+
+  const htmlDraft = createStandaloneConnectorClients(weixinOfficialAccountConnector, {
+    id: "weixin-html-draft",
+    settings: {},
+    credentials: { appId: "wx-app", appSecret: "wx-secret" },
+    transport: rawTransport([token, encoder.encode("<html>bad gateway</html>")]),
+  });
+  await rejects(
+    () =>
+      htmlDraft.weixin!.createNewspicDraft!({
+        title: "短标题",
+        content: "正文",
+        imageMediaIds: ["media-1"],
+      }),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      equal((error as ConnectorError).outcome, ConnectorOutcome.Unknown);
+      return true;
+    },
+  );
+
+  const readOnly = createStandaloneConnectorClients(weixinOfficialAccountConnector, {
+    id: "weixin-bad-readback",
+    settings: {},
+    credentials: { appId: "wx-app", appSecret: "wx-secret" },
+    transport: rawTransport([token, encoder.encode("<html>bad gateway</html>")]),
+  });
+  await rejects(
+    () => readOnly.weixin!.getDraft!("draft-1"),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      equal((error as ConnectorError).outcome, ConnectorOutcome.Known);
+      equal((error as ConnectorError).kind, "invalid_response");
+      return true;
+    },
+  );
+});
+
 test("Weixin Relay confirms the exact cover bytes before accepting an upload", async () => {
   const bytes = new TextEncoder().encode("generated-cover");
   const checksum = await sha256(bytes);
@@ -754,6 +1033,198 @@ test("Weixin Relay confirms the exact cover bytes before accepting an upload", a
   const body = JSON.parse(transport.requests[0]!.body as string);
   equal(body.payload.checksum, checksum);
   equal(body.payload.imageBufferBase64, btoa("generated-cover"));
+});
+
+test("Weixin Relay preserves known and unknown outcomes across structured HTTP errors", async () => {
+  const encoder = new TextEncoder();
+  const failing = (status: number, body: unknown): HttpTransport => ({
+    async send(request) {
+      const response = new HttpResponse(
+        status,
+        new Headers({ "content-type": "application/json" }),
+        encoder.encode(JSON.stringify(body)),
+      );
+      throw httpStatusError({ url: request.url, method: request.method }, response);
+    },
+  });
+  const draft = {
+    title: "标题",
+    digest: "摘要",
+    contentHtml: "<p>正文</p>",
+    coverMediaId: "cover",
+  };
+
+  const known = createStandaloneConnectorClients(weixinRelayConnector, {
+    id: "weixin-relay-known",
+    settings: { relayUrl: "https://relay.example.com" },
+    credentials: { relayToken: "relay-secret", appId: "wx-app", appSecret: "wx-secret" },
+    transport: failing(422, {
+      success: false,
+      error: "微信 API 错误 48001: api unauthorized",
+      kind: "permission",
+      providerCode: "48001",
+      outcome: "known",
+    }),
+  });
+  await rejects(
+    () => known.weixin!.createDraft(draft),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      const connectorError = error as ConnectorError;
+      equal(connectorError.outcome, ConnectorOutcome.Known);
+      equal(connectorError.kind, "permission");
+      equal(connectorError.providerCode, "48001");
+      equal(connectorError.message, "微信 API 错误 48001: api unauthorized");
+      return true;
+    },
+  );
+
+  const unknown = createStandaloneConnectorClients(weixinRelayConnector, {
+    id: "weixin-relay-unknown",
+    settings: { relayUrl: "https://relay.example.com" },
+    credentials: { relayToken: "relay-secret", appId: "wx-app", appSecret: "wx-secret" },
+    transport: failing(502, {
+      success: false,
+      error: "微信 API 错误 -1: system busy",
+      kind: "provider",
+      providerCode: "-1",
+      outcome: "unknown",
+    }),
+  });
+  await rejects(
+    () => unknown.weixin!.createDraft(draft),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      const connectorError = error as ConnectorError;
+      equal(connectorError.outcome, ConnectorOutcome.Unknown);
+      equal(connectorError.providerCode, "-1");
+      equal(connectorError.message, "微信 API 错误 -1: system busy");
+      return true;
+    },
+  );
+
+  // Old relays answered provider errors with unstructured HTTP 500; keep them Unknown.
+  const legacy = createStandaloneConnectorClients(weixinRelayConnector, {
+    id: "weixin-relay-legacy-500",
+    settings: { relayUrl: "https://relay.example.com" },
+    credentials: { relayToken: "relay-secret", appId: "wx-app", appSecret: "wx-secret" },
+    transport: failing(500, { success: false, error: "boom" }),
+  });
+  await rejects(
+    () => legacy.weixin!.createDraft(draft),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      const connectorError = error as ConnectorError;
+      equal(connectorError.outcome, ConnectorOutcome.Unknown);
+      equal(connectorError.message, "boom");
+      return true;
+    },
+  );
+});
+
+test("Weixin Relay accepts protocol v2/v3 and rejects older relays", async () => {
+  const accepted = [
+    { result: "ok", protocolVersion: 2 },
+    { result: "ok", protocolVersion: 3 },
+  ];
+  for (const [index, data] of accepted.entries()) {
+    const clients = createStandaloneConnectorClients(weixinRelayConnector, {
+      id: `weixin-relay-version-${index}`,
+      settings: { relayUrl: "https://relay.example.com" },
+      credentials: { relayToken: "relay-secret", appId: "wx-app", appSecret: "wx-secret" },
+      transport: new RecordingTransport({ success: true, data }),
+    });
+    equal(await clients.weixin!.check(), "连接成功，微信 Relay 可用");
+  }
+  const stale = createStandaloneConnectorClients(weixinRelayConnector, {
+    id: "weixin-relay-version-stale",
+    settings: { relayUrl: "https://relay.example.com" },
+    credentials: { relayToken: "relay-secret", appId: "wx-app", appSecret: "wx-secret" },
+    transport: new RecordingTransport({
+      success: true,
+      data: { result: "ok", protocolVersion: 1 },
+    }),
+  });
+  await rejects(() => stale.weixin!.check(), /Relay 版本过旧/);
+});
+
+test("Weixin Relay creates newspic drafts with exact image receipt and reads drafts back", async () => {
+  const transport = new QueueRecordingTransport([
+    {
+      success: true,
+      data: { mediaId: "newspic-draft", imageMediaIds: ["media-1", "media-2"] },
+    },
+    {
+      success: true,
+      data: { mediaId: "draft-1", titles: ["草稿标题"], items: [{ title: "草稿标题" }] },
+    },
+  ]);
+  const clients = createStandaloneConnectorClients(weixinRelayConnector, {
+    id: "weixin-relay-newspic",
+    settings: { relayUrl: "https://relay.example.com" },
+    credentials: { relayToken: "relay-secret", appId: "wx-app", appSecret: "wx-secret" },
+    transport,
+  });
+
+  const draft = await clients.weixin!.createNewspicDraft!({
+    title: "短标题",
+    content: "纯文本正文",
+    imageMediaIds: ["media-1", "media-2"],
+  });
+  equal(draft.mediaId, "newspic-draft");
+  equal(new URL(transport.requests[0]!.url).pathname, "/api/weixin/publish-newspic");
+  const body = JSON.parse(transport.requests[0]!.body as string);
+  deepStrictEqual(body.payload, {
+    title: "短标题",
+    content: "纯文本正文",
+    imageMediaIds: ["media-1", "media-2"],
+  });
+
+  const readback = await clients.weixin!.getDraft!("draft-1");
+  equal(readback.titles[0], "草稿标题");
+  equal(new URL(transport.requests[1]!.url).pathname, "/api/weixin/draft");
+  deepStrictEqual(JSON.parse(transport.requests[1]!.body as string).payload, {
+    mediaId: "draft-1",
+  });
+});
+
+test("Weixin Relay rejects newspic uploads without an exact image receipt", async () => {
+  const clients = createStandaloneConnectorClients(weixinRelayConnector, {
+    id: "weixin-relay-newspic-mismatch",
+    settings: { relayUrl: "https://relay.example.com" },
+    credentials: { relayToken: "relay-secret", appId: "wx-app", appSecret: "wx-secret" },
+    transport: new RecordingTransport({
+      success: true,
+      data: { mediaId: "newspic-draft", imageMediaIds: ["media-1"] },
+    }),
+  });
+  await rejects(
+    () =>
+      clients.weixin!.createNewspicDraft!({
+        title: "短标题",
+        content: "正文",
+        imageMediaIds: ["media-1", "media-2"],
+      }),
+    /未确认草稿使用了本次上传的图片素材/,
+  );
+});
+
+test("Weixin Relay maps a missing newspic route to an actionable upgrade error", async () => {
+  const clients = createStandaloneConnectorClients(weixinRelayConnector, {
+    id: "weixin-relay-old",
+    settings: { relayUrl: "https://relay.example.com" },
+    credentials: { relayToken: "relay-secret", appId: "wx-app", appSecret: "wx-secret" },
+    transport: new RecordingTransport({ success: false, error: "Not Found" }),
+  });
+  await rejects(
+    () =>
+      clients.weixin!.createNewspicDraft!({
+        title: "短标题",
+        content: "正文",
+        imageMediaIds: ["media-1"],
+      }),
+    /Relay 版本过旧，不支持图片消息（newspic）草稿/,
+  );
 });
 
 test("Weixin Relay connection check rejects a stale protocol", async () => {

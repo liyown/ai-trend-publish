@@ -8,6 +8,7 @@ import type {
   ContentPlan,
   KnowledgeBase,
   KnowledgeDocument,
+  PublicationSchedule,
   Source,
   StoredContentPackage,
   StoredPublication,
@@ -25,6 +26,7 @@ import {
   identities,
   knowledgeBases,
   knowledgeDocuments,
+  publicationSchedules,
   publications,
   reviewRequests,
   sources,
@@ -220,6 +222,30 @@ export function toPublication(row: typeof publications.$inferSelect): StoredPubl
     jobId: row.jobId,
     packageId: row.packageId,
     batch: row.batch,
+    revision: row.revision,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  });
+}
+
+export function toPublicationSchedule(
+  row: typeof publicationSchedules.$inferSelect,
+): PublicationSchedule {
+  return structuredClone({
+    id: row.id,
+    name: row.name,
+    packageId: row.packageId,
+    ...(row.packageTitle ? { packageTitle: row.packageTitle } : {}),
+    destinations: row.destinations,
+    scheduledFor: row.scheduledFor,
+    status: row.status,
+    requireApproval: row.requireApproval,
+    ...(row.note ? { note: row.note } : {}),
+    ...(row.decision ? { decision: row.decision } : {}),
+    ...(row.dispatchedAt ? { dispatchedAt: row.dispatchedAt } : {}),
+    ...(row.runId ? { runId: row.runId } : {}),
+    ...(row.jobId ? { jobId: row.jobId } : {}),
+    ...(row.error ? { error: row.error } : {}),
     revision: row.revision,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

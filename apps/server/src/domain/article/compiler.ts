@@ -16,6 +16,7 @@ import type {
   AssetRequest,
   ContentAsset,
   ContentDiagnostic,
+  ContentIdentitySnapshot,
   EvidenceUnit,
   MaterialSnapshot,
   WorkingArticle,
@@ -26,6 +27,7 @@ import {
   selectPublishableEvidence,
 } from "./evidence.ts";
 import { blockNodes, containsRawHtml, normalizeMarkdownTypography } from "./compiler-markdown.ts";
+import { complianceDiagnostics } from "./compliance.ts";
 
 export interface ArticleInspection {
   view: ArticleView;
@@ -48,6 +50,8 @@ export interface CompileArticleInput {
   evidence: EvidenceUnit[];
   materials: MaterialSnapshot[];
   resolutions?: AssetResolution[];
+  /** Optional content identity used for deterministic compliance checks (forbidden topics). */
+  identity?: ContentIdentitySnapshot;
 }
 
 /** Converts model-friendly annotated Markdown into the system document IR. */
@@ -57,6 +61,15 @@ export class ArticleCompiler {
   async inspect(input: Omit<CompileArticleInput, "resolutions">): Promise<ArticleInspection> {
     const sourceHash = await fingerprint(input.article.source);
     const diagnostics = baselineDiagnostics(input, sourceHash);
+    diagnostics.push(
+      ...complianceDiagnostics({
+        sourceHash,
+        title: input.article.source.title,
+        digest: input.article.source.digest,
+        bodyMarkdown: input.article.source.bodyMarkdown,
+        ...(input.identity ? { identity: input.identity } : {}),
+      }),
+    );
     let root: ArticleRootNode<ArticleAssetRequestNode> = {
       id: "node:root",
       type: "root",

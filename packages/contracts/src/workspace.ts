@@ -24,6 +24,7 @@ export const WorkspaceKind = {
   ContentPackage: "content-package",
   ReviewRequest: "review-request",
   Publication: "publication",
+  PublicationSchedule: "publication-schedule",
   ChannelTemplate: "channel-template",
   ChannelTemplateBuild: "channel-template-build",
   WritingStyle: "writing-style",
@@ -481,6 +482,41 @@ export interface StoredPublication extends WorkspaceEntity {
   batch: PublicationBatchResult;
 }
 
+export const PublicationScheduleStatus = {
+  PendingApproval: "pending_approval",
+  Scheduled: "scheduled",
+  Dispatching: "dispatching",
+  Dispatched: "dispatched",
+  Rejected: "rejected",
+  Cancelled: "cancelled",
+  Failed: "failed",
+} as const;
+export type PublicationScheduleStatus = ValueOf<typeof PublicationScheduleStatus>;
+
+export interface PublicationScheduleDecision {
+  outcome: "approved" | "rejected";
+  decidedAt: string;
+  comment?: string;
+}
+
+/** A one-off scheduled publication of a frozen content package, optionally gated by approval. */
+export interface PublicationSchedule extends WorkspaceEntity {
+  name: string;
+  packageId: string;
+  packageTitle?: string;
+  destinations: PublicationDestinationSelection[];
+  /** ISO timestamp at which an approved schedule should start publishing. */
+  scheduledFor: string;
+  status: PublicationScheduleStatus;
+  requireApproval: boolean;
+  note?: string;
+  decision?: PublicationScheduleDecision;
+  dispatchedAt?: string;
+  runId?: string;
+  jobId?: string;
+  error?: string;
+}
+
 /** Persisted workspace documents before HTTP-only runtime catalogs are attached. */
 export interface WorkspaceDataSnapshot {
   automations: Automation[];
@@ -492,6 +528,7 @@ export interface WorkspaceDataSnapshot {
   contentPackages: StoredContentPackage[];
   reviewRequests: StoredReviewRequest[];
   publications: StoredPublication[];
+  publicationSchedules: PublicationSchedule[];
   channelTemplates: ChannelPublicationTemplate[];
   channelTemplateBuilds: ChannelTemplateBuildRecord[];
   writingStyles: WritingStyle[];

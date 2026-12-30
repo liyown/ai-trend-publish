@@ -72,6 +72,26 @@ test("weixin preparation agent exposes only mode-specific tools", () => {
   ]);
 });
 
+test("weixin adapter preflight surfaces missing publish permission before preparing", async () => {
+  const adapter = adapterWithClient({
+    ...client({ cover: 0, content: 0, draft: 0 }),
+    async checkPublishPermission() {
+      throw new ConnectorError({
+        kind: "permission",
+        message:
+          "微信 API 错误 48001: api unauthorized（校验公众号接口权限失败：当前公众号没有该接口权限）",
+        providerCode: "48001",
+      });
+    },
+  });
+
+  await expect(
+    adapter.preflight(publicationDestination(), channelAccount(), {
+      signal: new AbortController().signal,
+    }),
+  ).rejects.toThrow(/微信公众号发布前检查失败.*48001/);
+});
+
 test("weixin adapter checkpoints uploads and draft creation independently", async () => {
   const calls = { cover: 0, content: 0, draft: 0 };
   const adapter = adapterWithClient(client(calls));
@@ -113,12 +133,20 @@ test.each(["direct", "relay"] as const)(
     let coverUploads = 0;
     let bodyUploads = 0;
     let drafts = 0;
+    let permissionChecks = 0;
 
     const transport: HttpTransport = {
       async send(request) {
         const path = new URL(request.url).pathname;
         if (path === "/cgi-bin/token") {
           return jsonResponse({ access_token: "mock-token", expires_in: 7200 });
+        }
+        if (path === "/cgi-bin/material/get_materialcount") {
+          permissionChecks += 1;
+          return jsonResponse({ image_count: 0, news_count: 0, voice_count: 0, video_count: 0 });
+        }
+        if (path === "/api/weixin/validate-ip") {
+          return jsonResponse({ success: true, data: { result: "ok", protocolVersion: 2 } });
         }
         if (path === "/cgi-bin/draft/add" || path === "/api/weixin/publish") {
           drafts += 1;
@@ -298,6 +326,7 @@ test.each(["direct", "relay"] as const)(
       bodyUploads: 1,
       imageCalls: 1,
     });
+    if (mode === "direct") expect(permissionChecks).toBeGreaterThan(0);
     const original = await objects.get(`assets/${coverChecksum}.webp`);
     expect(original?.contentType).toBe("image/webp");
     expect(await computeContentAssetChecksum(original!.body)).toBe(coverChecksum);

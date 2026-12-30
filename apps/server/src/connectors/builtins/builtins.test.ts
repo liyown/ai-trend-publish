@@ -584,6 +584,7 @@ test("Weixin direct connector routes every API operation through its account HTT
   const directTransport = new RecordingTransport({ unexpected: true });
   const proxyTransport = new QueueRecordingTransport([
     { access_token: "token", expires_in: 7200 },
+    { image_count: 0, news_count: 0, voice_count: 0, video_count: 0 },
     { media_id: "cover-media" },
     { url: "https://mmbiz.qpic.cn/content.jpg" },
     { media_id: "draft-media", article_id: "article-id" },
@@ -624,11 +625,12 @@ test("Weixin direct connector routes every API operation through its account HTT
 
   deepStrictEqual(proxyUrls, ["http://proxy-user:proxy-secret@proxy.example.com:8080"]);
   equal(directTransport.requests.length, 0);
-  equal(proxyTransport.requests.length, 4);
+  equal(proxyTransport.requests.length, 5);
   equal(new URL(proxyTransport.requests[0]!.url).pathname, "/cgi-bin/token");
-  equal(new URL(proxyTransport.requests[1]!.url).pathname, "/cgi-bin/material/add_material");
-  equal(new URL(proxyTransport.requests[2]!.url).pathname, "/cgi-bin/media/uploadimg");
-  equal(new URL(proxyTransport.requests[3]!.url).pathname, "/cgi-bin/draft/add");
+  equal(new URL(proxyTransport.requests[1]!.url).pathname, "/cgi-bin/material/get_materialcount");
+  equal(new URL(proxyTransport.requests[2]!.url).pathname, "/cgi-bin/material/add_material");
+  equal(new URL(proxyTransport.requests[3]!.url).pathname, "/cgi-bin/media/uploadimg");
+  equal(new URL(proxyTransport.requests[4]!.url).pathname, "/cgi-bin/draft/add");
 });
 
 test("Weixin direct connector remains direct when no HTTP proxy is configured", async () => {
@@ -644,7 +646,70 @@ test("Weixin direct connector remains direct when no HTTP proxy is configured", 
   });
 
   await clients.weixin!.check();
-  equal(transport.requests.length, 1);
+  equal(transport.requests.length, 2);
+  equal(new URL(transport.requests[1]!.url).pathname, "/cgi-bin/material/get_materialcount");
+});
+
+test("Weixin direct connector connection check surfaces missing API permission as an actionable error", async () => {
+  const transport = new QueueRecordingTransport([
+    { access_token: "token", expires_in: 7200 },
+    { errcode: 48001, errmsg: "api unauthorized rid: test-rid" },
+  ]);
+  const clients = createStandaloneConnectorClients(weixinOfficialAccountConnector, {
+    id: "weixin-no-permission",
+    settings: {},
+    credentials: { appId: "wx-app", appSecret: "wx-secret" },
+    transport,
+  });
+
+  await rejects(
+    () => clients.weixin!.check(),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      const connectorError = error as ConnectorError;
+      equal(connectorError.kind, "permission");
+      equal(connectorError.providerCode, "48001");
+      equal(connectorError.message.includes("校验公众号接口权限失败"), true);
+      equal(connectorError.message.includes("微信认证"), true);
+      equal(connectorError.message.includes("素材管理"), true);
+      return true;
+    },
+  );
+  // 48001 不是令牌问题：只请求 token + 权限探测，不触发无意义的令牌刷新重试。
+  equal(transport.requests.length, 2);
+});
+
+test("Weixin direct connector cover upload explains 48001 as an account permission problem", async () => {
+  const transport = new QueueRecordingTransport([
+    { access_token: "token", expires_in: 7200 },
+    { errcode: 48001, errmsg: "api unauthorized rid: test-rid" },
+  ]);
+  const clients = createStandaloneConnectorClients(weixinOfficialAccountConnector, {
+    id: "weixin-upload-no-permission",
+    settings: {},
+    credentials: { appId: "wx-app", appSecret: "wx-secret" },
+    transport,
+  });
+
+  await rejects(
+    () =>
+      clients.weixin!.uploadCover({
+        bytes: new TextEncoder().encode("cover"),
+        mimeType: "image/jpeg",
+        filename: "cover.jpg",
+      }),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      const connectorError = error as ConnectorError;
+      equal(connectorError.kind, "permission");
+      equal(connectorError.kind === "authentication", false);
+      equal(connectorError.message.includes("上传封面素材失败"), true);
+      equal(connectorError.message.includes("48001"), true);
+      equal(connectorError.message.includes("接口权限"), true);
+      return true;
+    },
+  );
+  equal(transport.requests.length, 2);
 });
 
 test("Weixin direct connector treats a busy (-1) draft response as an unknown side effect", async () => {

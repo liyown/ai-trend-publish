@@ -41,7 +41,7 @@ jobs:
       platform_channel: ${{ steps.channel.outputs.platform_channel }}
       npm_dist_tag: ${{ steps.channel.outputs.npm_dist_tag }}
     steps:
-      - uses: googleapis/release-please-action@v4
+      - uses: googleapis/release-please-action@v5
         id: release
         with:
           config-file: release-please-config.json

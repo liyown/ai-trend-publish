@@ -97,6 +97,10 @@ export class ReactAgentFinalizationError extends Error {
 const DEFAULT_CONTEXT_WINDOW_TARGET_TOKENS = 64_000;
 const MIN_CONTEXT_WINDOW_TARGET_TOKENS = 4_000;
 const CONTEXT_WINDOW_UTILIZATION = 0.75;
+/** Hard cap for a single tool observation sent back into the model context. Durable output is untouched. */
+const MAX_OBSERVATION_CHARS = 24_000;
+const OMITTED_TOOL_DIGEST_MAX_ENTRIES = 12;
+const OMITTED_TOOL_ARGUMENT_PREVIEW_CHARS = 160;
 
 /** A durable native-tool-calling loop. It stores public actions and observations, never hidden reasoning. */
 export class ReactAgent {
@@ -515,7 +519,11 @@ function contextWindowTargetTokens(contextWindowTokens: number | undefined): num
 }
 
 function toolObservation(call: ChatToolCall, value: JsonValue): ChatMessage {
-  return { role: "tool", toolCallId: call.id, content: JSON.stringify(value) };
+  return {
+    role: "tool",
+    toolCallId: call.id,
+    content: JSON.stringify(limitObservationValue(value, MAX_OBSERVATION_CHARS)),
+  };
 }
 
 function terminalFailureObservation(
@@ -591,27 +599,121 @@ function fitContext(
   }
   const selected: ChatMessage[][] = [];
   let usedTokens = 0;
-  for (const group of [...groups].reverse()) {
+  let selectedStart = groups.length;
+  for (let index = groups.length - 1; index >= 0; index -= 1) {
+    const group = groups[index]!;
     const size = estimateTokens(JSON.stringify(group));
     if (usedTokens + size <= availableTokens) {
       selected.unshift(group);
+      selectedStart = index;
       usedTokens += size;
       continue;
     }
     if (!selected.length) {
       const shrunk = shrinkMessageGroup(group, availableTokens);
       selected.unshift(shrunk);
+      selectedStart = index;
     }
     break;
   }
+  const omittedGroups = groups.slice(0, selectedStart);
   return [
     ...structuredClone(fixed),
     {
       role: "user",
-      content: "较早的公开 Agent turn 已因上下文长度限制省略；请使用保留的最近 observation 继续。",
+      content: omittedContextNotice(omittedGroups),
     },
     ...structuredClone(selected.flat()),
   ];
+}
+
+/**
+ * Keeps a compact, recoverable index of dropped turns so long sessions can tell which calls were
+ * already made (and with what material IDs / queries) instead of blindly repeating them.
+ */
+function omittedContextNotice(omittedGroups: ChatMessage[][]): string {
+  const base = "较早的公开 Agent turn 已因上下文长度限制省略；请使用保留的最近 observation 继续。";
+  const entries: string[] = [];
+  for (const group of omittedGroups) {
+    for (const message of group) {
+      if (message.role !== "assistant" || !message.toolCalls?.length) continue;
+      for (const call of message.toolCalls) {
+        const args = call.arguments.replace(/\s+/g, " ").trim();
+        entries.push(
+          `${call.name} ${
+            args.length > OMITTED_TOOL_ARGUMENT_PREVIEW_CHARS
+              ? `${args.slice(0, OMITTED_TOOL_ARGUMENT_PREVIEW_CHARS)}…`
+              : args
+          }`,
+        );
+      }
+    }
+  }
+  if (!entries.length) return base;
+  const kept = entries.slice(-OMITTED_TOOL_DIGEST_MAX_ENTRIES);
+  const truncated = entries.length - kept.length;
+  return `${base}已省略的工具调用${
+    truncated > 0 ? `（仅列最近 ${kept.length}/${entries.length} 次）` : ""
+  }：${kept.join("；")}。如仍需原始结果，请按相同参数重试，或复用其中已返回的材料 ID，不要重复无效查询。`;
+}
+
+function limitObservationValue(value: JsonValue, maxChars: number): JsonValue {
+  const root = structuredClone(value);
+  if (JSON.stringify(root).length <= maxChars) return root;
+  for (let iteration = 0; iteration < 12; iteration += 1) {
+    const serialized = JSON.stringify(root);
+    if (serialized.length <= maxChars) break;
+    const slots = stringSlots(root).filter((slot) => slot.value.length >= 120);
+    if (!slots.length) break;
+    slots.sort((left, right) => right.value.length - left.value.length);
+    const largest = slots[0]!;
+    const ratio = Math.max(0.1, Math.min(0.6, maxChars / Math.max(1, serialized.length)));
+    const marker = `…[已截断，原长 ${largest.value.length} 字符；请缩小参数或分段读取]…`;
+    const keep = Math.max(marker.length + 40, Math.floor(largest.value.length * ratio));
+    const headLength = Math.floor((keep - marker.length) * 0.65);
+    const tailLength = Math.max(0, keep - marker.length - headLength);
+    largest.set(
+      `${largest.value.slice(0, headLength)}${marker}${
+        tailLength ? largest.value.slice(-tailLength) : ""
+      }`,
+    );
+  }
+  return root;
+}
+
+function stringSlots(value: JsonValue): Array<{ value: string; set(next: string): void }> {
+  const slots: Array<{ value: string; set(next: string): void }> = [];
+  const visit = (current: JsonValue, assign: (next: JsonValue) => void): void => {
+    if (typeof current === "string") {
+      slots.push({
+        get value() {
+          return current as string;
+        },
+        set(next: string) {
+          assign(next);
+        },
+      });
+      return;
+    }
+    if (Array.isArray(current)) {
+      for (let index = 0; index < current.length; index += 1) {
+        visit(current[index]!, (next) => {
+          current[index] = next;
+        });
+      }
+      return;
+    }
+    if (current && typeof current === "object") {
+      const record = current as JsonObject;
+      for (const key of Object.keys(record)) {
+        visit(record[key]!, (next) => {
+          record[key] = next;
+        });
+      }
+    }
+  };
+  visit(value, () => undefined);
+  return slots;
 }
 
 function shrinkMessageGroup(group: ChatMessage[], maxTokens: number): ChatMessage[] {

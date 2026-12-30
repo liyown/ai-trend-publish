@@ -140,6 +140,79 @@ test("OpenAI-compatible chat maps domain input and sends exactly one request", a
   });
 });
 
+test("OpenAI-compatible chat preserves provider cached prompt token counts", async () => {
+  const transport = new RecordingTransport({
+    choices: [{ message: { content: "ok" } }],
+    usage: {
+      prompt_tokens: 100,
+      completion_tokens: 10,
+      total_tokens: 110,
+      prompt_tokens_details: { cached_tokens: 64 },
+    },
+  });
+  const clients = createStandaloneConnectorClients(openAICompatibleConnector, {
+    id: "ai-cached-usage",
+    settings: { baseUrl: "https://models.example/v1", model: "default-model" },
+    credentials: { apiKey: "secret" },
+    transport,
+  });
+
+  const output = await clients.chat!.complete({ messages: [{ role: "user", content: "hello" }] });
+  deepStrictEqual(output.usage, {
+    inputTokens: 100,
+    outputTokens: 10,
+    totalTokens: 110,
+    cachedInputTokens: 64,
+  });
+});
+
+test("OpenAI-compatible chat maps DeepSeek-style prompt cache hits", async () => {
+  const transport = new RecordingTransport({
+    choices: [{ message: { content: "ok" } }],
+    usage: {
+      prompt_tokens: 80,
+      completion_tokens: 5,
+      total_tokens: 85,
+      prompt_cache_hit_tokens: 48,
+    },
+  });
+  const clients = createStandaloneConnectorClients(openAICompatibleConnector, {
+    id: "ai-deepseek-usage",
+    settings: { baseUrl: "https://models.example/v1", model: "deepseek-chat" },
+    credentials: { apiKey: "secret" },
+    transport,
+  });
+
+  const output = await clients.chat!.complete({ messages: [{ role: "user", content: "hello" }] });
+  equal(output.usage?.cachedInputTokens, 48);
+});
+
+test("Gemini chat preserves cached content token counts", async () => {
+  const transport = new RecordingTransport({
+    candidates: [{ content: { role: "model", parts: [{ text: "ok" }] }, finishReason: "STOP" }],
+    usageMetadata: {
+      promptTokenCount: 30,
+      candidatesTokenCount: 4,
+      totalTokenCount: 34,
+      cachedContentTokenCount: 12,
+    },
+  });
+  const clients = createStandaloneConnectorClients(geminiConnector, {
+    id: "gemini-cached-usage",
+    settings: { apiHost: "https://generativelanguage.googleapis.com", model: "gemini-2.5-flash" },
+    credentials: { apiKey: "secret" },
+    transport,
+  });
+
+  const output = await clients.chat!.complete({ messages: [{ role: "user", content: "hello" }] });
+  deepStrictEqual(output.usage, {
+    inputTokens: 30,
+    outputTokens: 4,
+    totalTokens: 34,
+    cachedInputTokens: 12,
+  });
+});
+
 test("OpenAI-compatible chat normalizes a non-streaming length finish reason", async () => {
   const transport = new RecordingTransport({
     choices: [{ message: { content: "partial" }, finish_reason: "max_tokens" }],

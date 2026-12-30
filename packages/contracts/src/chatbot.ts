@@ -307,7 +307,12 @@ export type ChatTurnStreamEvent =
       round: number;
       model?: string;
       finishReason?: string;
-      usage?: { inputTokens?: number; outputTokens?: number; totalTokens?: number };
+      usage?: {
+        inputTokens?: number;
+        outputTokens?: number;
+        totalTokens?: number;
+        cachedInputTokens?: number;
+      };
       accumulatedCharacters: number;
     }
   | {

@@ -96,7 +96,13 @@ export interface ChatOutput {
   toolCalls?: ChatToolCall[];
   finishReason?: ChatFinishReason;
   model?: string;
-  usage?: { inputTokens?: number; outputTokens?: number; totalTokens?: number };
+  usage?: {
+    inputTokens?: number;
+    outputTokens?: number;
+    totalTokens?: number;
+    /** Input tokens served from the provider prompt cache (subset of inputTokens when reported). */
+    cachedInputTokens?: number;
+  };
   raw?: JsonValue;
 }
 

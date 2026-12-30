@@ -473,6 +473,8 @@ interface GeminiUsageMetadata {
   promptTokenCount?: number;
   candidatesTokenCount?: number;
   totalTokenCount?: number;
+  /** Present when a cached content prefix was reused. */
+  cachedContentTokenCount?: number;
 }
 
 interface GeminiGenerateContentResponse {
@@ -672,10 +674,16 @@ function normalizeFinishReason(value: string | undefined, hasToolCalls: boolean)
 
 function normalizeUsage(metadata: GeminiUsageMetadata | undefined): ChatOutput["usage"] {
   if (!metadata) return undefined;
+  const cachedInputTokens = metadata.cachedContentTokenCount;
   return {
     inputTokens: metadata.promptTokenCount,
     outputTokens: metadata.candidatesTokenCount,
     totalTokens: metadata.totalTokenCount,
+    ...(typeof cachedInputTokens === "number" &&
+    Number.isFinite(cachedInputTokens) &&
+    cachedInputTokens > 0
+      ? { cachedInputTokens }
+      : {}),
   };
 }
 

@@ -82,6 +82,10 @@ function recordUsage(metrics: MetricsRegistry, output: ChatOutput): void {
   if (outputTokens > 0) {
     metrics.increment(METRIC_NAMES.ModelTokens, { direction: "output" }, outputTokens);
   }
+  const cachedInputTokens = finiteTokenCount(usage.cachedInputTokens);
+  if (cachedInputTokens > 0) {
+    metrics.increment(METRIC_NAMES.ModelTokens, { direction: "cached_input" }, cachedInputTokens);
+  }
   if (inputTokens === 0 && outputTokens === 0) {
     const totalTokens = finiteTokenCount(usage.totalTokens);
     if (totalTokens > 0) {

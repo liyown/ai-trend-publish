@@ -446,11 +446,7 @@ class OpenAICompatibleChatClient implements ChatClient {
         terminated = true;
       }
       if (chunk.usage) {
-        usage = {
-          inputTokens: chunk.usage.prompt_tokens,
-          outputTokens: chunk.usage.completion_tokens,
-          totalTokens: chunk.usage.total_tokens,
-        };
+        usage = openAIUsageFromResponse(chunk.usage);
       }
     };
 
@@ -620,7 +616,14 @@ interface OpenAIChatResponse {
     };
     finish_reason?: string | null;
   }>;
-  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+    /** OpenAI: prompt_tokens_details.cached_tokens; DeepSeek/Qwen compatible: prompt_cache_hit_tokens. */
+    prompt_tokens_details?: { cached_tokens?: number };
+    prompt_cache_hit_tokens?: number;
+  };
 }
 
 interface OpenAIChatChunk {
@@ -746,14 +749,25 @@ function chatOutputFromResponse(data: OpenAIChatResponse, includeRaw = false): C
     ...(toolCalls.length ? { toolCalls } : {}),
     finishReason: normalizeFinishReason(choice?.finish_reason),
     model: data.model,
-    usage: data.usage
-      ? {
-          inputTokens: data.usage.prompt_tokens,
-          outputTokens: data.usage.completion_tokens,
-          totalTokens: data.usage.total_tokens,
-        }
-      : undefined,
+    usage: data.usage ? openAIUsageFromResponse(data.usage) : undefined,
     ...(includeRaw ? { raw: data as unknown as JsonObject } : {}),
+  };
+}
+
+function openAIUsageFromResponse(
+  usage: NonNullable<OpenAIChatResponse["usage"]>,
+): NonNullable<ChatOutput["usage"]> {
+  const cachedInputTokens =
+    usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens;
+  return {
+    inputTokens: usage.prompt_tokens,
+    outputTokens: usage.completion_tokens,
+    totalTokens: usage.total_tokens,
+    ...(typeof cachedInputTokens === "number" &&
+    Number.isFinite(cachedInputTokens) &&
+    cachedInputTokens > 0
+      ? { cachedInputTokens }
+      : {}),
   };
 }
 

@@ -25,6 +25,7 @@ import {
   type WeixinTemplateAsset,
 } from "./types.ts";
 import { isObject, parseWeixinLayoutDsl } from "./validator.ts";
+import { normalizeWeixinHtml } from "./html-compat.ts";
 
 export function createAdaptiveWeixinLayoutPlan(
   contentPackage: Pick<ContentPackage, "document">,
@@ -92,6 +93,7 @@ export async function compileWeixinLayout(input: {
   }
   let html = rendered.get(input.layoutPlan.root) ?? "";
   if (context.references.length) html += renderReferences(context);
+  html = normalizeWeixinHtml(html);
   assertCompiledHtml(html);
   const checksum = await fingerprint({
     packageChecksum: input.contentPackage.checksum,
@@ -126,26 +128,27 @@ export async function checkpointWeixinHtml(input: {
   if (typeof input.contentHtml !== "string" || !input.contentHtml.trim()) {
     throw new Error("微信 HTML 不能为空");
   }
-  const bytes = new TextEncoder().encode(input.contentHtml).byteLength;
+  const normalizedHtml = normalizeWeixinHtml(input.contentHtml);
+  const bytes = new TextEncoder().encode(normalizedHtml).byteLength;
   if (bytes > WEIXIN_HTML_MAX_BYTES) throw new Error("微信 HTML 超过 2MB 体积边界");
   // 动态 HTML 允许自由重排样式，但必须保留源文章正文；防止模型整段丢弃/替换正文。
-  assertWeixinHtmlBodyCoverage(input.contentPackage, input.contentHtml);
+  assertWeixinHtmlBodyCoverage(input.contentPackage, normalizedHtml);
   // 真机质量护栏：拦截微信 CSS 兼容硬伤与模板化 AI 排版（内部引用徽标、重复大标题、浅字叠背景图）。
-  assertWeixinHtmlQuality(input.contentHtml);
-  const contentAssetIds = extractAssetIds(input.contentHtml);
+  assertWeixinHtmlQuality(normalizedHtml);
+  const contentAssetIds = extractAssetIds(normalizedHtml);
   const checksum = await fingerprint({
     packageChecksum: input.contentPackage.checksum,
     destinationId: input.destinationId,
     strategy: input.strategy,
     templateChecksum: input.templateChecksum,
-    html: input.contentHtml,
+    html: normalizedHtml,
     contentAssetIds,
     compilerVersion: WEIXIN_LAYOUT_COMPILER_VERSION,
   });
   return {
     mode: "prompt_only",
     renderId: `render_${checksum.slice(0, 32)}`,
-    html: input.contentHtml,
+    html: normalizedHtml,
     contentAssetIds,
     diagnostics: [],
     componentUsage: {},
@@ -818,8 +821,9 @@ function isSafeHtmlUrl(value: string, attribute: "href" | "src"): boolean {
 }
 
 /**
- * 动态 HTML 真机质量护栏。拦截四类在微信手机端才暴露的翻车：
- * 内部证据链接/徽标外泄、正文重复大标题、浅色文字叠背景图（微信过滤背景图简写后隐身）、禁止标签。
+ * 动态 HTML 真机质量护栏。拦截微信手机端/网页端/电脑端渲染不一致或会失效的问题：
+ * 内部证据链接/徽标外泄、正文重复大标题、浅色文字叠背景图、禁止标签，以及
+ * position / grid / float / calc() / flex gap 等在各端支持不一致的 CSS。
  */
 function assertWeixinHtmlQuality(html: string): void {
   assertCompiledHtml(html);
@@ -834,6 +838,41 @@ function assertWeixinHtmlQuality(html: string): void {
   }
   if (hasLightTextOnBackgroundImage(html)) {
     throw new Error("微信会过滤背景图简写，浅色文字叠背景图会在真机隐身；文字容器请改用纯色深底");
+  }
+  assertWeixinCrossPlatformStyles(html);
+}
+
+const WEIXIN_RISKY_STYLE_RULES: Array<{ pattern: RegExp; message: string }> = [
+  {
+    pattern: /(?:^|;)\s*position\s*:\s*(?!static\b)/i,
+    message:
+      "微信网页端与客户端会过滤或表现不一致的 position 定位；请改用文档流布局（block / inline-block / flex）",
+  },
+  {
+    pattern: /(?:^|;)\s*display\s*:\s*(?:inline-)?grid\b/i,
+    message:
+      "微信部分客户端不支持 grid 布局（网页端与手机端表现不一致）；请改用 block / inline-block / flex",
+  },
+  {
+    pattern: /(?:^|;)\s*float\s*:/i,
+    message: "微信排版不支持可靠的 float 浮动布局；请改用 block / inline-block / flex",
+  },
+  {
+    pattern: /calc\s*\(/i,
+    message:
+      "微信会过滤包含 calc() 的整条样式声明，导致网页端与手机端不一致；请改用固定 px 或百分比",
+  },
+  {
+    pattern: /(?:^|;)\s*(?:row-|column-)?gap\s*:/i,
+    message: "微信网页端/旧客户端对 flex gap 支持不一致；请改用 margin 设置元素间距",
+  },
+];
+
+function assertWeixinCrossPlatformStyles(html: string): void {
+  for (const match of html.matchAll(/style\s*=\s*"([^"]*)"/gi)) {
+    const style = match[1] ?? "";
+    const issue = WEIXIN_RISKY_STYLE_RULES.find((rule) => rule.pattern.test(style));
+    if (issue) throw new Error(issue.message);
   }
 }
 

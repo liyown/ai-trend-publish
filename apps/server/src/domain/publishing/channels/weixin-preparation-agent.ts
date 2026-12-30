@@ -359,6 +359,7 @@ function buildSystemPrompt(layout: ResolvedPublicationLayout, hasImageClient: bo
           "该模式允许你自由重排和组织 HTML 样式；系统不会用 DSL 替你兜底，但会校验正文段落覆盖与真机质量护栏，必须保留源文章正文内容。",
           "默认审美：白底深色正文、克制耐看，像真人编辑排版而非 AI 模板。禁止整页米黄底、通篇圆角卡片、「关键数字」KPI 卡片、正文重复大标题、[来源] 徽标。",
           "微信兼容：文字容器只用纯色背景，切勿把浅色文字叠在 background-image 上（微信会过滤背景图导致真机隐身）。",
+          "跨端一致（网页端 / 电脑端 / 手机端）：只用 block / inline-block / flex（flex 间距用 margin，不要用 gap）布局；禁止 position、float、grid、calc()、伪元素和标签间换行缩进占位，否则网页端与手机端会排版不一致。",
         ]
       : [
           "当前是固定 DSL 模式。先读取模板，再生成递归布局树和素材绑定并调用 render_weixin_template。",
@@ -422,8 +423,10 @@ function weixinHtmlSpec(): JsonValue {
         "微信会过滤 background 简写中的背景图：文字容器只用纯色 background-color，不要把浅色文字叠在 background-image 上（真机会隐身）。",
         "背景图只用于独立的 img/figure 或纯装饰容器，且深色底上的浅字必须改用纯色深底保证对比。",
         "只用内联 style，禁止 <style>、<link>、@import、class 选择器与外部字体。",
+        "跨端一致（公众号网页端 / 电脑端 / 手机端）：布局只用 block / inline-block / flex；flex 的子元素间距用 margin，禁止 gap、position、float、display:grid、calc()、伪元素与 font-size 使用 rem/em；所有容器显式使用 box-sizing:border-box 与不超过 100% 的宽度，图片使用 max-width:100%;height:auto。",
+        "不要依赖 HTML 标签之间的换行或缩进制造间距；多列卡片必须使用 expand 可换行或纵向堆叠，避免在较宽的网页端与较窄的手机端折行结果不同。",
       ],
-      note: "系统检查非空、体积、素材引用、正文段落覆盖与真机质量护栏（内部引用外泄/重复大标题/浅字叠背景图/禁止标签），不改写或补全 HTML。",
+      note: "系统会确定性归一化跨端兼容样式（box-sizing / max-width / 图片自适应 / 去标签间换行），并检查非空、体积、素材引用、正文段落覆盖与质量护栏（内部引用外泄/重复大标题/浅字叠背景图/禁止标签/position/grid/float/calc/gap）。",
     },
     submit: {
       fields: ["renderId", "title", "digest", "coverAssetId"],

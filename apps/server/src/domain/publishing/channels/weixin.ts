@@ -33,6 +33,7 @@ import type {
   PublicationDestination,
 } from "../domain.ts";
 import { articleAssetUri, escapeHtmlAttribute } from "../rendering/article-html-renderer.ts";
+import { normalizeWeixinHtml } from "./weixin-layout/html-compat.ts";
 import { resolvePublicationLayout } from "../layout-policy.ts";
 import { WeixinArticlePreparationAgent } from "./weixin-preparation-agent.ts";
 import type { WeixinLayoutRender } from "./weixin-layout/index.ts";
@@ -225,7 +226,9 @@ export class WeixinChannelAdapter implements ChannelAdapter {
         ),
     );
 
-    let contentHtml = prepared.body.content;
+    // Re-normalize at publish time too, so prepared content cached before the cross-platform
+    // compatibility layer was introduced still renders identically on web and mobile WeChat.
+    let contentHtml = normalizeWeixinHtml(prepared.body.content);
     const contentAssetIds = stringArrayMetadata(prepared.metadata, "contentAssetIds");
     for (const asset of prepared.assets.filter((item) => contentAssetIds.includes(item.id))) {
       const uploadedUrl = await context.task.run(

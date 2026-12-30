@@ -374,7 +374,7 @@ export function channelPreviewDocument(content: string): string {
   <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: http: https:; style-src 'unsafe-inline'; font-src data: http: https:; base-uri 'none'; form-action 'none'">
-  <style>html{background:#fff}body{box-sizing:border-box;max-width:677px;margin:0 auto;padding:24px 20px;color:#222;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}img{max-width:100%;height:auto}pre{overflow:auto;white-space:pre-wrap}table{max-width:100%;border-collapse:collapse}</style>
+  <style>*,*::before,*::after{box-sizing:border-box}html{background:#fff}body{max-width:677px;margin:0 auto;padding:24px 20px;color:#222;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}body *{max-width:100% !important}img{max-width:100% !important;height:auto}pre{overflow:auto;white-space:pre-wrap}table{max-width:100%;border-collapse:collapse}</style>
 </head>
 <body>${content}</body>
 </html>`;

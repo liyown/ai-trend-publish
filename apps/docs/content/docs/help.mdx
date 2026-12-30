@@ -72,6 +72,15 @@ description: 启动失败、401 鉴权、浏览器插件配对与防串号拦截
 
   </Accordion>
 
+  <Accordion title="公众号文章在电脑端/网页端排版乱，手机端正常">
+    这是微信各端渲染规则不同导致的典型问题：手机端会全局补齐 `box-sizing:border-box`、`max-width:100%` 并重写部分标签，而网页端/电脑端保留原始内联样式与标签间空白。
+
+    TrendPublish 现在会在生成与发布前做确定性的跨端兼容归一化：为容器补齐 `box-sizing:border-box` 与 `max-width:100%`、为图片补齐 `max-width:100%;height:auto`、压缩标签间换行缩进、按浏览器规则整理无效嵌套；同时在动态 HTML 生成阶段禁止 `position`、`float`、`display:grid`、`calc()` 与 flex `gap` 等在不同客户端表现不一致的写法，并提示模型改用安全的 `block / inline-block / flex + margin` 布局。
+
+    如果旧草稿是在升级前生成的，重新运行发布适配（或重新准备该目的地）即可得到归一化后的正文；只重试已缓存准备稿时系统也会在发布前再次归一化。
+
+  </Accordion>
+
   <Accordion title="内容包里出现「质量告警」是不是失败了？">
     不是失败，是系统在资料不足时**拒绝胡编**的正常降级记录：
 

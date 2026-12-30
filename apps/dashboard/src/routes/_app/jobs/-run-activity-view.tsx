@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type React from "react";
-import { ChevronDown, FileCode2, Image as ImageIcon, RotateCcw, Wrench } from "lucide-react";
+import {
+  ChevronDown,
+  FileCode2,
+  Image as ImageIcon,
+  RotateCcw,
+  ShieldCheck,
+  Wrench,
+} from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   RunActivityKind,
@@ -26,15 +33,19 @@ export function SessionDetail({
   onPreviewCover,
   onPreviewHtml,
   onRetry,
+  onReconcile,
+  reconciling,
 }: {
   session: RunSession;
   activities: RunActivity[];
   modelEvents: ModelStreamEvent[];
   retrying: boolean;
+  reconciling?: boolean;
   hideHeader: boolean;
   onPreviewCover?: () => void;
   onPreviewHtml?: () => void;
   onRetry?: () => void;
+  onReconcile?: () => void;
 }) {
   return (
     <div className="grid min-w-0 gap-4">
@@ -69,6 +80,12 @@ export function SessionDetail({
                 <Button loading={retrying} onClick={onRetry}>
                   <RotateCcw className="size-4" />
                   重试目的地
+                </Button>
+              ) : null}
+              {onReconcile ? (
+                <Button variant="primary" loading={reconciling} onClick={onReconcile}>
+                  <ShieldCheck className="size-4" />
+                  核销发布结果
                 </Button>
               ) : null}
             </div>

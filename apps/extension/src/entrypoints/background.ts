@@ -7,6 +7,8 @@ import {
 } from "@trendpublish/contracts";
 import { getPlatformDriver, PLATFORM_DRIVERS, PlatformDriverError } from "../drivers/index.ts";
 import { t } from "../i18n/index.ts";
+import { validateLoopbackServerUrl } from "../lib/dashboard-origin.ts";
+import { executeDeliveryWithReceipts } from "../lib/delivery-execution.ts";
 import { installPlatformDnrRules } from "../lib/dnr.ts";
 import {
   batchImportLoggedInAccounts,
@@ -16,6 +18,7 @@ import {
   startGuidedLogin,
   verifyVaultAccountSlot,
 } from "../lib/login-manager.ts";
+import { verifyBackgroundMessageSender } from "../lib/message-security.ts";
 import type { BackgroundCommand, BackgroundResponse } from "../lib/messages.ts";
 import { captureUrlInBackgroundTab, clipActiveTabToServer } from "../lib/page-capture.ts";
 import { getExtensionVersion } from "../lib/permissions.ts";
@@ -57,9 +60,18 @@ export default defineBackground(() => {
     }
   });
 
-  chrome.runtime.onMessage.addListener((rawMessage, _sender, sendResponse) => {
+  chrome.runtime.onMessage.addListener((rawMessage, sender, sendResponse) => {
     const command = rawMessage as BackgroundCommand;
-    void handleCommand(command)
+    void (async () => {
+      const settings = await getSettings();
+      const senderCheck = verifyBackgroundMessageSender(command, sender, chrome.runtime.id, {
+        serverUrl: settings.serverUrl,
+      });
+      if (!senderCheck.ok) {
+        return { ok: false, error: senderCheck.error } satisfies BackgroundResponse;
+      }
+      return await handleCommand(command);
+    })()
       .then((response) => sendResponse(response))
       .catch((error) =>
         sendResponse({
@@ -128,9 +140,14 @@ async function handleCommand(command: BackgroundCommand): Promise<BackgroundResp
     }
 
     case "EXCHANGE_PAIRING_TICKET": {
-      const exchanged = await exchangePairingTicket(command.serverUrl, command.ticket);
+      const currentSettings = await getSettings();
+      const serverCheck = validateLoopbackServerUrl(command.serverUrl, currentSettings.serverUrl);
+      if (!serverCheck.ok) {
+        return { ok: false, error: t("bg.pairOriginCheckFailed") };
+      }
+      const exchanged = await exchangePairingTicket(serverCheck.origin, command.ticket);
       const settings = await saveSettings({
-        serverUrl: command.serverUrl,
+        serverUrl: serverCheck.origin,
         pairingToken: exchanged.pairingToken,
       });
       await reschedulePollAlarm(settings);
@@ -560,49 +577,59 @@ async function executeDelivery(delivery: ExtensionDeliveryRecord): Promise<void>
 
   try {
     if (!driver) {
-      throw new PlatformDriverError(
+      const error = new PlatformDriverError(
         "UNKNOWN",
         t("bg.unsupportedChannel", { channel: delivery.channel }),
       );
+      await recordDeliveryFailure(delivery, undefined, error, "UNKNOWN", startedAtMs, settings);
+      return;
     }
     reportProgress(t("bg.progressClaim"), 5);
-    const claimed = await client.claimDelivery(delivery.id);
-
-    const result = await withIsolatedAccountSlot({
-      driver,
-      targetAccount: claimed.payload.targetAccount,
-      onProgress: reportProgress,
-      run: async (verifiedSession) =>
-        await driver.publish({
-          verifiedSession,
-          deliveryId: claimed.id,
-          payload: claimed.payload,
-          draftOnly: settings.draftOnlyOverride || claimed.payload.draftOnly,
-          reportProgress,
-          async loadAsset(assetId) {
-            const assetMeta = claimed.payload.assets.find((item) => item.id === assetId);
-            if (!assetMeta) {
-              throw new PlatformDriverError("ASSET_ERROR", t("bg.assetNotFound", { assetId }));
-            }
-            const fetched = await client.fetchAsset(claimed.id, assetId);
-            return {
-              ...assetMeta,
-              bytes: fetched.bytes,
-              mimeType: fetched.mimeType || assetMeta.mimeType,
-            };
-          },
+    const outcome = await executeDeliveryWithReceipts({
+      delivery,
+      client,
+      onReceipt: () => reportProgress(t("bg.progressReceipt"), 95),
+      publish: async (claimed) =>
+        await withIsolatedAccountSlot({
+          driver,
+          targetAccount: claimed.payload.targetAccount,
+          onProgress: reportProgress,
+          run: async (verifiedSession) =>
+            await driver.publish({
+              verifiedSession,
+              deliveryId: claimed.id,
+              payload: claimed.payload,
+              draftOnly: settings.draftOnlyOverride || claimed.payload.draftOnly,
+              reportProgress,
+              async loadAsset(assetId) {
+                const assetMeta = claimed.payload.assets.find((item) => item.id === assetId);
+                if (!assetMeta) {
+                  throw new PlatformDriverError("ASSET_ERROR", t("bg.assetNotFound", { assetId }));
+                }
+                const fetched = await client.fetchAsset(claimed.id, assetId);
+                return {
+                  ...assetMeta,
+                  bytes: fetched.bytes,
+                  mimeType: fetched.mimeType || assetMeta.mimeType,
+                };
+              },
+            }),
         }),
     });
 
-    reportProgress(t("bg.progressReceipt"), 95);
-    await client.submitReceipt(claimed.id, {
-      status: "succeeded",
-      externalId: result.externalId,
-      url: result.url,
-      message: result.message,
-      stage: result.stage,
-    });
+    if (!outcome.ok) {
+      await recordDeliveryFailure(
+        delivery,
+        driver,
+        outcome.error,
+        outcome.errorCode,
+        startedAtMs,
+        settings,
+      );
+      return;
+    }
 
+    const { claimed, result, receiptError } = outcome;
     await appendSyncHistory({
       id: `${claimed.id}:${Date.now()}`,
       deliveryId: claimed.id,
@@ -623,34 +650,10 @@ async function executeDelivery(delivery: ExtensionDeliveryRecord): Promise<void>
         t("bg.notifySuccessBody", { title: claimed.payload.title, message: result.message }),
       );
     }
-  } catch (error) {
-    const errorCode = error instanceof PlatformDriverError ? error.code : "UNKNOWN";
-    const message = error instanceof Error ? error.message : String(error);
-    try {
-      await client.submitReceipt(delivery.id, {
-        status: "failed",
-        message,
-        errorCode,
-      });
-    } catch {
-      // Best-effort receipt reporting when server is unreachable.
-    }
-    await appendSyncHistory({
-      id: `${delivery.id}:${Date.now()}`,
-      deliveryId: delivery.id,
-      channel: delivery.channel,
-      title: delivery.payload.title,
-      status: "failed",
-      message,
-      errorCode,
-      durationMs: Date.now() - startedAtMs,
-      completedAt: new Date().toISOString(),
-    });
-    if (settings.desktopNotifications) {
-      notifyUser(
-        t("bg.notifyFailureTitle", { platform: driver?.meta.name ?? delivery.channel }),
-        t("bg.notifyFailureBody", { title: delivery.payload.title, message }),
-      );
+    if (receiptError) {
+      // Publishing succeeded locally; never send a contradicting failed receipt. The server
+      // reconciles the still-claimed delivery instead.
+      console.warn("[TrendPublish] Failed to report success receipt:", receiptError);
     }
   } finally {
     executionInFlight = false;
@@ -660,6 +663,34 @@ async function executeDelivery(delivery: ExtensionDeliveryRecord): Promise<void>
       activeExecution: undefined,
     }));
     await syncWithServer({ allowAutoRun: false });
+  }
+}
+
+async function recordDeliveryFailure(
+  delivery: ExtensionDeliveryRecord,
+  driver: ReturnType<typeof getPlatformDriver>,
+  error: unknown,
+  errorCode: string,
+  startedAtMs: number,
+  settings: ExtensionSettings,
+): Promise<void> {
+  const message = error instanceof Error ? error.message : String(error);
+  await appendSyncHistory({
+    id: `${delivery.id}:${Date.now()}`,
+    deliveryId: delivery.id,
+    channel: delivery.channel,
+    title: delivery.payload.title,
+    status: "failed",
+    message,
+    errorCode,
+    durationMs: Date.now() - startedAtMs,
+    completedAt: new Date().toISOString(),
+  });
+  if (settings.desktopNotifications) {
+    notifyUser(
+      t("bg.notifyFailureTitle", { platform: driver?.meta.name ?? delivery.channel }),
+      t("bg.notifyFailureBody", { title: delivery.payload.title, message }),
+    );
   }
 }
 

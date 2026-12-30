@@ -32,6 +32,7 @@ export const backgroundMessages = defineMessages(
     "bg.notifyFailureTitle": "{platform}同步失败",
     "bg.notifyFailureBody": "《{title}》：{message}",
     "bg.pairOriginCheckFailed": "配对来源校验失败，请在 TrendPublish 本地控制台重试",
+    "bg.unauthorizedSender": "消息来源校验失败，已拒绝该请求",
   },
   {
     "bg.pairedOneClick": "Paired in one click: {nodeName} (server v{serverVersion})",
@@ -68,5 +69,6 @@ export const backgroundMessages = defineMessages(
     "bg.notifyFailureBody": '"{title}": {message}',
     "bg.pairOriginCheckFailed":
       "Pairing origin check failed. Please retry from your local TrendPublish Dashboard",
+    "bg.unauthorizedSender": "Message sender verification failed; request rejected",
   },
 );

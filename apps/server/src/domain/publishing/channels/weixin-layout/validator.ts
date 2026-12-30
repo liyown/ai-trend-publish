@@ -1,4 +1,6 @@
 import type { JsonObject } from "@trendpublish/contracts";
+import { isPublicHttpUrl } from "#connectors";
+import { parseObjectStorageUri } from "#storage";
 import {
   WEIXIN_LAYOUT_SCHEMA_VERSION,
   WEIXIN_LAYOUT_STYLE_CATALOG,
@@ -385,6 +387,7 @@ function validateAssets(
         !validId(asset.id) ||
         typeof asset.uri !== "string" ||
         !asset.uri ||
+        (!parseObjectStorageUri(asset.uri) && !isPublicHttpUrl(asset.uri)) ||
         typeof asset.mimeType !== "string" ||
         !asset.mimeType.startsWith("image/") ||
         typeof asset.checksum !== "string" ||

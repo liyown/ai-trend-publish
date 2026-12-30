@@ -159,3 +159,135 @@ test("unknown image submit outcomes are checkpointed as needs-attention instead 
   const [record] = await store.list("job-img-unknown");
   expect(record?.status).toBe("unknown");
 });
+
+test("submitted image responses without task IDs or images are classified unknown", async () => {
+  const { ConnectorOutcome } = await import("#connectors");
+  const missingTaskId: ImageClient = {
+    async submit() {
+      return { status: "pending" } as never;
+    },
+    async generate() {
+      throw new Error("generate should not be called when submit is present");
+    },
+  };
+  const store = new MemoryTaskStore();
+  await expect(
+    generateImageWithPolling({
+      image: missingTaskId,
+      request: { prompt: "封面", aspect_ratio: "16:9" },
+      signal: new AbortController().signal,
+      traceId: "job-img-missing-id",
+      task: new TaskRunner(store).forJob("job-img-missing-id").scope("cover"),
+      pollIntervalMs: 0,
+      maxPolls: 1,
+    }),
+  ).rejects.toThrow(/未返回任务 ID/);
+  const missingIdRecords = await store.list("job-img-missing-id");
+  expect(missingIdRecords.some((record) => record.status === "unknown")).toBe(true);
+
+  const missingImages: ImageClient = {
+    async submit() {
+      return { status: "completed", images: [] };
+    },
+    async generate() {
+      throw new Error("generate should not be called when submit is present");
+    },
+  };
+  const missingImageStore = new MemoryTaskStore();
+  await expect(
+    generateImageWithPolling({
+      image: missingImages,
+      request: { prompt: "封面", aspect_ratio: "16:9" },
+      signal: new AbortController().signal,
+      traceId: "job-img-missing-images",
+      task: new TaskRunner(missingImageStore).forJob("job-img-missing-images").scope("cover"),
+      pollIntervalMs: 0,
+      maxPolls: 1,
+    }),
+  ).rejects.toThrow(/未返回素材/);
+  expect(
+    (await missingImageStore.list("job-img-missing-images")).some(
+      (record) => record.status === "unknown",
+    ),
+  ).toBe(true);
+
+  const transport: HttpTransport = {
+    async send(): Promise<HttpResponse> {
+      return {
+        status: 200,
+        headers: { "content-type": "application/json" },
+        text: JSON.stringify({ output: {} }),
+        json: <T>() => ({ output: {} }) as T,
+      };
+    },
+  };
+  const clients = createStandaloneConnectorClients(dashScopeConnector, {
+    id: "dashscope-missing-id",
+    settings: { apiHost: "https://dashscope.aliyuncs.com", model: "wanx-v1" },
+    credentials: { apiKey: "secret-key" },
+    transport,
+  });
+  await expect(clients.image!.submit!({ prompt: "山水插画" })).rejects.toMatchObject({
+    kind: "invalid_response",
+    outcome: ConnectorOutcome.Unknown,
+  });
+});
+
+test("poll timeout is reported as unknown and keeps the remote task ID", async () => {
+  const { UnknownTaskOutcomeError } = await import("#runtime");
+  const store = new MemoryTaskStore();
+  const image: ImageClient = {
+    async submit() {
+      return { status: "pending", taskId: "task-77" };
+    },
+    async poll(taskId) {
+      return { status: "pending", taskId };
+    },
+    async generate() {
+      throw new Error("generate should not be called when submit is present");
+    },
+  };
+
+  let captured: unknown;
+  try {
+    await generateImageWithPolling({
+      image,
+      request: { prompt: "封面", aspect_ratio: "16:9" },
+      signal: new AbortController().signal,
+      traceId: "job-img-timeout",
+      task: new TaskRunner(store).forJob("job-img-timeout").scope("cover"),
+      pollIntervalMs: 0,
+      maxPolls: 2,
+    });
+  } catch (error) {
+    captured = error;
+  }
+  expect(captured).toBeInstanceOf(UnknownTaskOutcomeError);
+  expect((captured as Error).message).toContain("task-77");
+  const records = await store.list("job-img-timeout");
+  expect(records.find((record) => record.taskId.endsWith("submit"))?.status).toBe("succeeded");
+});
+
+test("poll completion without images is classified unknown", async () => {
+  const image: ImageClient = {
+    async submit() {
+      return { status: "pending", taskId: "task-empty" };
+    },
+    async poll(taskId) {
+      return { status: "completed", taskId, images: [] };
+    },
+    async generate() {
+      throw new Error("generate should not be called when submit is present");
+    },
+  };
+  await expect(
+    generateImageWithPolling({
+      image,
+      request: { prompt: "封面", aspect_ratio: "16:9" },
+      signal: new AbortController().signal,
+      traceId: "job-img-poll-empty",
+      pollIntervalMs: 0,
+      maxPolls: 1,
+    }),
+  ).rejects.toThrow(/未返回素材/);
+});

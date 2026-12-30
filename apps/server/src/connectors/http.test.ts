@@ -4,12 +4,16 @@ import {
   buildConnectorRequest,
   ConnectorExecutor,
   FetchHttpTransport,
+  HttpResponse,
   HttpStreamResponse,
   resolveProxyEnvironment,
+  SOURCE_RESPONSE_MAX_BYTES,
   type OperationEndEvent,
   type HttpTransport,
 } from "./http.ts";
 import { ConnectorError, ConnectorOutcome } from "./errors.ts";
+
+const publicLookup = async () => ["93.184.216.34"];
 
 test("request overrides merge JSON and credentials are applied last", () => {
   const request = buildConnectorRequest(
@@ -92,6 +96,7 @@ test("buffered requests apply a default timeout reported as an unknown outcome",
         init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
       }),
     20,
+    publicLookup,
   );
   await rejects(
     () => transport.send({ url: "https://api.example.com/slow" }, {}),
@@ -347,27 +352,34 @@ test("stream executor normalizes body read failures and reports one failed opera
 
 test("fetch transport performs one physical request", async () => {
   let calls = 0;
-  const transport = new FetchHttpTransport(async () => {
-    calls += 1;
-    return new Response(JSON.stringify({ ok: true }), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    });
-  });
+  const transport = new FetchHttpTransport(
+    async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+    undefined,
+    publicLookup,
+  );
   const response = await transport.send({ url: "https://api.example.com" }, {});
   deepStrictEqual(response.json(), { ok: true });
   equal(calls, 1);
 });
 
 test("HTTP failures preserve safe upstream diagnostics", async () => {
-  const transport = new FetchHttpTransport(async () =>
-    Promise.resolve(
-      new Response(JSON.stringify({ error: "site blocked", token: "provider-secret-value" }), {
-        status: 403,
-        statusText: "Forbidden",
-        headers: { "content-type": "application/json", "x-request-id": "request-403" },
-      }),
-    ),
+  const transport = new FetchHttpTransport(
+    async () =>
+      Promise.resolve(
+        new Response(JSON.stringify({ error: "site blocked", token: "provider-secret-value" }), {
+          status: 403,
+          statusText: "Forbidden",
+          headers: { "content-type": "application/json", "x-request-id": "request-403" },
+        }),
+      ),
+    undefined,
+    publicLookup,
   );
 
   await rejects(
@@ -430,9 +442,13 @@ test("fetch transport preserves the underlying network cause and redacts request
     code: "ENOTFOUND",
     hostname: "api.example.com",
   });
-  const transport = new FetchHttpTransport(async () => {
-    throw Object.assign(new TypeError("fetch failed"), { cause });
-  });
+  const transport = new FetchHttpTransport(
+    async () => {
+      throw Object.assign(new TypeError("fetch failed"), { cause });
+    },
+    undefined,
+    publicLookup,
+  );
   await rejects(
     () =>
       transport.send(
@@ -457,15 +473,19 @@ test("fetch transport preserves the underlying network cause and redacts request
 });
 
 test("fetch transport reports each aggregate connection failure code", async () => {
-  const transport = new FetchHttpTransport(async () => {
-    const errors = [
-      Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), { code: "ECONNREFUSED" }),
-      Object.assign(new Error("connect ECONNREFUSED ::1:443"), { code: "ECONNREFUSED" }),
-    ];
-    throw Object.assign(new TypeError("fetch failed"), {
-      cause: new AggregateError(errors, "tries"),
-    });
-  });
+  const transport = new FetchHttpTransport(
+    async () => {
+      const errors = [
+        Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), { code: "ECONNREFUSED" }),
+        Object.assign(new Error("connect ECONNREFUSED ::1:443"), { code: "ECONNREFUSED" }),
+      ];
+      throw Object.assign(new TypeError("fetch failed"), {
+        cause: new AggregateError(errors, "tries"),
+      });
+    },
+    undefined,
+    publicLookup,
+  );
   await rejects(
     () => transport.send({ url: "https://api.example.com/v1/chat/completions" }, {}),
     (error: unknown) => {
@@ -504,4 +524,191 @@ test("proxy environment resolution prefers explicit proxy vars and falls back to
     },
   );
   equal(resolveProxyEnvironment({ NO_PROXY: "example.com" }), null);
+});
+
+test("fetch transport validates DNS for public hosts and blocks private redirect hops", async () => {
+  const fetched: string[] = [];
+  const lookup = async (hostname: string) => {
+    if (hostname === "rebind.example.com") return ["127.0.0.1"];
+    if (hostname === "private-hop.example.com") return ["10.0.0.5"];
+    return ["93.184.216.34"];
+  };
+  const transport = new FetchHttpTransport(
+    async (url) => {
+      fetched.push(url);
+      if (url === "https://public.example.com/start") {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://private-hop.example.com/secret" },
+        });
+      }
+      return new Response("ok");
+    },
+    undefined,
+    lookup,
+  );
+
+  await rejects(
+    () => transport.send({ url: "https://rebind.example.com/data" }, {}),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      equal((error as ConnectorError).kind, "configuration");
+      return true;
+    },
+  );
+  equal(fetched.length, 0);
+
+  await rejects(
+    () => transport.send({ url: "https://public.example.com/start" }, {}),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      equal((error as ConnectorError).kind, "configuration");
+      return true;
+    },
+  );
+  equal(fetched.length, 1);
+  equal(fetched[0], "https://public.example.com/start");
+});
+
+test("fetch transport follows public redirects after DNS validation", async () => {
+  const fetched: string[] = [];
+  const transport = new FetchHttpTransport(
+    async (url) => {
+      fetched.push(url);
+      if (url === "https://a.example.com/start") {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://b.example.com/final" },
+        });
+      }
+      return new Response("final");
+    },
+    undefined,
+    publicLookup,
+  );
+  const response = await transport.send({ url: "https://a.example.com/start" }, {});
+  equal(response.text(), "final");
+  deepStrictEqual(fetched, ["https://a.example.com/start", "https://b.example.com/final"]);
+});
+
+test("HTTP failure details redact webhook path tokens and sk API keys while keeping hosts", async () => {
+  const transport = new FetchHttpTransport(
+    async () =>
+      new Response(
+        JSON.stringify({
+          error: "denied",
+          slack: "https://hooks.slack.com/services/T111/B222/slack-secret-token",
+          feishu: "https://open.feishu.cn/open-apis/bot/v2/hook/feishu-secret-token",
+          key: "sk-live-secret1234567890",
+          trace: "/v1/items/abcdef0123456789abcdef0123456789",
+        }),
+        { status: 400, headers: { "content-type": "application/json" } },
+      ),
+    undefined,
+    publicLookup,
+  );
+
+  await rejects(
+    () =>
+      transport.send(
+        { url: "https://discord.com/api/webhooks/123456789/discord-secret-token", method: "POST" },
+        {},
+      ),
+    (error: unknown) => {
+      const message = (error as Error).message;
+      equal(message.includes("discord.com"), true);
+      equal(message.includes("discord-secret-token"), false);
+      equal(message.includes("slack-secret-token"), false);
+      equal(message.includes("feishu-secret-token"), false);
+      equal(message.includes("sk-live-secret1234567890"), false);
+      equal(message.includes("abcdef0123456789abcdef0123456789"), false);
+      return true;
+    },
+  );
+});
+
+test("buffered fetch rejects oversized responses via content-length and streamed chunks", async () => {
+  let contentLengthCancelled = 0;
+  const contentLengthTransport = new FetchHttpTransport(
+    async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("tiny"));
+          },
+          cancel() {
+            contentLengthCancelled += 1;
+          },
+        }),
+        { status: 200, headers: { "content-length": "1000" } },
+      ),
+    undefined,
+    publicLookup,
+  );
+  await rejects(
+    () =>
+      contentLengthTransport.send(
+        { url: "https://api.example.com/big" },
+        { maxResponseBytes: 100 },
+      ),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      equal((error as Error).message.includes("大小上限"), true);
+      return true;
+    },
+  );
+  equal(contentLengthCancelled, 1);
+
+  let chunkCancelled = 0;
+  const chunkTransport = new FetchHttpTransport(
+    async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array(6));
+            controller.enqueue(new Uint8Array(6));
+          },
+          cancel() {
+            chunkCancelled += 1;
+          },
+        }),
+        { status: 200 },
+      ),
+    undefined,
+    publicLookup,
+  );
+  await rejects(
+    () => chunkTransport.send({ url: "https://api.example.com/chunks" }, { maxResponseBytes: 10 }),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      equal((error as Error).message.includes("大小上限"), true);
+      return true;
+    },
+  );
+  equal(chunkCancelled, 1);
+
+  const normal = new FetchHttpTransport(async () => new Response("hello"), undefined, publicLookup);
+  const ok = await normal.send({ url: "https://api.example.com/ok" }, { maxResponseBytes: 10 });
+  equal(ok.text(), "hello");
+});
+
+test("connector executor applies buffered response limits to source operations only", async () => {
+  const limits: Array<number | undefined> = [];
+  const transport: HttpTransport = {
+    async send(_request, context) {
+      limits.push(context.maxResponseBytes);
+      return new HttpResponse(200, new Headers(), new Uint8Array());
+    },
+  };
+  const executor = new ConnectorExecutor("test", "connection", transport);
+  await executor.send(
+    { name: "source.fetch", capability: "source-fetch" },
+    { url: "https://api.example.com/source" },
+  );
+  await executor.send(
+    { name: "chat.complete", capability: "chat" },
+    { url: "https://api.example.com/chat" },
+  );
+  equal(limits[0], SOURCE_RESPONSE_MAX_BYTES);
+  equal(limits[1], undefined);
 });

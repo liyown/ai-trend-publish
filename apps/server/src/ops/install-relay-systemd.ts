@@ -47,9 +47,18 @@ if (import.meta.main) {
   await main();
 }
 
+export function validateServiceName(value: string): string {
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_.@-]*$/.test(value)) {
+    throw new Error(`无效的 systemd 服务名：${value}`);
+  }
+  return value;
+}
+
 function parseInstallOptions(args: string[]): InstallOptions {
   return {
-    serviceName: readStringArg(args, "service-name") ?? "trendpublish-weixin-relay",
+    serviceName: validateServiceName(
+      readStringArg(args, "service-name") ?? "trendpublish-weixin-relay",
+    ),
     dryRun: hasFlag(args, "dry-run"),
     noStart: hasFlag(args, "no-start"),
   };

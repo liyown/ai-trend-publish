@@ -100,9 +100,9 @@ test("manual resolution clears an unknown outcome to failed or succeeded", async
   ).toEqual({ mediaId: "m1" });
 
   // 非 Unknown 状态不可核销。
-  expect(() => store2.resolve("job-2", "example", { outcome: "failed", error: "x" }, now)).toThrow(
-    /不处于未知状态/,
-  );
+  await expect(
+    store2.resolve("job-2", "example", { outcome: "failed", error: "x" }, now),
+  ).rejects.toThrow(/不处于未知状态/);
 });
 
 test("transient tasks stream lifecycle without persisting input or output", async () => {
@@ -206,4 +206,72 @@ test("cancelling an unsafe task marks its outcome unknown for manual confirmatio
   const record = await store.get("job-cancel-unsafe", "example");
   expect(record?.status).toBe("unknown");
   expect(record?.error).toContain("无法确认外部副作用");
+});
+
+test("a task whose job was cancelled before execution is failed as cancelled, not unknown", async () => {
+  const registry = new JobCancellationRegistry();
+  const store = new MemoryTaskStore();
+  const activities: Array<{ status?: string; error?: string }> = [];
+  const runner = new TaskRunner(store, {
+    signalForJob: (jobId) => registry.signal(jobId),
+    activities: {
+      async onTaskActivity(activity) {
+        activities.push(activity);
+      },
+    },
+  });
+  registry.cancel("job-pre-cancelled");
+  let executed = 0;
+  await expect(
+    runner
+      .forJob("job-pre-cancelled")
+      .run({ ...spec({ package: "p1" }), effect: "unsafe" }, async () => {
+        executed += 1;
+        return "unexpected";
+      }),
+  ).rejects.toBeTruthy();
+  expect(executed).toBe(0);
+  const record = await store.get("job-pre-cancelled", "example");
+  expect(record?.status).toBe("failed");
+  expect(record?.error).toBe("任务已取消");
+  expect(activities.at(-1)).toMatchObject({ status: "cancelled" });
+});
+
+test("a stale task attempt cannot overwrite a newer checkpoint", async () => {
+  const store = new MemoryTaskStore();
+  const base = {
+    jobId: "stale-job",
+    taskId: "task",
+    fingerprint: "fp",
+    version: "1",
+    effect: "pure" as const,
+    leaseMs: 1,
+  };
+  const first = await store.claim({ ...base, now: "2026-01-01T00:00:00.000Z" });
+  expect(first.kind).toBe("claimed");
+  await store.expireLeases("stale-job", "2026-01-01T00:00:01.000Z");
+  const second = await store.claim({ ...base, now: "2026-01-01T00:00:02.000Z" });
+  expect(second.kind).toBe("claimed");
+  expect(second.record.attempt).toBe(2);
+  await store.succeed("stale-job", "task", "newer", "2026-01-01T00:00:03.000Z", 2);
+  await expect(
+    store.fail("stale-job", "task", "stale", "2026-01-01T00:00:04.000Z", 1),
+  ).rejects.toThrow(/没有处于运行状态|尝试版本/);
+  expect((await store.get("stale-job", "task"))?.output).toBe("newer");
+});
+
+test("copyCheckpoints reuses succeeded tasks under a new job id", async () => {
+  const store = new MemoryTaskStore();
+  await new TaskRunner(store).forJob("old-job").run(spec({ value: 1 }), async () => "original");
+  const copied = await store.copyCheckpoints?.(
+    "old-job",
+    "new-job",
+    (task) => task.taskId === "example",
+    "2026-01-01T00:00:00.000Z",
+  );
+  expect(copied).toBe(1);
+  const output = await new TaskRunner(store)
+    .forJob("new-job")
+    .run(spec({ value: 1 }), async () => "must-not-run");
+  expect(output).toBe("original");
 });

@@ -58,6 +58,13 @@ export function useRunMonitor(runId: string | null) {
   const runStatus = detail.data?.run.status;
   const shouldStreamActivities = Boolean(runId) && (runStatus === undefined || isActive(runStatus));
 
+  // When the detail poller observes a terminal state, pull the durable activity history once so
+  // activities emitted while the SSE stream was reconnecting are not permanently missed.
+  useEffect(() => {
+    if (!runId || runStatus === undefined || isActive(runStatus)) return;
+    void queryClient.invalidateQueries({ queryKey: ["runs", runId, "activities"] });
+  }, [queryClient, runId, runStatus]);
+
   useEffect(() => {
     if (!runId || !shouldStreamActivities) {
       setActivityStreamState("idle");
@@ -73,6 +80,12 @@ export function useRunMonitor(runId: string | null) {
       const afterSequence =
         lastSequenceRef.current.runId === runId ? lastSequenceRef.current.value : 0;
       setActivityStreamState(attempt ? "retrying" : "connecting");
+      const scheduleReconnect = () => {
+        if (!current()) return;
+        attempt += 1;
+        setActivityStreamState(attempt >= 5 ? "unavailable" : "retrying");
+        retry = setTimeout(() => void connect(), Math.min(1_000 * 2 ** attempt, 15_000));
+      };
       try {
         await streamRunActivities(runId, {
           signal: controller.signal,
@@ -93,15 +106,16 @@ export function useRunMonitor(runId: string | null) {
             void queryClient.invalidateQueries({ queryKey: ["runs", runId] });
           },
         });
+        // The run activity endpoint stays open while active; a clean EOF is still a disconnect
+        // (proxy idle close, deploy, restart) and must reconnect instead of staying "live".
+        scheduleReconnect();
       } catch (error) {
         if (!current()) return;
         if (isPermanentEventStreamError(error)) {
           setActivityStreamState("unavailable");
           return;
         }
-        attempt += 1;
-        setActivityStreamState(attempt >= 5 ? "unavailable" : "retrying");
-        retry = setTimeout(() => void connect(), Math.min(1_000 * 2 ** attempt, 15_000));
+        scheduleReconnect();
       }
     };
     void connect();

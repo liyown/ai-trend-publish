@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { runCommand } from "./main.ts";
+import { browserOpenCommand, runCommand } from "./main.ts";
 import { CLI_PORT, readConfig, stateDir } from "./state.ts";
 import { writeRelayCredential } from "../relay/credential.ts";
 
@@ -35,6 +35,15 @@ afterEach(() => {
 });
 
 const output = (): string => stdout.join("");
+
+test("Windows browser launch avoids cmd shell parsing of OAuth URLs", () => {
+  const url = 'http://127.0.0.1:53683/dashboard/workspace?token=abc&next="x"';
+  const win = browserOpenCommand(url, "win32");
+  expect(win.command.toLowerCase()).not.toContain("cmd");
+  expect(win.args.at(-1)).toBe(url);
+  expect(browserOpenCommand(url, "darwin")).toEqual({ command: "open", args: [url] });
+  expect(browserOpenCommand(url, "linux")).toEqual({ command: "xdg-open", args: [url] });
+});
 
 test("help and no-command print usage and succeed", async () => {
   expect(await runCommand(["help"])).toBe(0);

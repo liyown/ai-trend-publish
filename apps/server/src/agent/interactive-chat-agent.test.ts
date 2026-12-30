@@ -264,3 +264,100 @@ test("interactive agent returns the best accumulated response when the turn budg
   expect(calls).toBe(2);
   expect(result.content).toBe("第一段第二段");
 });
+
+test("interactive agent refuses unadvertised action tools on the final turn", async () => {
+  let executed = 0;
+  let advertised: string[] = [];
+  const events: InteractiveChatAgentEvent[] = [];
+  const model: ChatClient = {
+    async complete(input) {
+      advertised = (input.tools ?? []).map((tool) => tool.name);
+      return {
+        content: "最后一轮直接回复。",
+        toolCalls: [
+          {
+            id: "write-1",
+            name: "write_source",
+            arguments: JSON.stringify({ text: "不应执行" }),
+          },
+        ],
+      };
+    },
+  };
+
+  const result = await new InteractiveChatAgent(model).runTurn({
+    messages: [{ role: "user", content: "执行写入" }],
+    tools: [
+      {
+        name: "write_source",
+        label: "写入来源",
+        description: "写入来源",
+        inputSchema: { type: "object" },
+        async execute() {
+          executed += 1;
+          return { ok: true };
+        },
+      },
+    ],
+    interrupts: [],
+    signal: new AbortController().signal,
+    maxTurns: 1,
+    onEvent(event) {
+      events.push(event);
+    },
+  });
+
+  expect(advertised).toEqual([]);
+  expect(executed).toBe(0);
+  const failed = events.find((event) => event.type === "tool.failed");
+  expect(failed).toMatchObject({
+    type: "tool.failed",
+    turn: 1,
+    label: "写入来源",
+    category: "action",
+  });
+  if (failed?.type === "tool.failed") expect(failed.error).toContain("write_source");
+  const toolMessage = result.messages.find((message) => message.role === "tool");
+  expect(toolMessage?.content).toContain("最后一轮只能调用交互");
+  expect(result.content).toBe("最后一轮直接回复。");
+});
+
+test("interactive agent still allows interrupts on the final turn", async () => {
+  let parsed = 0;
+  const model: ChatClient = {
+    async complete() {
+      return {
+        content: "",
+        toolCalls: [
+          {
+            id: "ask-1",
+            name: "ask_user",
+            arguments: JSON.stringify({ question: "继续吗" }),
+          },
+        ],
+      };
+    },
+  };
+
+  const result = await new InteractiveChatAgent(model).runTurn({
+    messages: [{ role: "user", content: "确认" }],
+    tools: [],
+    interrupts: [
+      {
+        name: "ask_user",
+        label: "提问",
+        description: "提问",
+        inputSchema: { type: "object" },
+        parse(value) {
+          parsed += 1;
+          return value;
+        },
+      },
+    ],
+    signal: new AbortController().signal,
+    maxTurns: 1,
+  });
+
+  expect(parsed).toBe(1);
+  expect(result.outcome?.name).toBe("ask_user");
+});

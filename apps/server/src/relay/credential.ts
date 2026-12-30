@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -27,7 +28,8 @@ export interface RelayCredentialSummary {
   hasRefreshToken: boolean;
 }
 
-const LIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing", "canceling", "past_due"]);
+/** Shared live subscription statuses (must stay aligned with the relay verifier and UI). */
+export const LIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing", "canceling", "past_due"]);
 
 function stateDir(): string {
   const override = process.env.TRENDPUBLISH_HOME?.trim();
@@ -71,7 +73,7 @@ export function writeRelayCredential(credential: RelayCredential): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   // Write-then-rename so a crash mid-write can never leave a truncated credential behind.
   const file = relayCredentialPath();
-  const temp = `${file}.${process.pid}.tmp`;
+  const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
     writeFileSync(temp, `${JSON.stringify(credential, null, 2)}\n`, { mode: 0o600 });
     renameSync(temp, file);

@@ -77,6 +77,16 @@ const KEYS = {
 
 const MAX_HISTORY_ITEMS = 100;
 
+// Serializes all read-modify-write mutations on chrome.storage.local so concurrent sync ticks,
+// message handlers and delivery progress updates cannot overwrite each other's changes.
+let storageTail: Promise<unknown> = Promise.resolve();
+
+function withStorageLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = storageTail.catch(() => undefined).then(fn);
+  storageTail = next.catch(() => undefined);
+  return next;
+}
+
 export async function getSettings(): Promise<ExtensionSettings> {
   const data = await chrome.storage.local.get(KEYS.settings);
   const stored = data[KEYS.settings] as Partial<ExtensionSettings> | undefined;
@@ -86,12 +96,14 @@ export async function getSettings(): Promise<ExtensionSettings> {
 }
 
 export async function saveSettings(patch: Partial<ExtensionSettings>): Promise<ExtensionSettings> {
-  const next = { ...(await getSettings()), ...patch };
-  next.serverUrl = normalizeServerUrl(next.serverUrl);
-  next.pairingToken = next.pairingToken.trim();
-  next.pollIntervalSec = Math.min(300, Math.max(30, Math.round(next.pollIntervalSec || 30)));
-  await chrome.storage.local.set({ [KEYS.settings]: next });
-  return next;
+  return withStorageLock(async () => {
+    const next = { ...(await getSettings()), ...patch };
+    next.serverUrl = normalizeServerUrl(next.serverUrl);
+    next.pairingToken = next.pairingToken.trim();
+    next.pollIntervalSec = Math.min(300, Math.max(30, Math.round(next.pollIntervalSec || 30)));
+    await chrome.storage.local.set({ [KEYS.settings]: next });
+    return next;
+  });
 }
 
 export async function getRuntimeState(): Promise<ExtensionRuntimeState> {
@@ -109,10 +121,12 @@ export async function getRuntimeState(): Promise<ExtensionRuntimeState> {
 export async function updateRuntimeState(
   updater: (current: ExtensionRuntimeState) => ExtensionRuntimeState,
 ): Promise<ExtensionRuntimeState> {
-  const current = await getRuntimeState();
-  const next = updater(current);
-  await chrome.storage.local.set({ [KEYS.runtime]: next });
-  return next;
+  return withStorageLock(async () => {
+    const current = await getRuntimeState();
+    const next = updater(current);
+    await chrome.storage.local.set({ [KEYS.runtime]: next });
+    return next;
+  });
 }
 
 export async function getSyncHistory(): Promise<SyncHistoryEntry[]> {
@@ -121,17 +135,21 @@ export async function getSyncHistory(): Promise<SyncHistoryEntry[]> {
 }
 
 export async function appendSyncHistory(entry: SyncHistoryEntry): Promise<SyncHistoryEntry[]> {
-  const current = await getSyncHistory();
-  const next = [entry, ...current.filter((item) => item.id !== entry.id)].slice(
-    0,
-    MAX_HISTORY_ITEMS,
-  );
-  await chrome.storage.local.set({ [KEYS.history]: next });
-  return next;
+  return withStorageLock(async () => {
+    const current = await getSyncHistory();
+    const next = [entry, ...current.filter((item) => item.id !== entry.id)].slice(
+      0,
+      MAX_HISTORY_ITEMS,
+    );
+    await chrome.storage.local.set({ [KEYS.history]: next });
+    return next;
+  });
 }
 
 export async function clearSyncHistory(): Promise<void> {
-  await chrome.storage.local.set({ [KEYS.history]: [] });
+  await withStorageLock(async () => {
+    await chrome.storage.local.set({ [KEYS.history]: [] });
+  });
 }
 
 export function subscribeStorageChanges(callbacks: {

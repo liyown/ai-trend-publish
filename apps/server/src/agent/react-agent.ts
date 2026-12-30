@@ -147,7 +147,10 @@ export class ReactAgent {
     let terminalCandidate: JsonObject | undefined;
     let finalizationFailure: string | undefined;
     let lastFailure: string | undefined;
-    const failedToolCalls = new Map<string, { count: number; payload: JsonObject }>();
+    const failedToolCalls = new Map<
+      string,
+      { count: number; payload: JsonObject; retryable: boolean }
+    >();
     const contextTargetTokens = contextWindowTargetTokens(
       this.model.capabilities?.contextWindowTokens,
     );
@@ -170,12 +173,12 @@ export class ReactAgent {
           content: `只剩最后 ${remainingTurns} 轮。停止扩展研究，先整理已有材料，尽快调用 ${finalToolName} 提交结构化结果；剩余轮次只用于修补校验错误。`,
         });
       }
-      const modelMessages = fitContext(messages, contextTargetTokens);
       const availableDefinitions = finalTurn
         ? definitions.filter((definition) => definition.name === finalToolName)
         : terminalCandidate && input.terminal.repair
           ? definitions.filter((definition) => definition.name !== input.terminal.name)
           : definitions;
+      const modelMessages = fitContext(messages, contextTargetTokens, availableDefinitions);
       const output = await input.task.run(
         {
           id: `agent/turn/${turn}`,
@@ -188,6 +191,8 @@ export class ReactAgent {
             tools: availableDefinitions,
             toolChoice: finalTurn ? finalToolName : "auto",
           },
+          // Final-turn failures must be retryable on resume; never cache a failed finalization.
+          ...(finalTurn ? { transient: true } : {}),
         },
         async (signal, task) => {
           const output = await completeWithToolChoiceFallback(
@@ -262,6 +267,16 @@ export class ReactAgent {
           messages.push(toolObservation(call, { ok: false, error: message }));
           continue;
         }
+        const allowedNames = new Set(availableDefinitions.map((definition) => definition.name));
+        if (!allowedNames.has(call.name)) {
+          messages.push(
+            toolObservation(call, {
+              ok: false,
+              error: `当前轮次只能调用：${[...allowedNames].join("、")}，不能调用 ${call.name}`,
+            }),
+          );
+          continue;
+        }
         // Include the arguments digest in task IDs so a resumed run whose model repeats a
         // different call at the same turn/index executes it instead of colliding with the
         // previous checkpoint fingerprint.
@@ -326,9 +341,11 @@ export class ReactAgent {
           messages.push(toolObservation(call, { ok: false, error: `未知工具：${call.name}` }));
           continue;
         }
-        const failureSignature = `${call.name}:${argsDigest}`;
+        const failureSignature = `${call.name}:${(
+          await fingerprint(failureSignatureInput(call.name, parsed))
+        ).slice(0, 12)}`;
         const previousFailure = failedToolCalls.get(failureSignature);
-        if (previousFailure && previousFailure.count >= 2) {
+        if (previousFailure && previousFailure.count >= 2 && !previousFailure.retryable) {
           const repeatWarning = repeatedFailureWarning(tool.name, previousFailure.count);
           messages.push(
             toolObservation(call, {
@@ -345,7 +362,11 @@ export class ReactAgent {
             count > 1
               ? { ...payload, repeatWarning: repeatedFailureWarning(tool.name, count) }
               : payload;
-          failedToolCalls.set(failureSignature, { count, payload: nextPayload });
+          failedToolCalls.set(failureSignature, {
+            count,
+            payload: nextPayload,
+            retryable: payload.retryable === true,
+          });
           lastFailure =
             typeof nextPayload.error === "string"
               ? nextPayload.error
@@ -377,7 +398,9 @@ export class ReactAgent {
             });
             continue;
           }
-          failedToolCalls.delete(failureSignature);
+          // Any successful tool call may change the world (e.g. fetch_url adds a new material),
+          // so stale failure signatures must not block a retry of an earlier call.
+          failedToolCalls.clear();
           messages.push(toolObservation(call, { ok: true, result: observedResult }));
         } catch (error) {
           // Task-level recovery signals must not be converted into tool observations: retrying the
@@ -528,22 +551,56 @@ function bounded(value: number | undefined, fallback: number, minimum: number, m
   return resolved;
 }
 
-function fitContext(messages: ChatMessage[], maxTokens: number): ChatMessage[] {
-  const maxCharacters = maxTokens * 4;
-  if (JSON.stringify(messages).length <= maxCharacters) return structuredClone(messages);
+function estimateTokens(text: string): number {
+  let cjk = 0;
+  let other = 0;
+  for (const character of text) {
+    const code = character.codePointAt(0) ?? 0;
+    if (
+      (code >= 0x2e80 && code <= 0x9fff) ||
+      (code >= 0xf900 && code <= 0xfaff) ||
+      (code >= 0xff00 && code <= 0xffef)
+    ) {
+      cjk += 1;
+    } else {
+      other += 1;
+    }
+  }
+  // CJK is roughly 1 token/char in common tokenizers; latin text is conservatively ~4 chars/token.
+  return Math.ceil(cjk + other / 4);
+}
+
+function fitContext(
+  messages: ChatMessage[],
+  maxTokens: number,
+  tools: ChatToolDefinition[] = [],
+): ChatMessage[] {
+  const toolTokens = estimateTokens(JSON.stringify(tools));
+  if (estimateTokens(JSON.stringify(messages)) + toolTokens <= maxTokens) {
+    return structuredClone(messages);
+  }
   const fixed = messages.slice(0, 2);
+  const fixedTokens = estimateTokens(JSON.stringify(fixed)) + 200;
+  const availableTokens = Math.max(256, maxTokens - toolTokens - fixedTokens);
   const groups: ChatMessage[][] = [];
   for (const message of messages.slice(2)) {
     if (message.role === "assistant" || !groups.length) groups.push([message]);
     else groups.at(-1)!.push(message);
   }
   const selected: ChatMessage[][] = [];
-  let characters = JSON.stringify(fixed).length + 200;
-  for (const group of groups.reverse()) {
-    const size = JSON.stringify(group).length;
-    if (characters + size > maxCharacters && selected.length) break;
-    selected.unshift(group);
-    characters += size;
+  let usedTokens = 0;
+  for (const group of [...groups].reverse()) {
+    const size = estimateTokens(JSON.stringify(group));
+    if (usedTokens + size <= availableTokens) {
+      selected.unshift(group);
+      usedTokens += size;
+      continue;
+    }
+    if (!selected.length) {
+      const shrunk = shrinkMessageGroup(group, availableTokens);
+      selected.unshift(shrunk);
+    }
+    break;
   }
   return [
     ...structuredClone(fixed),
@@ -553,4 +610,45 @@ function fitContext(messages: ChatMessage[], maxTokens: number): ChatMessage[] {
     },
     ...structuredClone(selected.flat()),
   ];
+}
+
+function shrinkMessageGroup(group: ChatMessage[], maxTokens: number): ChatMessage[] {
+  const cloned = structuredClone(group);
+  for (let iteration = 0; iteration < 8; iteration += 1) {
+    const tokens = estimateTokens(JSON.stringify(cloned));
+    if (tokens <= maxTokens) break;
+    let longest: ChatMessage | undefined;
+    for (const message of cloned) {
+      if (message.role === "system") continue;
+      if (
+        typeof message.content === "string" &&
+        (!longest || message.content.length > (longest.content?.length ?? 0))
+      ) {
+        longest = message;
+      }
+    }
+    if (!longest || typeof longest.content !== "string" || longest.content.length < 120) break;
+    const ratio = Math.max(0.08, Math.min(0.8, maxTokens / Math.max(1, tokens)));
+    const keep = Math.max(100, Math.floor(longest.content.length * ratio));
+    const head = Math.floor(keep * 0.6);
+    const tail = Math.max(0, keep - head);
+    longest.content = `${longest.content.slice(0, head)}\n…[已截断，共 ${longest.content.length} 字符]…\n${
+      tail ? longest.content.slice(-tail) : ""
+    }`;
+  }
+  return cloned;
+}
+
+function failureSignatureInput(toolName: string, parsed: JsonObject): JsonObject {
+  if (toolName !== "locate_material_quotes") return parsed;
+  const requests = parsed.requests;
+  if (!Array.isArray(requests)) return parsed;
+  return {
+    ...parsed,
+    requests: requests.map((item) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+      const { key: _key, ...rest } = item as JsonObject;
+      return rest;
+    }),
+  };
 }

@@ -56,7 +56,32 @@ export async function exchangePairingTicket(
     }
     throw new ServerClientError(message, response.status);
   }
-  return (await response.json()) as ExtensionPairExchangeResponse;
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new ServerClientError(t("lib.pairExchangeInvalid"), response.status);
+  }
+  return parsePairingExchangeResponse(payload);
+}
+
+/** Validates the untrusted pairing exchange response before any token is persisted. */
+export function parsePairingExchangeResponse(value: unknown): ExtensionPairExchangeResponse {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new ServerClientError(t("lib.pairExchangeInvalid"));
+  }
+  const record = value as Record<string, unknown>;
+  if (record.ok !== true) {
+    throw new ServerClientError(t("lib.pairExchangeInvalid"));
+  }
+  const pairingToken = typeof record.pairingToken === "string" ? record.pairingToken.trim() : "";
+  const connectionId = typeof record.connectionId === "string" ? record.connectionId.trim() : "";
+  const nodeName = typeof record.nodeName === "string" ? record.nodeName.trim() : "";
+  const serverVersion = typeof record.serverVersion === "string" ? record.serverVersion.trim() : "";
+  if (!pairingToken || !connectionId || !nodeName || !serverVersion) {
+    throw new ServerClientError(t("lib.pairExchangeInvalid"));
+  }
+  return { ok: true, connectionId, nodeName, pairingToken, serverVersion };
 }
 
 export class ServerClientError extends Error {

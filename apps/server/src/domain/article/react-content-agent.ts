@@ -83,7 +83,7 @@ export class ContentReactAgent {
         repair: {
           name: "repair_master_content",
           description:
-            "修补上一次未通过校验的候选稿。只提交出错字段的替换值；未提交字段保持不变。可修补 evidence（增量合并，新 ID 会追加）、bodyMarkdown、title、digest、topic、angle、synopsis、thesis、outline 和 claims。",
+            "修补上一次未通过校验的候选稿。只提交出错字段的替换值；未提交字段保持不变。可修补 evidence（按 ID 与字段合并，新 ID 会追加，同类型 locator 按字段合并）、removeEvidenceIds（删除无效证据）以及 bodyMarkdown、title、digest、topic、angle、synopsis、thesis、outline 和 claims。",
           inputSchema: masterContentRepairSchema,
           apply: applyMasterContentRepair,
         },
@@ -225,13 +225,19 @@ export class ContentReactAgent {
         name: "read_material_content",
         version: "1",
         description:
-          "按材料 ID 分段阅读冻结素材正文或转录，用于深入理解上下文。默认每次返回前 16000 字，超出时可传 offset 续读。证据定位优先使用 locate_material_quotes；若某条查询未找到匹配，可直接使用本工具返回正文中的逐字连续原文作为 locator.excerpt（系统会校验与原文完全一致）。materialId 必须是 fetch_url 返回的素材 ID，不能使用 search_web / browse_feed 的 candidateId。",
+          "按材料 ID 分段阅读冻结素材正文或转录，用于深入理解上下文。默认每次返回前 16000 字，超出时可传 offset 续读；默认读取 content，content 为空时自动改用 transcript，也可通过 source 指定读取 content 或 transcript。证据定位优先使用 locate_material_quotes；若某条查询未找到匹配，可直接使用本工具返回正文中的逐字连续原文作为 locator.excerpt（系统会校验与原文完全一致）。materialId 必须是 fetch_url 返回的素材 ID，不能使用 search_web / browse_feed 的 candidateId。",
         inputSchema: {
           type: "object",
           additionalProperties: false,
           required: ["materialId"],
           properties: {
             materialId: { type: "string", minLength: 1 },
+            source: {
+              type: "string",
+              enum: ["content", "transcript"],
+              description:
+                "选择要读取的文本来源；默认 content（为空时自动改用可用的 transcript）。",
+            },
             offset: { type: "integer", minimum: 0 },
             maxChars: { type: "integer", minimum: 500, maximum: MATERIAL_READ_MAX_CHARS },
           },
@@ -240,6 +246,10 @@ export class ContentReactAgent {
           const materialId = requiredText(value.materialId, "材料 ID");
           const material = materials.find((item) => item.id === materialId);
           if (!material) throw missingMaterialError(materialId);
+          const source = value.source;
+          if (source !== undefined && source !== "content" && source !== "transcript") {
+            throw new Error("读取文本来源 source 必须是 content 或 transcript");
+          }
           const offset =
             value.offset === undefined ? 0 : requiredInteger(value.offset, "读取偏移量");
           const maxChars =
@@ -249,7 +259,7 @@ export class ContentReactAgent {
                   MATERIAL_READ_MAX_CHARS,
                   Math.max(500, requiredInteger(value.maxChars, "读取字符上限")),
                 );
-          return materialWindowForAgent(material, offset, maxChars);
+          return materialWindowForAgent(material, offset, maxChars, source);
         },
       },
     ];
@@ -269,7 +279,9 @@ export class ContentReactAgent {
           return materials
             .filter((material) =>
               query
-                ? `${material.title}\n${material.content ?? ""}`.toLowerCase().includes(query)
+                ? `${material.title}\n${material.content ?? ""}\n${material.transcript ?? ""}`
+                    .toLowerCase()
+                    .includes(query)
                 : true,
             )
             .slice(0, 20)
@@ -448,27 +460,55 @@ export class ContentReactAgent {
       ? `标题建议长度：${this.options.titleRange.minLength}-${this.options.titleRange.maxLength} 字。`
       : undefined;
     const requestedTopic = input.requestedTopic?.trim();
+    const exposedTools = this.options.tools ?? [];
+    const hasSearch = exposedTools.some((tool) => tool.capability === "search");
+    const hasFeed = exposedTools.some((tool) => tool.capability === "feed");
+    const hasFetch = exposedTools.some((tool) => tool.capability === "fetch");
+    const topicToolInstruction =
+      hasSearch && hasFetch
+        ? "若现有材料与该主题无关，必须围绕该主题调用 search_web 并用 fetch_url 抓取原文补充材料，而不是更换主题。"
+        : hasSearch
+          ? "若现有材料与该主题无关，必须围绕该主题调用 search_web 检索补充材料（搜索摘要不能直接作为证据），而不是更换主题。"
+          : hasFetch
+            ? "若现有材料与该主题无关，必须围绕该主题调用 fetch_url 抓取原文补充材料，而不是更换主题。"
+            : "若现有材料与该主题无关，应仅基于现有材料谨慎写作并明确说明信息不足，不得更换主题，也不得虚构事实。";
+    const briefingActions = [
+      hasFetch ? "直接调用 fetch_url 精读原文核验" : undefined,
+      hasSearch ? "必要时调用 search_web 补充背景或反例" : undefined,
+    ].filter((value): value is string => Boolean(value));
+    const discoveryTools = [
+      hasSearch ? "search_web" : undefined,
+      hasFeed ? "browse_feed" : undefined,
+    ].filter((value): value is string => Boolean(value));
     return [
       "你是内容生产 ReAct Agent。自主决定研究、抓取、证据核验与写作的顺序，写稿中若发现缺少事实或反例可随时补搜，不遵循固定流水线。",
       ...(requestedTopic
         ? [
-            `本次用户明确指定了主题（最高优先级，必须严格遵守）：${requestedTopic}。文章的选题、标题、摘要、正文、论点和证据都必须围绕该主题展开；禁止改写成 preGatheredBriefing、搜索候选或绑定数据源中的其他热点。若现有材料与该主题无关，必须围绕该主题调用 search_web 并用 fetch_url 抓取原文补充材料，而不是更换主题。`,
+            `本次用户明确指定了主题（最高优先级，必须严格遵守）：${requestedTopic}。文章的选题、标题、摘要、正文、论点和证据都必须围绕该主题展开；禁止改写成 preGatheredBriefing、搜索候选或绑定数据源中的其他热点。${topicToolInstruction}`,
           ]
         : []),
       "搜索摘要不能作为证据；具体外部事实必须引用抓取材料中的可定位证据。没有证据时可以写分析框架和行动建议，但不得虚构事实。",
       requestedTopic
         ? "输入中已提供 preGatheredBriefing（系统已完成数据源并发预采集与聚类）时，freshSignals 仅作为可能与指定主题相关的参考；与指定主题无关的信号一律忽略，不得据此选题。"
-        : "若输入中已提供 preGatheredBriefing（系统已完成所有数据源并发预采集、跨源聚类与去重），优先从 freshSignals 中挑选高优先级、多源共振（resonanceCount > 1）的新鲜选题，直接调用 fetch_url 精读原文核验，必要时调用 search_web 补充背景或反例。",
+        : `若输入中已提供 preGatheredBriefing（系统已完成所有数据源并发预采集、跨源聚类与去重），优先从 freshSignals 中挑选高优先级、多源共振（resonanceCount > 1）的新鲜选题${briefingActions.length ? `，${briefingActions.join("，")}` : ""}。`,
       "preGatheredBriefing.recentArticles 列出了近 7 天该身份/方案已发布文章；除非有实质新进展，请勿重复写相同题材。",
       "写作风格铁律：保持自然、克制、具体的人类编辑表达；禁止机械总分总套话、刻意升华和空洞过渡词（如“总而言之”“综上所述”“值得注意的是”“不仅如此”“毫无疑问”）。",
       "不要输出隐藏推理。通过工具获取 observation，完成后调用 submit_master_content。",
       "submit_master_content 中 claims、evidence、outline 必须是数组。每条 claim 必须有非空且唯一的 id、statement 和 evidenceIds。",
       "每条 evidence 必须有非空且唯一的 id、statement、materialId 和 locator；materialId 必须原样使用 fetch_url 返回的材料 ID，禁止留空或自行编造。",
-      "search_web / browse_feed 返回的 candidateId 只是候选标识，不是材料 ID，不能传给 read_material_content 或 locate_material_quotes；必须先用 fetch_url 抓取对应 url，再用 fetch_url 返回的材料 ID 读取和引用。",
-      "fetch_url 返回的材料包含 contentLength、preview 和 truncated。请根据内容自行判断抓取质量：若 preview 明显只有导航、登录/验证提示、反爬占位或与目标无关，不要把该材料当作证据；可改用 useBuiltIn:true 跳过第三方抓取连接重试、useExtension:true 走浏览器扩展、换其它候选 URL，或重新 search_web。",
+      ...(discoveryTools.length
+        ? [
+            `${discoveryTools.join(" / ")} 返回的 candidateId 只是候选标识，不是材料 ID，不能传给 read_material_content 或 locate_material_quotes；必须先用${hasFetch ? " fetch_url " : "抓取工具"}抓取对应 url，再用抓取返回的材料 ID 读取和引用。`,
+          ]
+        : []),
+      ...(hasFetch
+        ? [
+            "fetch_url 返回的材料包含 contentLength、preview 和 truncated。请根据内容自行判断抓取质量：若 preview 明显只有导航、登录/验证提示、反爬占位或与目标无关，不要把该材料当作证据；可改用 useBuiltIn:true 跳过第三方抓取连接重试、useExtension:true 走浏览器扩展、换其它候选 URL，或重新搜索。",
+          ]
+        : []),
       '正文引用格式必须是 [来源](evidence://证据ID)，其中证据 ID 必须与 evidence 数组中的 id 完全一致。提交文本证据前，优先把所有 evidence 的 materialId 和待核验陈述批量传给 locate_material_quotes；locator 使用返回的 {type:"text",source,start,end}，不要抄写 excerpt。若 locate_material_quotes 对某条返回未找到，不要重复相同查询：改用 read_material_content 核对正文后，把正文中逐字连续的原文作为 locator.excerpt，或改用其他材料/来源。',
       "正文使用纯 Markdown / annotated Markdown，禁止包含原始 HTML 标签（如 <br>、<div>）、远程图片（![...](https://...)）或 asset-request 资源引用；配图会由发布层按渠道布局另行处理。",
-      "首次完整提交失败后，候选稿会被保留，之后只能调用 repair_master_content 修补失败字段（未提交的字段保持不变）：证据定位或摘录失败时先用 locate_material_quotes 批量定位，未找到的条目不要重复相同查询，可改用 read_material_content 后直接引用正文逐字摘录，再只提交修正后的 evidence（新证据 ID 会追加）；正文引用缺失/错误或原始 HTML 时只提交修正后的 bodyMarkdown；标题、摘要、结构、论点等字段有误时直接提交对应字段（claims 需提交完整数组）。不要丢弃已通过的其他字段，也不要再次完整提交。",
+      "首次完整提交失败后，候选稿会被保留，之后只能调用 repair_master_content 修补失败字段（未提交的字段保持不变）：证据定位或摘录失败时先用 locate_material_quotes 批量定位，未找到的条目不要重复相同查询，可改用 read_material_content 后直接引用正文逐字摘录，再只提交修正后的 evidence（新证据 ID 会追加；无法修正的证据可用 removeEvidenceIds 删除）；正文引用缺失/错误或原始 HTML 时只提交修正后的 bodyMarkdown；标题、摘要、结构、论点等字段有误时直接提交对应字段（claims 需提交完整数组）。不要丢弃已通过的其他字段，也不要再次完整提交。",
       `策略：${this.options.strategyInstructions}`,
       ...(titleRangeLine ? [titleRangeLine] : []),
       `内容身份：${JSON.stringify(input.identity)}`,
@@ -565,7 +605,7 @@ const masterContentRepairSchema: JsonObject = {
   type: "object",
   additionalProperties: false,
   description:
-    "修补上一次未通过校验的候选稿。只提交需要修正的字段；未提交字段保持不变。evidence 按 ID 增量合并，新 ID 会追加到候选稿。",
+    "修补上一次未通过校验的候选稿。只提交需要修正的字段；未提交字段保持不变。evidence 按 ID 增量合并（同类型 locator 按字段深合并），新 ID 会追加到候选稿；removeEvidenceIds 用于删除无法修正的无效证据。",
   properties: {
     topic: { type: "string", minLength: 1 },
     angle: { type: "string", minLength: 1 },
@@ -607,7 +647,7 @@ const masterContentRepairSchema: JsonObject = {
       type: "array",
       minItems: 1,
       description:
-        "只包含需要修补或新增的证据；已有 ID 按字段合并，新 ID 会追加；未列出的证据保持不变。",
+        "只包含需要修补或新增的证据；已有 ID 按字段合并（同类型 locator 按字段深合并），新 ID 会追加；未列出的证据保持不变。",
       items: {
         type: "object",
         additionalProperties: false,
@@ -635,6 +675,13 @@ const masterContentRepairSchema: JsonObject = {
         },
       },
     },
+    removeEvidenceIds: {
+      type: "array",
+      uniqueItems: true,
+      items: { type: "string", minLength: 1 },
+      description:
+        "需要从候选稿中删除的证据 ID 列表（用于无法修正的无效证据）；删除后请确保正文引用和 claims 不再引用这些证据。",
+    },
   },
 };
 
@@ -653,9 +700,16 @@ function applyMasterContentRepair(candidate: JsonObject, patch: JsonObject): Jso
   const hasEvidence = patch.evidence !== undefined;
   const hasClaims = patch.claims !== undefined;
   const hasOutline = patch.outline !== undefined;
-  if (!presentTextFields.length && !hasEvidence && !hasClaims && !hasOutline) {
+  const hasRemoveEvidenceIds = patch.removeEvidenceIds !== undefined;
+  if (
+    !presentTextFields.length &&
+    !hasEvidence &&
+    !hasClaims &&
+    !hasOutline &&
+    !hasRemoveEvidenceIds
+  ) {
     throw new Error(
-      "结构化内容修补至少需要提交一个失败字段（例如 evidence、bodyMarkdown、title、digest、claims 或 outline）",
+      "结构化内容修补至少需要提交一个失败字段（例如 evidence、removeEvidenceIds、bodyMarkdown、title、digest、claims 或 outline）",
     );
   }
   const next = structuredClone(candidate);
@@ -664,35 +718,71 @@ function applyMasterContentRepair(candidate: JsonObject, patch: JsonObject): Jso
   }
   if (hasOutline) next.outline = requiredNonEmptyTextArray(patch.outline, "文章结构");
   if (hasClaims) next.claims = structuredClone(requiredArray(patch.claims, "论点"));
-  if (hasEvidence) {
-    const evidence = requiredArray(candidate.evidence, "候选稿证据").map((item, index) =>
-      structuredClone(jsonObject(item, `候选稿证据 ${index + 1}`)),
+  if (hasEvidence || hasRemoveEvidenceIds) {
+    const removeIds = new Set(
+      hasRemoveEvidenceIds ? requiredTextArray(patch.removeEvidenceIds, "删除证据 ID") : [],
     );
-    for (const [index, item] of array(patch.evidence).entries()) {
-      const repair = jsonObject(item, `证据修补 ${index + 1}`);
-      const id = requiredText(repair.id, `证据修补 ${index + 1} ID`);
-      const target = evidence.findIndex((current) => current.id === id);
-      if (target < 0) {
-        // New evidence IDs are appended so missing evidence can be added during repair.
-        evidence.push(structuredClone(repair));
-        continue;
+    let evidence = requiredArray(candidate.evidence, "候选稿证据")
+      .map((item, index) => structuredClone(jsonObject(item, `候选稿证据 ${index + 1}`)))
+      .filter((item) => !(typeof item.id === "string" && removeIds.has(item.id)));
+    if (hasEvidence) {
+      for (const [index, item] of array(patch.evidence).entries()) {
+        const repair = jsonObject(item, `证据修补 ${index + 1}`);
+        const id = requiredText(repair.id, `证据修补 ${index + 1} ID`);
+        const target = evidence.findIndex((current) => current.id === id);
+        if (target < 0) {
+          // New evidence IDs are appended so missing evidence can be added during repair.
+          evidence.push(structuredClone(repair));
+          continue;
+        }
+        const current = evidence[target]!;
+        evidence[target] = {
+          ...current,
+          ...(repair.statement !== undefined
+            ? { statement: requiredText(repair.statement, `证据 ${id}陈述`) }
+            : {}),
+          ...(repair.materialId !== undefined
+            ? { materialId: requiredText(repair.materialId, `证据 ${id}材料`) }
+            : {}),
+          ...(repair.locator !== undefined
+            ? {
+                locator: mergeRepairLocator(
+                  current.locator,
+                  jsonObject(repair.locator, `证据 ${id}定位`),
+                ),
+              }
+            : {}),
+        };
       }
-      evidence[target] = {
-        ...evidence[target]!,
-        ...(repair.statement !== undefined
-          ? { statement: requiredText(repair.statement, `证据 ${id}陈述`) }
-          : {}),
-        ...(repair.materialId !== undefined
-          ? { materialId: requiredText(repair.materialId, `证据 ${id}材料`) }
-          : {}),
-        ...(repair.locator !== undefined
-          ? { locator: structuredClone(jsonObject(repair.locator, `证据 ${id}定位`)) }
-          : {}),
-      };
     }
     next.evidence = evidence;
   }
   return next;
+}
+
+/** Deep-merges same-type locator fields so partial patches keep source/start/end. */
+function mergeRepairLocator(existing: JsonValue | undefined, patch: JsonObject): JsonObject {
+  if (!existing || typeof existing !== "object" || Array.isArray(existing)) {
+    return structuredClone(patch);
+  }
+  const previous = existing as JsonObject;
+  const next = structuredClone(patch);
+  if (next.type === undefined) next.type = previous.type;
+  else if (previous.type !== next.type) return next;
+  const merged: JsonObject = { ...structuredClone(previous), ...next };
+  if (next.type === "text") {
+    const patchHasRange =
+      next.source !== undefined || next.start !== undefined || next.end !== undefined;
+    const patchHasExcerpt = next.excerpt !== undefined;
+    if (patchHasExcerpt && !patchHasRange) {
+      delete merged.source;
+      delete merged.start;
+      delete merged.end;
+    } else if (patchHasRange && !patchHasExcerpt) {
+      delete merged.excerpt;
+    }
+  }
+  return merged;
 }
 
 function parseMasterContent(
@@ -882,7 +972,7 @@ function missingMaterialMessage(
 }
 
 function materialSummaryForAgent(material: MaterialSnapshot): JsonObject {
-  const fullText = material.content ?? material.transcript ?? "";
+  const fullText = firstNonEmptyText(material.content, material.transcript);
   const truncated = fullText.length > MATERIAL_PREVIEW_CHARS;
   return {
     id: material.id,
@@ -902,13 +992,33 @@ function materialWindowForAgent(
   material: MaterialSnapshot,
   offset: number,
   maxChars: number,
+  requestedSource?: "content" | "transcript",
 ): JsonObject {
-  const content = material.content ?? null;
-  const transcript = material.transcript ?? null;
-  const primary = content ?? transcript ?? "";
-  const slice = primary.slice(offset, offset + maxChars);
+  const content = typeof material.content === "string" ? material.content : "";
+  const transcript = typeof material.transcript === "string" ? material.transcript : "";
+  const source: "content" | "transcript" = (() => {
+    if (requestedSource === "content") {
+      if (!content.trim()) {
+        throw new Error(
+          `素材 ${material.id} 没有可用的 content 文本${transcript.trim() ? '；可改用 source:"transcript"' : ""}`,
+        );
+      }
+      return "content";
+    }
+    if (requestedSource === "transcript") {
+      if (!transcript.trim()) {
+        throw new Error(
+          `素材 ${material.id} 没有可用的 transcript 文本${content.trim() ? '；可改用 source:"content"' : ""}`,
+        );
+      }
+      return "transcript";
+    }
+    return content.trim().length > 0 || transcript.trim().length === 0 ? "content" : "transcript";
+  })();
+  const text = source === "content" ? content : transcript;
+  const slice = text.slice(offset, offset + maxChars);
   const nextOffset = offset + slice.length;
-  const truncated = nextOffset < primary.length;
+  const truncated = nextOffset < text.length;
   return {
     id: material.id,
     mediaType: material.mediaType,
@@ -916,13 +1026,20 @@ function materialWindowForAgent(
     sourceUrl: material.sourceUrl ?? null,
     publishedAt: material.publishedAt ?? null,
     sourceName: material.sourceName ?? null,
-    content: content !== null ? slice : null,
-    transcript: content === null && transcript !== null ? slice : null,
+    source,
+    content: source === "content" ? slice : null,
+    transcript: source === "transcript" ? slice : null,
+    contentLength: content.length,
+    transcriptLength: transcript.length,
     offset,
-    totalLength: primary.length,
+    totalLength: text.length,
     truncated,
     ...(truncated ? { nextOffset } : {}),
   };
+}
+
+function firstNonEmptyText(...values: Array<string | undefined>): string {
+  return values.find((value) => typeof value === "string" && value.trim().length > 0) ?? "";
 }
 
 function parseMaterialSnapshots(value: JsonValue): MaterialSnapshot[] {

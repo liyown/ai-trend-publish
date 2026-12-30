@@ -428,7 +428,8 @@ function AutomationDialog({
             onSave({
               ...form,
               name: form.name.trim(),
-              instructions: form.instructions?.trim() || undefined,
+              // Send an explicit empty string so clearing instructions persists server-side.
+              instructions: form.instructions?.trim() ?? "",
               keywords: splitLines(keywords),
             })
           }

@@ -1,7 +1,5 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
-
-/** Live subscription statuses that grant relay access (matches becomeopc LIVE_STATUSES). */
-const LIVE_STATUSES = new Set(["active", "canceling", "past_due"]);
+import { LIVE_SUBSCRIPTION_STATUSES } from "./credential.ts";
 
 export interface RelayEntitlement {
   sub: string;
@@ -56,7 +54,7 @@ export function createEntitlementVerifier(options: EntitlementVerifierOptions) {
       throw new EntitlementError(`entitlement 产品不匹配：${product || "缺失"}`);
     }
     const status = typeof payload.status === "string" ? payload.status : "";
-    if (!LIVE_STATUSES.has(status)) {
+    if (!LIVE_SUBSCRIPTION_STATUSES.has(status)) {
       throw new EntitlementError(`订阅状态不授予访问：${status || "缺失"}`);
     }
     if (typeof payload.sub !== "string" || !payload.sub) {

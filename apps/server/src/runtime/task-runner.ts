@@ -127,8 +127,39 @@ export class TaskRunner {
 
     const signal = this.signal(taskId, jobId);
     try {
+      if (isCancelledSignal(signal)) {
+        await this.store.fail(
+          jobId,
+          taskId,
+          JOB_CANCELLED_MESSAGE,
+          this.now().toISOString(),
+          claim.record.attempt,
+        );
+        this.publish({
+          type: "task.failed",
+          jobId,
+          taskId,
+          data: { error: JOB_CANCELLED_MESSAGE, cancelled: true },
+        });
+        await this.notifyActivity({
+          jobId,
+          taskId,
+          attempt: claim.record.attempt,
+          effect: claim.record.effect,
+          error: JOB_CANCELLED_MESSAGE,
+          status: "cancelled",
+          occurredAt: this.now().toISOString(),
+        });
+        throw signal.reason ?? new DOMException(JOB_CANCELLED_MESSAGE, "AbortError");
+      }
       const output = await execute(signal, this.createContext(jobId, taskId));
-      await this.store.succeed(jobId, taskId, output, this.now().toISOString());
+      await this.store.succeed(
+        jobId,
+        taskId,
+        output,
+        this.now().toISOString(),
+        claim.record.attempt,
+      );
       this.publish({ type: "task.succeeded", jobId, taskId });
       await this.notifyActivity({
         jobId,
@@ -151,7 +182,13 @@ export class TaskRunner {
           cancelled && !(error instanceof UnknownTaskOutcomeError)
             ? `${JOB_CANCELLED_MESSAGE}，无法确认外部副作用是否已经发生`
             : message;
-        await this.store.markUnknown(jobId, taskId, unknownMessage, this.now().toISOString());
+        await this.store.markUnknown(
+          jobId,
+          taskId,
+          unknownMessage,
+          this.now().toISOString(),
+          claim.record.attempt,
+        );
         this.publish({ type: "task.unknown", jobId, taskId, data: { error: unknownMessage } });
         await this.notifyActivity({
           jobId,
@@ -165,7 +202,13 @@ export class TaskRunner {
         throw new TaskNeedsAttentionError(jobId, taskId, unknownMessage);
       }
       if (cancelled) {
-        await this.store.fail(jobId, taskId, JOB_CANCELLED_MESSAGE, this.now().toISOString());
+        await this.store.fail(
+          jobId,
+          taskId,
+          JOB_CANCELLED_MESSAGE,
+          this.now().toISOString(),
+          claim.record.attempt,
+        );
         this.publish({
           type: "task.failed",
           jobId,
@@ -189,7 +232,13 @@ export class TaskRunner {
           output = await spec.fallback(error);
         } catch (fallbackError) {
           const fallbackMessage = `任务 ${taskId} 降级处理失败：${errorMessage(fallbackError)}（原始错误：${message}）`;
-          await this.store.fail(jobId, taskId, fallbackMessage, this.now().toISOString());
+          await this.store.fail(
+            jobId,
+            taskId,
+            fallbackMessage,
+            this.now().toISOString(),
+            claim.record.attempt,
+          );
           this.publish({ type: "task.failed", jobId, taskId, data: { error: fallbackMessage } });
           await this.notifyActivity({
             jobId,
@@ -202,7 +251,14 @@ export class TaskRunner {
           });
           throw new Error(fallbackMessage, { cause: fallbackError });
         }
-        await this.store.degrade(jobId, taskId, output, message, this.now().toISOString());
+        await this.store.degrade(
+          jobId,
+          taskId,
+          output,
+          message,
+          this.now().toISOString(),
+          claim.record.attempt,
+        );
         this.publish({ type: "task.degraded", jobId, taskId, data: { error: message } });
         await this.notifyActivity({
           jobId,
@@ -216,7 +272,7 @@ export class TaskRunner {
         });
         return output;
       }
-      await this.store.fail(jobId, taskId, message, this.now().toISOString());
+      await this.store.fail(jobId, taskId, message, this.now().toISOString(), claim.record.attempt);
       this.publish({ type: "task.failed", jobId, taskId, data: { error: message } });
       await this.notifyActivity({
         jobId,
@@ -259,6 +315,24 @@ export class TaskRunner {
     });
     const signal = this.signal(taskId, jobId);
     try {
+      if (isCancelledSignal(signal)) {
+        this.publish({
+          type: "task.failed",
+          jobId,
+          taskId,
+          data: { error: JOB_CANCELLED_MESSAGE, transient: true, cancelled: true },
+        });
+        await this.notifyActivity({
+          jobId,
+          taskId,
+          attempt,
+          effect,
+          error: JOB_CANCELLED_MESSAGE,
+          status: "cancelled",
+          occurredAt: this.now().toISOString(),
+        });
+        throw signal.reason ?? new DOMException(JOB_CANCELLED_MESSAGE, "AbortError");
+      }
       const output = await execute(signal, this.createContext(jobId, taskId));
       this.publish({ type: "task.succeeded", jobId, taskId, data: { transient: true } });
       await this.notifyActivity({
@@ -343,6 +417,18 @@ export class TaskRunner {
   private publish(event: RuntimeEventDraft): void {
     this.events?.publish(event);
   }
+}
+
+function isCancelledSignal(signal: AbortSignal): boolean {
+  if (!signal.aborted) return false;
+  const reason = signal.reason;
+  if (
+    (reason instanceof DOMException || reason instanceof Error) &&
+    reason.name === "TimeoutError"
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function normalizeTaskId(value: string): string {

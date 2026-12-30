@@ -212,6 +212,33 @@ export class InteractiveChatAgent {
       for (const call of calls) {
         const interrupt = interrupts.get(call.name);
         const tool = tools.get(call.name);
+        if (finalTurn && !interrupt) {
+          const description = tool
+            ? `最后一轮只能调用交互或候选工具，不能执行动作工具 ${call.name}`
+            : `未知工具：${call.name}`;
+          if (tool) {
+            let parsed: JsonObject | undefined;
+            try {
+              parsed = parseArguments(call);
+            } catch {
+              parsed = undefined;
+            }
+            await input.onEvent?.({
+              type: "tool.failed",
+              turn,
+              call: structuredClone(call),
+              ...(parsed ? { input: structuredClone(parsed) } : {}),
+              ...(parsed && tool.summarizeInput
+                ? { inputSummary: tool.summarizeInput(structuredClone(parsed)) }
+                : {}),
+              error: description,
+              label: tool.label,
+              category: "action",
+            });
+          }
+          messages.push(toolObservation(call, { ok: false, error: description }));
+          continue;
+        }
         let parsed: JsonObject;
         try {
           parsed = parseArguments(call);

@@ -399,7 +399,6 @@ test("repeated failing tool calls receive unified error hints and are short-circ
           toolCalls += 1;
           throw new AgentToolError("没有找到相关资料", {
             hint: "换一个关键词或来源",
-            retryable: true,
           });
         },
       },
@@ -423,7 +422,6 @@ test("repeated failing tool calls receive unified error hints and are short-circ
     ok: false,
     error: "没有找到相关资料",
     hint: "换一个关键词或来源",
-    retryable: true,
   });
   const third = JSON.parse(toolObservations.at(-1)!) as Record<string, unknown>;
   expect(third.repeated).toBe(true);
@@ -581,4 +579,121 @@ test("agent context budgeting follows the configured model context window", asyn
   const defaultContextMessages = await runProbe(undefined);
   expect(defaultContextMessages).not.toContain("较早的公开 Agent turn 已因上下文长度限制省略");
   expect(defaultContextMessages).toContain("payload-a-marker");
+});
+
+test("context budgeting truncates an oversized latest observation instead of overflowing", async () => {
+  let secondTurnMessages = "";
+  let calls = 0;
+  const model: ChatClient = {
+    capabilities: { contextWindowTokens: 4096 },
+    async complete(input) {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          content: "",
+          toolCalls: [{ id: "big", name: "probe", arguments: JSON.stringify({ query: "x" }) }],
+        };
+      }
+      secondTurnMessages = JSON.stringify(input.messages);
+      return {
+        content: "",
+        toolCalls: [
+          {
+            id: "submit-1",
+            name: "submit_result",
+            arguments: JSON.stringify({ title: "完成" }),
+          },
+        ],
+      };
+    },
+  };
+  await new ReactAgent(model).run({
+    system: "系统",
+    user: "开始",
+    tools: [
+      {
+        name: "probe",
+        version: "1",
+        description: "返回超长中文",
+        inputSchema: { type: "object" },
+        async execute() {
+          return { text: "中文内容很多".repeat(2_500) };
+        },
+      },
+    ],
+    terminal: {
+      name: "submit_result",
+      description: "提交",
+      inputSchema: { type: "object" },
+      parse(value) {
+        return { title: typeof value.title === "string" ? value.title : "" };
+      },
+    },
+    task: new TaskRunner(new MemoryTaskStore()).forJob("oversized-observation-job"),
+    budget: { maxTurns: 3 },
+  });
+
+  expect(calls).toBe(2);
+  expect(secondTurnMessages).toContain("已截断");
+  // 2500 * 6 CJK chars would be ~15k tokens; the shrunk payload must fit comfortably.
+  expect(secondTurnMessages.length).toBeLessThan(25_000);
+});
+
+test("retryable tool failures are not permanently blocked by the duplicate guard", async () => {
+  let modelCalls = 0;
+  let toolCalls = 0;
+  const model: ChatClient = {
+    async complete(input) {
+      modelCalls += 1;
+      const failureCount = input.messages.filter((message) => message.role === "tool").length;
+      return failureCount < 3
+        ? {
+            content: "",
+            toolCalls: [
+              {
+                id: `retry-${modelCalls}`,
+                name: "lookup",
+                arguments: JSON.stringify({ query: "same" }),
+              },
+            ],
+          }
+        : {
+            content: "",
+            toolCalls: [
+              {
+                id: "submit-1",
+                name: "submit_result",
+                arguments: JSON.stringify({ title: "完成" }),
+              },
+            ],
+          };
+    },
+  };
+  await new ReactAgent(model).run({
+    system: "使用工具",
+    user: "生成内容",
+    tools: [
+      {
+        name: "lookup",
+        version: "1",
+        description: "查询资料",
+        inputSchema: { type: "object" },
+        async execute() {
+          toolCalls += 1;
+          throw new AgentToolError("暂时不可用", { hint: "稍后重试", retryable: true });
+        },
+      },
+    ],
+    terminal: {
+      name: "submit_result",
+      description: "提交",
+      inputSchema: { type: "object" },
+      parse(value) {
+        return { title: typeof value.title === "string" ? value.title : "" };
+      },
+    },
+    task: new TaskRunner(new MemoryTaskStore()).forJob("retryable-guard-job"),
+    budget: { maxTurns: 5 },
+  });
+  expect(toolCalls).toBe(3);
 });

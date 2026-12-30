@@ -133,7 +133,9 @@ export async function adaptContentForWritingStyle(
         diagnostic.code === DiagnosticCode.EvidenceReferenceMissing ||
         (originalCitedIds.length > 0 && diagnostic.code === EvidenceDiagnosticCode.CitationMissing),
     );
-    if (!failures.length) {
+    const adaptedCitedIds = new Set(collectDocumentCitationIds(compilation.document));
+    const missingCitedIds = originalCitedIds.filter((id) => !adaptedCitedIds.has(id));
+    if (!failures.length && !missingCitedIds.length) {
       return {
         adaptation: {
           styleId: input.writingStyle.id,
@@ -147,13 +149,17 @@ export async function adaptContentForWritingStyle(
       };
     }
 
-    lastError = failures
-      .map((diagnostic) =>
-        diagnostic.code === EvidenceDiagnosticCode.CitationMissing
-          ? "原文包含有效证据引用，改写正文必须保留对应事实的 [来源](evidence://证据ID) 标记"
-          : diagnostic.message,
-      )
-      .join("；");
+    const errorMessages = failures.map((diagnostic) =>
+      diagnostic.code === EvidenceDiagnosticCode.CitationMissing
+        ? "原文包含有效证据引用，改写正文必须保留对应事实的 [来源](evidence://证据ID) 标记"
+        : diagnostic.message,
+    );
+    if (missingCitedIds.length) {
+      errorMessages.push(
+        `原文包含有效证据引用，改写正文必须保留对应事实的 [来源](evidence://证据ID) 标记（缺少：${missingCitedIds.join("、")}）`,
+      );
+    }
+    lastError = errorMessages.join("；");
     appendAdaptationRetryFeedback(response, lastError, messages);
   }
 

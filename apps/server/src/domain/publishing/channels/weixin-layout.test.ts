@@ -342,3 +342,76 @@ function schemaObject(value: unknown): Record<string, unknown> {
   }
   return value as Record<string, unknown>;
 }
+
+test("prompt-only checkpoint rejects unsafe HTML via parse-based allowlist", async () => {
+  const contentPackage = createWeixinLayoutCoveragePackage();
+  const base =
+    '<section style="background:#fff">' +
+    "<h2>一份覆盖长标题、引用、列表、代码、宽表格与多图场景的微信公众号排版样稿</h2>" +
+    "<p>这是一段较长导语，用来观察中文正文的行高、段间距与重点层级。</p>" +
+    "<blockquote>好的排版不改变内容，只让结构更容易理解。</blockquote>" +
+    "<pre>const layout = await render();</pre>" +
+    "<table><thead><tr><th>项目</th><th>说明</th><th>状态</th><th>备注</th></tr></thead>" +
+    "<tbody><tr><td>布局</td><td>宽表格移动端降级</td><td>完成</td><td>内容较长用于触发阈值</td></tr></tbody></table>" +
+    '<img src="asset://coverage-asset-1" alt="配图"></section>';
+  const input = {
+    contentPackage,
+    destinationId: "dynamic-html",
+    strategy: { mode: "adaptive" as const },
+    templateChecksum: "dynamic-template",
+  };
+  await expect(checkpointWeixinHtml({ ...input, contentHtml: base })).resolves.toMatchObject({
+    mode: "prompt_only",
+  });
+
+  const malicious = [
+    base + '<a href="jav&#x61;script:alert(1)">链接</a>',
+    base + "<a href=javascript:alert(1)>链接</a>",
+    base + "<svg/onload=alert(1)>",
+    base + '<img src="asset://coverage-asset-1" onerror="alert(1)">',
+    base + '<img src="data:text/html;base64,PHNjcmlwdD4=">',
+    base + '<iframe src="https://example.com"></iframe>',
+    base + "<script>alert(1)</script>",
+    base + '<form action="https://example.com"></form>',
+    base + '<meta http-equiv="refresh" content="0">',
+    base + '<div style="background:url(javascript:alert(1))">文本</div>',
+  ];
+  for (const contentHtml of malicious) {
+    await expect(checkpointWeixinHtml({ ...input, contentHtml })).rejects.toThrow(
+      /不安全|禁止|样式/,
+    );
+  }
+});
+
+test("DSL rejects fixed assets outside object:// and public http(s) URLs", () => {
+  const makeDsl = (uri: string) => {
+    const dsl = structuredClone(WEIXIN_LAYOUT_SPEC_EXAMPLE);
+    dsl.assets = [
+      {
+        id: "paper-texture",
+        uri,
+        mimeType: "image/png",
+        checksum: "a".repeat(64),
+        alt: "纸张纹理",
+      },
+    ];
+    return dsl;
+  };
+  for (const uri of ["object://assets/paper.png", "https://cdn.example.com/paper.png"]) {
+    const diagnostics = validateWeixinLayoutDsl(makeDsl(uri));
+    expect(diagnostics.filter((item) => item.pointer.startsWith("/assets"))).toEqual([]);
+  }
+  for (const uri of [
+    "javascript:alert(1)",
+    "data:image/png;base64,AAAA",
+    "file:///etc/passwd",
+    "http://127.0.0.1/a.png",
+    "http://169.254.169.254/a.png",
+    "https://localhost/a.png",
+    "object://../escape",
+    "ftp://example.com/a.png",
+  ]) {
+    const diagnostics = validateWeixinLayoutDsl(makeDsl(uri));
+    expect(diagnostics.map((item) => item.pointer)).toContain("/assets/0");
+  }
+});

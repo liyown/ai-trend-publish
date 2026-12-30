@@ -42,10 +42,16 @@ export interface CookieStoreAdapter {
 export interface VaultStorageAdapter {
   get(key: string): Promise<unknown>;
   set(key: string, value: unknown): Promise<void>;
+  remove?(key: string): Promise<void>;
 }
+
+export type VaultCipherKey = string | CryptoKey;
 
 const VAULT_MASTER_KEY_STORAGE = "tp_vault_master_key_v1";
 const VAULT_SLOTS_STORAGE = "tp_vault_slots_v1";
+const VAULT_KEY_DB_NAME = "trendpublish-vault-keys";
+const VAULT_KEY_STORE_NAME = "keys";
+const VAULT_KEY_RECORD_ID = "master";
 
 const platformMutexTail = new Map<string, Promise<unknown>>();
 let vaultStorageTail: Promise<unknown> = Promise.resolve();
@@ -106,8 +112,15 @@ async function importAesKey(keyBase64: string): Promise<CryptoKey> {
   );
 }
 
-export async function encryptJson<T>(value: T, keyBase64: string): Promise<EncryptedPayload> {
-  const key = await importAesKey(keyBase64);
+async function toCryptoKey(key: VaultCipherKey): Promise<CryptoKey> {
+  return typeof key === "string" ? await importAesKey(key) : key;
+}
+
+export async function encryptJson<T>(
+  value: T,
+  keyInput: VaultCipherKey,
+): Promise<EncryptedPayload> {
+  const key = await toCryptoKey(keyInput);
   const iv = new Uint8Array(new ArrayBuffer(12));
   globalThis.crypto.getRandomValues(iv);
   const encoded = new TextEncoder().encode(JSON.stringify(value));
@@ -119,8 +132,11 @@ export async function encryptJson<T>(value: T, keyBase64: string): Promise<Encry
   };
 }
 
-export async function decryptJson<T>(payload: EncryptedPayload, keyBase64: string): Promise<T> {
-  const key = await importAesKey(keyBase64);
+export async function decryptJson<T>(
+  payload: EncryptedPayload,
+  keyInput: VaultCipherKey,
+): Promise<T> {
+  const key = await toCryptoKey(keyInput);
   const iv = base64ToBytes(payload.iv);
   const cipher = base64ToBytes(payload.ct);
   const plain = await globalThis.crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, cipher);
@@ -134,6 +150,9 @@ const chromeVaultStorage: VaultStorageAdapter = {
   },
   async set(key, value) {
     await chrome.storage.local.set({ [key]: value });
+  },
+  async remove(key) {
+    await chrome.storage.local.remove?.(key);
   },
 };
 
@@ -238,6 +257,120 @@ export async function ensureVaultMasterKey(
   return withVaultStorageLock(() => ensureVaultMasterKeyUnlocked(storage));
 }
 
+function openVaultKeyDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === "undefined") {
+      reject(new Error("IndexedDB unavailable"));
+      return;
+    }
+    const request = indexedDB.open(VAULT_KEY_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(VAULT_KEY_STORE_NAME)) {
+        db.createObjectStore(VAULT_KEY_STORE_NAME);
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error("无法打开保险库密钥库"));
+    request.onblocked = () => reject(new Error("保险库密钥库被占用"));
+  });
+}
+
+async function readIndexedDbVaultKey(): Promise<CryptoKey | null> {
+  const db = await openVaultKeyDatabase();
+  try {
+    return await new Promise<CryptoKey | null>((resolve, reject) => {
+      const tx = db.transaction(VAULT_KEY_STORE_NAME, "readonly");
+      const request = tx.objectStore(VAULT_KEY_STORE_NAME).get(VAULT_KEY_RECORD_ID);
+      request.onsuccess = () => {
+        const value = request.result as unknown;
+        resolve(typeof CryptoKey !== "undefined" && value instanceof CryptoKey ? value : null);
+      };
+      request.onerror = () => reject(request.error ?? new Error("读取保险库密钥失败"));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function writeIndexedDbVaultKey(key: CryptoKey): Promise<void> {
+  const db = await openVaultKeyDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(VAULT_KEY_STORE_NAME, "readwrite");
+      tx.objectStore(VAULT_KEY_STORE_NAME).put(key, VAULT_KEY_RECORD_ID);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("写入保险库密钥失败"));
+      tx.onabort = () => reject(tx.error ?? new Error("写入保险库密钥被中止"));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function generateNonextractableVaultKey(): Promise<CryptoKey> {
+  const raw = new Uint8Array(new ArrayBuffer(32));
+  globalThis.crypto.getRandomValues(raw);
+  return await globalThis.crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, [
+    "encrypt",
+    "decrypt",
+  ]);
+}
+
+/**
+ * Real extension storage keeps the AES-GCM key as a non-extractable CryptoKey in IndexedDB so no
+ * raw key material sits next to the ciphertext in chrome.storage.local. Legacy base64 keys are
+ * imported once and removed; if IndexedDB is unavailable we fall back to the legacy base64 path.
+ */
+let memoryFallbackVaultKey: CryptoKey | null = null;
+
+async function resolveChromeVaultCipherKeyUnlocked(): Promise<VaultCipherKey> {
+  try {
+    const existing = await readIndexedDbVaultKey();
+    if (existing) return existing;
+    const legacy = await chromeVaultStorage.get(VAULT_MASTER_KEY_STORAGE);
+    if (typeof legacy === "string" && legacy.length > 0) {
+      const migrated = await importAesKey(legacy);
+      // Persist the non-extractable key before deleting the legacy copy so a failed IDB write
+      // never loses the only key that can decrypt existing slots.
+      await writeIndexedDbVaultKey(migrated);
+      try {
+        await chromeVaultStorage.remove?.(VAULT_MASTER_KEY_STORAGE);
+      } catch {
+        // Best-effort cleanup of the legacy key; the IDB key now takes precedence.
+      }
+      return migrated;
+    }
+    const key = await generateNonextractableVaultKey();
+    await writeIndexedDbVaultKey(key);
+    return key;
+  } catch {
+    // IndexedDB unavailable: keep the CryptoKey in memory for this service worker lifetime so
+    // no raw key material is ever written next to the ciphertext in chrome.storage.local.
+    if (memoryFallbackVaultKey) return memoryFallbackVaultKey;
+    const legacy = await chromeVaultStorage.get(VAULT_MASTER_KEY_STORAGE);
+    if (typeof legacy === "string" && legacy.length > 0) {
+      memoryFallbackVaultKey = await importAesKey(legacy);
+      return memoryFallbackVaultKey;
+    }
+    memoryFallbackVaultKey = await generateNonextractableVaultKey();
+    return memoryFallbackVaultKey;
+  }
+}
+
+async function resolveVaultCipherKeyUnlocked(
+  storage: VaultStorageAdapter,
+): Promise<VaultCipherKey> {
+  if (storage === chromeVaultStorage) {
+    return await resolveChromeVaultCipherKeyUnlocked();
+  }
+  return await ensureVaultMasterKeyUnlocked(storage);
+}
+
+async function resolveVaultCipherKey(storage: VaultStorageAdapter): Promise<VaultCipherKey> {
+  return withVaultStorageLock(() => resolveVaultCipherKeyUnlocked(storage));
+}
+
 export function toPublicAccountSlot(slot: StoredVaultSlot): ExtensionAccountSlot {
   return {
     slotId: slot.slotId,
@@ -288,7 +421,7 @@ export async function saveVaultSlotCookies(input: {
 }): Promise<StoredVaultSlot> {
   const storage = input.storage ?? chromeVaultStorage;
   return withVaultStorageLock(async () => {
-    const masterKey = await ensureVaultMasterKeyUnlocked(storage);
+    const masterKey = await resolveVaultCipherKeyUnlocked(storage);
     const encryptedCookies = await encryptJson(input.cookies, masterKey);
     const now = new Date().toISOString();
     const all = await listVaultSlots(undefined, storage);
@@ -492,7 +625,7 @@ export async function withIsolatedAccountSlot<T>(options: IsolatedExecutionOptio
       );
     }
 
-    const masterKey = await ensureVaultMasterKey(vaultStorage);
+    const masterKey = await resolveVaultCipherKey(vaultStorage);
     const slotCookies = await decryptJson<SerializedCookie[]>(slot.encryptedCookies, masterKey);
 
     onProgress?.(

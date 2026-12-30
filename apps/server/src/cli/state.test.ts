@@ -10,6 +10,7 @@ import {
   configPath,
   initConfig,
   isValidPort,
+  prepareStartEnv,
   readConfig,
   stateDir,
 } from "./state.ts";
@@ -61,6 +62,60 @@ test("applyConfigToEnv loads CLI config into the env-based app config", () => {
   } finally {
     if (prevHost === undefined) delete process.env.TRENDPUBLISH_HOST;
     else process.env.TRENDPUBLISH_HOST = prevHost;
+  }
+});
+
+test("prepareStartEnv loads <stateDir>/.env without overriding explicit env or CLI config", () => {
+  const config = initConfig();
+  const keys = [
+    "HTTPS_PROXY",
+    "TRENDPUBLISH_HOST",
+    "TRENDPUBLISH_API_KEY",
+    "TRENDPUBLISH_PORT",
+    "TRENDPUBLISH_SQLITE_PATH",
+    "TRENDPUBLISH_OBJECT_STORAGE",
+    "TRENDPUBLISH_OBJECT_STORAGE_PATH",
+    "S3_BUCKET",
+  ];
+  const previous = new Map(keys.map((key) => [key, process.env[key]]));
+  try {
+    writeFileSync(
+      path.join(home, ".env"),
+      [
+        "HTTPS_PROXY=http://file-proxy.example.com:8080",
+        "TRENDPUBLISH_HOST=0.0.0.0",
+        "TRENDPUBLISH_API_KEY=from-file",
+        "TRENDPUBLISH_OBJECT_STORAGE=s3",
+        "S3_BUCKET=trendpublish-bucket",
+        "",
+      ].join("\n"),
+    );
+    delete process.env.HTTPS_PROXY;
+    delete process.env.TRENDPUBLISH_HOST;
+    delete process.env.TRENDPUBLISH_OBJECT_STORAGE;
+    delete process.env.TRENDPUBLISH_OBJECT_STORAGE_PATH;
+    prepareStartEnv(config);
+    expect(process.env.HTTPS_PROXY).toBe("http://file-proxy.example.com:8080");
+    expect(process.env.TRENDPUBLISH_HOST).toBe("0.0.0.0");
+    expect(process.env.TRENDPUBLISH_API_KEY).toBe(config.apiKey);
+    expect(process.env.TRENDPUBLISH_PORT).toBe(String(CLI_PORT));
+    expect(process.env.TRENDPUBLISH_OBJECT_STORAGE).toBe("s3");
+    expect(process.env.S3_BUCKET).toBe("trendpublish-bucket");
+
+    // Explicit process env still wins over the file on the next invocation.
+    writeFileSync(
+      path.join(home, ".env"),
+      "HTTPS_PROXY=http://second-file-proxy.example.com:8080\n",
+    );
+    process.env.HTTPS_PROXY = "http://explicit.example.com:8080";
+    prepareStartEnv(config);
+    expect(process.env.HTTPS_PROXY).toBe("http://explicit.example.com:8080");
+  } finally {
+    for (const key of keys) {
+      const value = previous.get(key);
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 });
 

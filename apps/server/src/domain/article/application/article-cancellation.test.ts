@@ -57,7 +57,6 @@ test("cancelling a running generation aborts its task and finishes the job as ca
           revision: plan.revision,
           agent: {
             async produce() {
-              (await tasks) === undefined ? undefined : Promise.resolve();
               return {} as never;
             },
           } as never,

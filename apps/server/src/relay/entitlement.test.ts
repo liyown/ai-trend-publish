@@ -57,6 +57,12 @@ test("rejects an entitlement for a different product", async () => {
   ).rejects.toBeInstanceOf(EntitlementError);
 });
 
+test("accepts a trialing subscription status", async () => {
+  const verify = createEntitlementVerifier({ issuer: ISSUER, audience: "trendpublish" });
+  const entitlement = await verify(await sign({ status: "trialing" }));
+  expect(entitlement.status).toBe("trialing");
+});
+
 test("rejects a non-live subscription status", async () => {
   const verify = createEntitlementVerifier({ issuer: ISSUER, audience: "trendpublish" });
   await expect(verify(await sign({ status: "refunded" }))).rejects.toThrow(/状态/);

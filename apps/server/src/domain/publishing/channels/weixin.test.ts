@@ -24,7 +24,10 @@ import { ChannelRegistry } from "../profile.ts";
 import { PublicationRunner } from "../publication-runner.ts";
 import { PublishingApplication } from "../publishing-application.ts";
 import { FetchPublicationAssetLoader, WeixinChannelAdapter } from "./weixin.ts";
-import { WeixinArticlePreparationAgent } from "./weixin-preparation-agent.ts";
+import {
+  createWeixinGeneratedAsset,
+  WeixinArticlePreparationAgent,
+} from "./weixin-preparation-agent.ts";
 import { WEIXIN_LAYOUT_SPEC_EXAMPLE } from "./weixin-layout/index.ts";
 import { MemoryObjectStorage, parseObjectStorageUri } from "#storage";
 import { WEIXIN_ARTICLE_PROFILE, WEIXIN_CHANNEL_DEFINITION } from "./weixin-profile.ts";
@@ -197,6 +200,7 @@ test.each(["direct", "relay"] as const)(
       objectStorage: objects,
       assetLoader: new FetchPublicationAssetLoader({
         objects,
+        lookup: async () => ["93.184.216.34"],
         fetcher: async (input) => {
           expect(input).toBe(bodyUrl);
           bodyFetches += 1;
@@ -888,3 +892,114 @@ function preparedPublication(
 function fixedNow(): Date {
   return new Date("2026-07-14T00:00:00.000Z");
 }
+
+test("publication asset loader blocks private targets, redirects and oversized bodies", async () => {
+  const fetched: string[] = [];
+  const fetcher = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    fetched.push(url);
+    if (url === "https://cdn.example.com/redirect") {
+      return new Response(null, {
+        status: 302,
+        headers: { location: "http://169.254.169.254/latest/meta-data/" },
+      });
+    }
+    if (url === "https://cdn.example.com/big.png") {
+      return new Response(new Uint8Array(32), { headers: { "content-type": "image/png" } });
+    }
+    return new Response(new Uint8Array([1, 2, 3, 4]), {
+      headers: { "content-type": "image/png" },
+    });
+  }) as typeof fetch;
+  const loader = new FetchPublicationAssetLoader({
+    fetcher,
+    lookup: async () => ["93.184.216.34"],
+    maxBytes: 16,
+  });
+  const asset = (uri: string) => ({
+    id: "cover",
+    mediaType: "image" as const,
+    source: { uri },
+    mimeType: "image/png",
+    checksum: "0".repeat(64),
+    alt: "封面",
+  });
+  const signal = new AbortController().signal;
+
+  await expect(loader.load(asset("http://127.0.0.1/secret.png"), signal)).rejects.toBeInstanceOf(
+    ConnectorError,
+  );
+  expect(fetched).not.toContain("http://127.0.0.1/secret.png");
+
+  await expect(
+    loader.load(asset("https://cdn.example.com/redirect"), signal),
+  ).rejects.toBeInstanceOf(ConnectorError);
+  await expect(loader.load(asset("https://cdn.example.com/big.png"), signal)).rejects.toThrow(
+    /大小上限/,
+  );
+
+  const ok = await loader.load(asset("https://cdn.example.com/ok.png"), signal);
+  expect(ok.bytes.byteLength).toBe(4);
+  expect(ok.mimeType).toBe("image/png");
+});
+
+test("generated image URL download rejects private targets and fetches public URLs safely", async () => {
+  let fetches = 0;
+  const privateImage = {
+    async submit() {
+      return {
+        status: "completed" as const,
+        images: [{ url: "http://127.0.0.1/secret.png" }],
+      };
+    },
+    async generate() {
+      throw new Error("generate should not be called when submit is present");
+    },
+  };
+  await expect(
+    createWeixinGeneratedAsset({
+      image: privateImage,
+      prompt: "封面",
+      alt: "封面",
+      aspectRatio: "1:1",
+      signal: new AbortController().signal,
+      traceId: "job-gen-private",
+      fetcher: (async () => {
+        fetches += 1;
+        return new Response(new Uint8Array([1, 2, 3]));
+      }) as typeof fetch,
+      source: "test",
+    }),
+  ).rejects.toBeInstanceOf(ConnectorError);
+  expect(fetches).toBe(0);
+
+  const publicImage = {
+    async submit() {
+      return {
+        status: "completed" as const,
+        images: [{ url: "https://cdn.example.com/generated.png" }],
+      };
+    },
+    async generate() {
+      throw new Error("generate should not be called when submit is present");
+    },
+  };
+  const asset = await createWeixinGeneratedAsset({
+    image: publicImage,
+    prompt: "封面",
+    alt: "封面",
+    aspectRatio: "1:1",
+    signal: new AbortController().signal,
+    traceId: "job-gen-public",
+    lookup: async () => ["93.184.216.34"],
+    fetcher: (async () => {
+      fetches += 1;
+      return new Response(new Uint8Array([1, 2, 3]), {
+        headers: { "content-type": "image/png" },
+      });
+    }) as typeof fetch,
+    source: "test",
+  });
+  expect(fetches).toBe(1);
+  expect(asset.mimeType).toBe("image/png");
+});

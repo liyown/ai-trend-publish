@@ -223,3 +223,57 @@ test("resumed agent replays cached model turns and retries only the failed turn"
   expect(resumedCalls).toBe(1);
   expect(executed).toEqual(["first"]);
 });
+
+test("invalid final-turn submission is not cached and resume retries the model", async () => {
+  const store = new MemoryTaskStore();
+  const runWith = (model: ChatClient) =>
+    new ReactAgent(model).run({
+      system: "提交结果",
+      user: "生成内容",
+      tools: [],
+      terminal: {
+        name: "submit_result",
+        description: "提交结果",
+        inputSchema: { type: "object" },
+        parse(value) {
+          if (typeof value.title !== "string") throw new Error("missing title");
+          return { title: value.title };
+        },
+      },
+      task: new TaskRunner(store).forJob("final-turn-retry-job"),
+      budget: { maxTurns: 1 },
+    });
+  let firstModelCalls = 0;
+  await expect(
+    runWith({
+      async complete() {
+        firstModelCalls += 1;
+        return {
+          content: "",
+          toolCalls: [{ id: "bad-submit", name: "submit_result", arguments: "{}" }],
+        };
+      },
+    }),
+  ).rejects.toThrow(/最后一轮/);
+  expect(firstModelCalls).toBe(1);
+
+  let resumedModelCalls = 0;
+  await expect(
+    runWith({
+      async complete() {
+        resumedModelCalls += 1;
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: "good-submit",
+              name: "submit_result",
+              arguments: JSON.stringify({ title: "完成" }),
+            },
+          ],
+        };
+      },
+    }),
+  ).resolves.toEqual({ title: "完成" });
+  expect(resumedModelCalls).toBe(1);
+});

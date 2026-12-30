@@ -118,8 +118,14 @@ export async function createLocalApplicationRuntime(
   const registry = createBuiltInConnectorRegistry();
   const events = new RuntimeEventHub();
   const cancellations = new JobCancellationRegistry();
-  const runs = new RunManager(runStore, storedJobs, events);
-  const jobs = new EventedJobStore(storedJobs, events, runs);
+  let runsRef: RunManager | undefined;
+  const jobs = new EventedJobStore(storedJobs, events, {
+    onJobChanged: async (job) => {
+      await runsRef?.onJobChanged(job);
+    },
+  });
+  const runs = new RunManager(runStore, jobs, events);
+  runsRef = runs;
   const connectors = new ConnectorClientResolver({
     registry,
     connections,

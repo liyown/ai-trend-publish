@@ -45,6 +45,8 @@ import { stableStringify } from "#runtime";
 export interface PublishContentInput {
   packageId: string;
   destinations: PublicationDestinationSelection[];
+  /** Internal retry link: reuse succeeded per-step checkpoints from the failed publish job. */
+  retryOfJobId?: string;
 }
 
 export interface PublishJobOutput {
@@ -136,7 +138,7 @@ export class PublishingApplication {
       | { outcome: "not_created" }
       | { outcome: "created"; externalId: string; url?: string };
   }): Promise<{
-    status: typeof JobStatus.Succeeded | typeof JobStatus.Failed;
+    status: typeof JobStatus.Succeeded | typeof JobStatus.Failed | typeof JobStatus.NeedsAttention;
     publicationId?: string;
   }> {
     const now = this.now();
@@ -206,22 +208,40 @@ export class PublishingApplication {
       publicationId = savedPublication.id;
     }
 
+    const remainingTasks = await this.options.tasks.list(input.jobId);
+    const remainingUnknown = remainingTasks.filter((task) => task.status === TaskStatus.Unknown);
+    const status:
+      | typeof JobStatus.Succeeded
+      | typeof JobStatus.Failed
+      | typeof JobStatus.NeedsAttention =
+      remainingUnknown.length > 0
+        ? JobStatus.NeedsAttention
+        : input.resolution.outcome === "created"
+          ? JobStatus.Succeeded
+          : JobStatus.Failed;
     const job = await this.options.jobs.get(input.jobId);
-    const status = input.resolution.outcome === "created" ? JobStatus.Succeeded : JobStatus.Failed;
     if (job && job.status !== status) {
-      await this.options.jobs.update(
-        finishJob(
-          job,
-          status,
-          {
-            output:
-              status === JobStatus.Succeeded && publicationId
-                ? { publicationId, status: PublicationBatchStatus.Succeeded }
-                : undefined,
-            error: status === JobStatus.Failed ? "人工核销：确认外部副作用未发生" : undefined,
-          },
-          now,
-        ),
+      await this.options.jobs.updateWhereStatus(
+        input.jobId,
+        [JobStatus.Running, JobStatus.NeedsAttention, JobStatus.Failed, JobStatus.Succeeded],
+        (current) =>
+          finishJob(
+            current,
+            status,
+            {
+              output:
+                status === JobStatus.Succeeded && publicationId
+                  ? { publicationId, status: PublicationBatchStatus.Succeeded }
+                  : undefined,
+              error:
+                status === JobStatus.NeedsAttention
+                  ? `仍有 ${remainingUnknown.length} 个目的地副作用待人工核销`
+                  : status === JobStatus.Failed
+                    ? "人工核销：确认外部副作用未发生"
+                    : undefined,
+            },
+            now,
+          ),
       );
     }
     return { status, ...(publicationId ? { publicationId } : {}) };
@@ -231,6 +251,7 @@ export class PublishingApplication {
     job: JobRecord<PublishContentInput, PublishJobOutput>,
   ): Promise<JobRecord<PublishContentInput, PublishJobOutput>> {
     const running = job;
+    this.options.cancellations?.begin(job.id);
     try {
       if (await this.cancellationRequested(job.id)) {
         return await this.finishCancelledPublishJob(running);
@@ -274,6 +295,19 @@ export class PublishingApplication {
       const parent = job.parentJobId ? await this.options.jobs.get(job.parentJobId) : null;
       // Automation also has parent jobs. Only an explicit publication retry reuses frozen preparation.
       const isRetry = parent?.type === JobType.PublishContent;
+      if (job.input.retryOfJobId && this.options.tasks.copyCheckpoints) {
+        const now = this.now().toISOString();
+        for (const destination of destinations) {
+          await this.options.tasks.copyCheckpoints(
+            job.input.retryOfJobId,
+            job.id,
+            (task) =>
+              task.taskId.startsWith(`destination:${destination.id}/`) &&
+              (task.status === TaskStatus.Succeeded || task.status === TaskStatus.Degraded),
+            now,
+          );
+        }
+      }
       const batch = await this.options.publishing.publish(
         {
           contentPackage: storedPackage.contentPackage,
@@ -315,38 +349,66 @@ export class PublishingApplication {
         status = JobStatus.Cancelled;
         error = JOB_CANCELLED_MESSAGE;
       }
-      return await this.options.jobs.update(
+      const output = { publicationId: publication.id, status: batch.status };
+      if (status === JobStatus.Cancelled) {
+        return await this.finishCancelledPublishJob(running, output);
+      }
+      const expectedStatuses =
+        status === JobStatus.Succeeded || status === JobStatus.NeedsAttention
+          ? [JobStatus.Running, JobStatus.Cancelled]
+          : [JobStatus.Running];
+      const updated = await this.options.jobs.updateWhereStatus<
+        PublishContentInput,
+        PublishJobOutput
+      >(running.id, expectedStatuses, (current) =>
         finishJob(
-          running,
+          current,
           status as
             | typeof JobStatus.Succeeded
             | typeof JobStatus.Degraded
             | typeof JobStatus.Failed
-            | typeof JobStatus.NeedsAttention
-            | typeof JobStatus.Cancelled,
-          {
-            output: { publicationId: publication.id, status: batch.status },
-            error,
-          },
+            | typeof JobStatus.NeedsAttention,
+          { output, error },
           this.now(),
         ),
       );
+      return (
+        updated ??
+        (await this.options.jobs.get<PublishContentInput, PublishJobOutput>(running.id)) ??
+        running
+      );
     } catch (error) {
       if (error instanceof TaskNeedsAttentionError) {
-        return await this.options.jobs.update(
+        const updated = await this.options.jobs.updateWhereStatus<
+          PublishContentInput,
+          PublishJobOutput
+        >(running.id, [JobStatus.Running, JobStatus.Cancelled], (current) =>
           finishJob(
-            running,
+            current,
             JobStatus.NeedsAttention,
             { error: describeUnknown(error) },
             this.now(),
           ),
         );
+        return (
+          updated ??
+          (await this.options.jobs.get<PublishContentInput, PublishJobOutput>(running.id)) ??
+          running
+        );
       }
       if (await this.cancellationRequested(job.id)) {
         return await this.finishCancelledPublishJob(running);
       }
-      return await this.options.jobs.update(
-        finishJob(running, JobStatus.Failed, { error: describeUnknown(error) }, this.now()),
+      const updated = await this.options.jobs.updateWhereStatus<
+        PublishContentInput,
+        PublishJobOutput
+      >(running.id, [JobStatus.Running], (current) =>
+        finishJob(current, JobStatus.Failed, { error: describeUnknown(error) }, this.now()),
+      );
+      return (
+        updated ??
+        (await this.options.jobs.get<PublishContentInput, PublishJobOutput>(running.id)) ??
+        running
       );
     } finally {
       this.options.cancellations?.release(job.id);
@@ -361,6 +423,7 @@ export class PublishingApplication {
 
   private async finishCancelledPublishJob(
     running: JobRecord<PublishContentInput, PublishJobOutput>,
+    output?: PublishJobOutput,
   ): Promise<JobRecord<PublishContentInput, PublishJobOutput>> {
     const current = await this.options.jobs.get<PublishContentInput, PublishJobOutput>(running.id);
     if (!current) return running;
@@ -371,8 +434,21 @@ export class PublishingApplication {
     ) {
       return current;
     }
-    return await this.options.jobs.update(
-      finishJob(current, JobStatus.Cancelled, { error: JOB_CANCELLED_MESSAGE }, this.now()),
+    const updated = await this.options.jobs.updateWhereStatus<
+      PublishContentInput,
+      PublishJobOutput
+    >(running.id, [JobStatus.Running, JobStatus.Failed], (job) =>
+      finishJob(
+        job,
+        JobStatus.Cancelled,
+        { ...(output ? { output } : {}), error: JOB_CANCELLED_MESSAGE },
+        this.now(),
+      ),
+    );
+    return (
+      updated ??
+      (await this.options.jobs.get<PublishContentInput, PublishJobOutput>(running.id)) ??
+      running
     );
   }
 }

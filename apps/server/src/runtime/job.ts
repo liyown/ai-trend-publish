@@ -35,6 +35,15 @@ export interface JobStore {
   update<TInput = unknown, TOutput = unknown>(
     job: JobRecord<TInput, TOutput>,
   ): Promise<JobRecord<TInput, TOutput>>;
+  /**
+   * Atomically updates a job only when its current durable status is in `expectedStatuses`.
+   * Returns null when the job does not exist or its status no longer matches.
+   */
+  updateWhereStatus<TInput = unknown, TOutput = unknown>(
+    id: string,
+    expectedStatuses: JobStatus[],
+    update: (current: JobRecord<TInput, TOutput>) => JobRecord<TInput, TOutput>,
+  ): Promise<JobRecord<TInput, TOutput> | null>;
 }
 
 export const JobClaimKind = {
@@ -99,6 +108,25 @@ export class EventedJobStore implements JobStore {
   ): Promise<JobRecord<TInput, TOutput>> {
     const previous = await this.store.get(job.id);
     const updated = await this.store.update(job);
+    await this.runs?.onJobChanged(updated);
+    this.publish(
+      previous?.status === updated.status ? "job.updated" : "job.status.changed",
+      updated,
+      {
+        previousStatus: previous?.status,
+      },
+    );
+    return updated;
+  }
+
+  async updateWhereStatus<TInput = unknown, TOutput = unknown>(
+    id: string,
+    expectedStatuses: JobStatus[],
+    update: (current: JobRecord<TInput, TOutput>) => JobRecord<TInput, TOutput>,
+  ): Promise<JobRecord<TInput, TOutput> | null> {
+    const previous = await this.store.get<TInput, TOutput>(id);
+    const updated = await this.store.updateWhereStatus(id, expectedStatuses, update);
+    if (!updated) return null;
     await this.runs?.onJobChanged(updated);
     this.publish(
       previous?.status === updated.status ? "job.updated" : "job.status.changed",
@@ -179,6 +207,17 @@ export class MemoryJobStore implements JobStore {
     if (!this.jobs.has(job.id)) throw new Error(`任务不存在：${job.id}`);
     this.jobs.set(job.id, structuredClone(job));
     return Promise.resolve(structuredClone(job));
+  }
+  updateWhereStatus<TInput = unknown, TOutput = unknown>(
+    id: string,
+    expectedStatuses: JobStatus[],
+    update: (current: JobRecord<TInput, TOutput>) => JobRecord<TInput, TOutput>,
+  ): Promise<JobRecord<TInput, TOutput> | null> {
+    const current = this.jobs.get(id);
+    if (!current || !expectedStatuses.includes(current.status)) return Promise.resolve(null);
+    const next = update(structuredClone(current) as JobRecord<TInput, TOutput>);
+    this.jobs.set(id, structuredClone(next));
+    return Promise.resolve(structuredClone(next));
   }
 }
 

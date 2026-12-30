@@ -11,7 +11,22 @@ import type {
   JsonValue,
   RequestOverrides,
 } from "./types.ts";
-import { assertPublicHttpUrl, isPublicHttpUrl } from "./url-policy.ts";
+import { assertPublicHttpUrlWithDns, isPublicHttpUrl, type HostLookup } from "./url-policy.ts";
+import { redactUrlPathSecrets } from "../shared/utils/security/redact.ts";
+
+/** Default buffered response limit for source, PDF and audio fetch operations. */
+export const SOURCE_RESPONSE_MAX_BYTES = 25 * 1024 * 1024;
+
+const OPERATION_RESPONSE_MAX_BYTES: Record<string, number> = {
+  "source-fetch": SOURCE_RESPONSE_MAX_BYTES,
+  "source-feed": SOURCE_RESPONSE_MAX_BYTES,
+  "source-search": SOURCE_RESPONSE_MAX_BYTES,
+  "audio-transcribe": SOURCE_RESPONSE_MAX_BYTES,
+};
+
+export function responseByteLimitForOperation(operation: ConnectorOperation): number | undefined {
+  return OPERATION_RESPONSE_MAX_BYTES[operation.capability];
+}
 
 export interface HttpRequest {
   url: string;
@@ -27,7 +42,6 @@ export class HttpResponse {
     private readonly bytes: Uint8Array,
     readonly statusText = "",
   ) {}
-
   get ok(): boolean {
     return this.status >= 200 && this.status < 300;
   }
@@ -58,11 +72,109 @@ export class HttpResponse {
 export interface TransportContext {
   signal?: AbortSignal;
   traceId?: string;
+  /** Maximum accepted buffered response body size; aborts reading early when exceeded. */
+  maxResponseBytes?: number;
 }
 
 export interface HttpTransport {
   send(request: HttpRequest, context: TransportContext): Promise<HttpResponse>;
   stream?(request: HttpRequest, context: TransportContext): Promise<HttpStreamResponse>;
+}
+
+interface BufferedBodyResponse {
+  headers: Headers;
+  body?: ReadableStream<Uint8Array> | null;
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+function responseTooLargeError(maxBytes: number): ConnectorError {
+  return new ConnectorError({
+    kind: "invalid_response",
+    message: `外部服务响应体过大，超过大小上限（${maxBytes} 字节）`,
+  });
+}
+
+/**
+ * Reads a buffered response body while enforcing an optional byte cap. Content-Length is checked
+ * before reading and streamed chunks are counted so oversized responses are cancelled early
+ * instead of being buffered without bound.
+ */
+export async function readBoundedResponseBytes(
+  response: BufferedBodyResponse,
+  maxBytes?: number,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  if (maxBytes !== undefined) {
+    const declared = response.headers.get("content-length");
+    if (declared) {
+      const length = Number(declared);
+      if (Number.isFinite(length) && length > maxBytes) {
+        await response.body?.cancel().catch(() => undefined);
+        throw responseTooLargeError(maxBytes);
+      }
+    }
+  }
+  if (!response.body) {
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (maxBytes !== undefined && bytes.byteLength > maxBytes) {
+      throw responseTooLargeError(maxBytes);
+    }
+    return bytes;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const chunk = await readStreamChunk(reader, signal);
+      if (chunk.done) break;
+      if (!chunk.value?.byteLength) continue;
+      total += chunk.value.byteLength;
+      if (maxBytes !== undefined && total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw responseTooLargeError(maxBytes);
+      }
+      chunks.push(chunk.value);
+    }
+  } catch (error) {
+    if (error instanceof ConnectorError) throw error;
+    await reader.cancel().catch(() => undefined);
+    throw error;
+  }
+  if (!chunks.length) return new Uint8Array(0);
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
+function readStreamChunk(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal?: AbortSignal,
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  if (!signal) return reader.read();
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    reader.read().then(
+      (result) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(result);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 export type ProxyTransportFactory = (proxyUrl: string) => HttpTransport;
@@ -107,6 +219,8 @@ export class FetchHttpTransport implements HttpTransport {
     private readonly fetcher?: HttpFetcher,
     /** 缓冲请求默认超时，防止外部服务挂起无限阻塞任务；流式响应不受此限制。 */
     private readonly timeoutMs = 120_000,
+    /** Optional DNS resolver override for public URL validation (tests). */
+    private readonly publicUrlLookup?: HostLookup,
   ) {}
 
   private resolveFetcher(): Promise<HttpFetcher> {
@@ -123,7 +237,7 @@ export class FetchHttpTransport implements HttpTransport {
     const result = new HttpResponse(
       response.status,
       response.headers,
-      new Uint8Array(await response.arrayBuffer()),
+      await readBoundedResponseBytes(response, context.maxResponseBytes),
       response.statusText,
     );
     if (!result.ok) {
@@ -147,7 +261,7 @@ export class FetchHttpTransport implements HttpTransport {
   async stream(request: HttpRequest, context: TransportContext): Promise<HttpStreamResponse> {
     const response = await this.fetch(request, context);
     if (!response.ok) {
-      const bytes = new Uint8Array(await response.arrayBuffer());
+      const bytes = await readBoundedResponseBytes(response, 1 * 1024 * 1024);
       throw httpStatusError(
         request,
         new HttpResponse(response.status, response.headers, bytes, response.statusText),
@@ -177,6 +291,12 @@ export class FetchHttpTransport implements HttpTransport {
 
     try {
       const fetcher = await this.resolveFetcher();
+      // Literal-private hosts stay allowed for explicitly configured local connectors, but any
+      // public-looking URL must also resolve only to public addresses (blocks DNS rebinding and
+      // nip.io-style metadata access) on the initial request and every redirect hop.
+      if (enforcePublicRedirects) {
+        await assertPublicHttpUrlWithDns(currentUrl, this.publicUrlLookup);
+      }
       for (let hop = 0; hop <= maxRedirects; hop += 1) {
         const response = await fetcher(currentUrl, {
           method,
@@ -198,7 +318,7 @@ export class FetchHttpTransport implements HttpTransport {
           });
         }
         const nextUrl = new URL(location, currentUrl).toString();
-        assertPublicHttpUrl(nextUrl);
+        await assertPublicHttpUrlWithDns(nextUrl, this.publicUrlLookup);
         if (new URL(nextUrl).origin !== new URL(currentUrl).origin && headers) {
           const nextHeaders = { ...headers };
           for (const key of Object.keys(nextHeaders)) {
@@ -268,7 +388,8 @@ interface UndiciProxyModule {
   ): Promise<{
     status: number;
     statusText: string;
-    headers: Iterable<[string, string]>;
+    headers: Headers;
+    body?: ReadableStream<Uint8Array> | null;
     arrayBuffer(): Promise<ArrayBuffer>;
   }>;
 }
@@ -365,7 +486,7 @@ export class HttpProxyTransport implements HttpTransport {
       const result = new HttpResponse(
         response.status,
         new Headers(Array.from(response.headers)),
-        new Uint8Array(await response.arrayBuffer()),
+        await readBoundedResponseBytes(response, context.maxResponseBytes),
         response.statusText,
       );
       if (!result.ok) throw httpStatusError(request, result);
@@ -467,9 +588,11 @@ export class ConnectorExecutor {
     this.observer?.onOperationStart?.(event);
 
     try {
+      const maxResponseBytes = responseByteLimitForOperation(operation);
       const response = await this.transport.send(request, {
         signal: context.signal,
         traceId: context.traceId,
+        ...(maxResponseBytes !== undefined ? { maxResponseBytes } : {}),
       });
       this.observer?.onOperationEnd?.({
         ...event,
@@ -857,7 +980,7 @@ function safeRequestUrl(value: string): string {
     url.username = "";
     url.password = "";
     for (const key of url.searchParams.keys()) url.searchParams.set(key, "[REDACTED]");
-    url.pathname = url.pathname.replace(/\/bot[^/]+\//gi, "/bot[REDACTED]/");
+    url.pathname = redactUrlPathSecrets(url.pathname);
     return url.toString();
   } catch {
     return "[invalid-url]";
@@ -865,14 +988,35 @@ function safeRequestUrl(value: string): string {
 }
 
 function redactHttpDetail(value: string): string {
-  return value
+  const redacted = value
     .replace(
       /((?:access_token|api_key|apikey|apiKey|x-goog-api-key|x-auth-token|secret|token|password)["'=:\s]+)[^\s"'&,}]+/gi,
       "$1[REDACTED]",
     )
-    .replace(/\/bot[^/\s"']+\//gi, "/bot[REDACTED]/")
     .replace(/(Authorization\s*[:=]\s*(?:Bearer|Ghost|Basic)\s+)[^\s"']+/gi, "$1[REDACTED]")
-    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/g, "$1[REDACTED]");
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/g, "$1[REDACTED]")
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "sk-[REDACTED]");
+  return redactPathSecretsInText(redacted);
+}
+
+function redactPathSecretsInText(value: string): string {
+  const withWebhookPaths = value
+    .replace(/(\/api\/(?:v\d+\/)?webhooks\/)[^?#\s"'<>]+/gi, "$1[REDACTED]")
+    .replace(/(\/services\/)[^?#\s"'<>]+/gi, "$1[REDACTED]")
+    .replace(/(\/open-apis\/bot\/v2\/hook\/)[^?#\s"'<>]+/gi, "$1[REDACTED]")
+    .replace(/\/bot[^/\s"'<>]+\//gi, "/bot[REDACTED]/");
+  return withWebhookPaths.replace(
+    /(\/)([A-Za-z0-9._~-]{20,})(?=\/|[\s"'<>?#]|$)/g,
+    (match, prefix: string, segment: string) =>
+      isTokenLikePathSegment(segment) ? `${prefix}[REDACTED]` : match,
+  );
+}
+
+function isTokenLikePathSegment(segment: string): boolean {
+  if (segment.length < 20) return false;
+  if (/^[a-f0-9]+$/i.test(segment)) return true;
+  if (/[A-Za-z]/.test(segment) && /\d/.test(segment)) return true;
+  return segment.length >= 32;
 }
 
 function findHeader(headers: Record<string, string>, name: string): string | undefined {

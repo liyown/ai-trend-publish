@@ -105,9 +105,10 @@ const remove = factory.createHandlers(
   async (c) => {
     const { id } = c.req.valid("param");
     const runtime = await c.var.deps.getRuntime();
-    const [plans, accounts] = await Promise.all([
+    const [plans, accounts, sources] = await Promise.all([
       runtime.workspace.list(WorkspaceKind.ContentPlan),
       runtime.workspace.list(WorkspaceKind.ChannelAccount),
+      runtime.workspace.list(WorkspaceKind.Source),
     ]);
     if (
       plans.some(
@@ -126,6 +127,17 @@ const remove = factory.createHandlers(
       )
     ) {
       throw new HttpError("连接正在被发布账号使用", 409);
+    }
+    if (
+      sources.some((source) => {
+        const config = source.config as {
+          rsshubConnectionId?: string;
+          preferredConnectionId?: string;
+        };
+        return config.rsshubConnectionId === id || config.preferredConnectionId === id;
+      })
+    ) {
+      throw new HttpError("连接正在被数据源使用", 409);
     }
     await runtime.connectionManager.remove(id);
     return c.json({ success: true });
@@ -150,9 +162,20 @@ const issueExtensionPairTicket = factory.createHandlers(
     const runtime = await c.var.deps.getRuntime();
     const body = c.req.valid("json") ?? {};
     const existingList = await runtime.connectionManager.listByCapability("browser-extension");
-    let target = body.connectionId
-      ? existingList.find((item) => item.id === body.connectionId)
-      : existingList.find((item) => item.enabled);
+    let target: Awaited<ReturnType<typeof runtime.connectionManager.get>> = null;
+    if (body.connectionId) {
+      const connection = await runtime.connectionManager.get(body.connectionId);
+      if (!connection) throw new HttpError("连接不存在", 404);
+      const definition = runtime.connectionManager
+        .definitions()
+        .find((item) => item.id === connection.connectorId);
+      if (!definition?.capabilities.includes("browser-extension")) {
+        throw new HttpError("连接不支持浏览器扩展能力", 400);
+      }
+      target = connection;
+    } else {
+      target = existingList.find((item) => item.enabled) ?? null;
+    }
 
     let pairingToken: string | null = null;
     let createdConnection = false;

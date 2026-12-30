@@ -42,6 +42,7 @@ export interface WorkspaceRepository {
     kind: K,
     value: ArticleWorkspaceDocumentMap[K],
   ): Promise<ArticleWorkspaceDocumentMap[K]>;
+  remove?<K extends ArticleWorkspaceKind>(kind: K, id: string): Promise<boolean>;
 }
 
 export function createWorkspaceEntity<

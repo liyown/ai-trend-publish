@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lte, or } from "drizzle-orm";
 import {
   ExtensionCaptureStatus,
   ExtensionDeliveryStatus,
@@ -186,6 +186,43 @@ export class DrizzleExecutorStore implements ExecutorStore {
       .where(eq(publishDeliveries.idempotencyKey, input.idempotencyKey))
       .get();
     if (existing) {
+      if (existing.status === ExtensionDeliveryStatus.Failed) {
+        // Reopen a failed delivery as a fresh pending attempt instead of silently returning the
+        // failed record to callers that expect a queued delivery.
+        const timestamp = (input.now ?? new Date()).toISOString();
+        this.db
+          .update(publishDeliveries)
+          .set({
+            jobId: input.jobId,
+            packageId: input.packageId,
+            destinationId: input.destinationId,
+            accountId: input.accountId,
+            accountName: input.accountName ?? null,
+            executorConnectionId: input.executorConnectionId,
+            channel: input.channel,
+            publicationType: input.publicationType,
+            status: ExtensionDeliveryStatus.Pending,
+            leaseUntil: null,
+            payload: input.payload,
+            prepared: input.prepared,
+            receipt: null,
+            error: null,
+            updatedAt: timestamp,
+          })
+          .where(
+            and(
+              eq(publishDeliveries.id, existing.id),
+              eq(publishDeliveries.status, ExtensionDeliveryStatus.Failed),
+            ),
+          )
+          .run();
+        const reopened = this.db
+          .select()
+          .from(publishDeliveries)
+          .where(eq(publishDeliveries.id, existing.id))
+          .get()!;
+        return toDeliveryRecord(reopened);
+      }
       return toDeliveryRecord(existing);
     }
     const timestamp = (input.now ?? new Date()).toISOString();
@@ -270,49 +307,39 @@ export class DrizzleExecutorStore implements ExecutorStore {
     leaseMs = DEFAULT_LEASE_MS,
     now = new Date(),
   ): Promise<StoredPublishDelivery | null> {
-    const row = this.db
-      .select()
-      .from(publishDeliveries)
-      .where(
-        and(
-          eq(publishDeliveries.id, id),
-          eq(publishDeliveries.executorConnectionId, executorConnectionId),
-        ),
-      )
-      .get();
-    if (!row) return null;
-    if (
-      row.status === ExtensionDeliveryStatus.Succeeded ||
-      row.status === ExtensionDeliveryStatus.Cancelled
-    ) {
-      return null;
-    }
-    const nowMs = now.getTime();
-    if (
-      row.status === ExtensionDeliveryStatus.Claimed &&
-      row.leaseUntil &&
-      Date.parse(row.leaseUntil) > nowMs
-    ) {
-      return toDeliveryRecord(row);
-    }
-    const leaseUntil = new Date(nowMs + leaseMs).toISOString();
-    const updatedAt = now.toISOString();
-    this.db
+    const nowIso = now.toISOString();
+    const leaseUntil = new Date(now.getTime() + leaseMs).toISOString();
+    // Only pending deliveries or expired leases may be claimed. An active claim must not be
+    // handed to another concurrent claimer; the lease timestamp is the fencing token for retries.
+    const result = this.db
       .update(publishDeliveries)
       .set({
         status: ExtensionDeliveryStatus.Claimed,
         leaseUntil,
         error: null,
-        updatedAt,
+        updatedAt: nowIso,
       })
-      .where(eq(publishDeliveries.id, id))
+      .where(
+        and(
+          eq(publishDeliveries.id, id),
+          eq(publishDeliveries.executorConnectionId, executorConnectionId),
+          or(
+            eq(publishDeliveries.status, ExtensionDeliveryStatus.Pending),
+            and(
+              eq(publishDeliveries.status, ExtensionDeliveryStatus.Claimed),
+              or(isNull(publishDeliveries.leaseUntil), lte(publishDeliveries.leaseUntil, nowIso)),
+            ),
+          ),
+        ),
+      )
       .run();
+    if (!result.changes) return null;
     const updated = this.db
       .select()
       .from(publishDeliveries)
       .where(eq(publishDeliveries.id, id))
-      .get()!;
-    return toDeliveryRecord(updated);
+      .get();
+    return updated ? toDeliveryRecord(updated) : null;
   }
 
   async completeDelivery(input: {
@@ -334,12 +361,17 @@ export class DrizzleExecutorStore implements ExecutorStore {
       )
       .get();
     if (!row) return null;
+    if (row.status !== ExtensionDeliveryStatus.Claimed) {
+      // Only a claimed delivery can be completed; never overwrite terminal states such as
+      // succeeded with a late duplicate/failed completion.
+      return toDeliveryRecord(row);
+    }
     const updatedAt = (input.now ?? new Date()).toISOString();
     const nextStatus =
       input.status === "succeeded"
         ? ExtensionDeliveryStatus.Succeeded
         : ExtensionDeliveryStatus.Failed;
-    this.db
+    const result = this.db
       .update(publishDeliveries)
       .set({
         status: nextStatus,
@@ -348,14 +380,19 @@ export class DrizzleExecutorStore implements ExecutorStore {
         error: input.status === "failed" ? (input.error ?? "扩展同步失败") : null,
         updatedAt,
       })
-      .where(eq(publishDeliveries.id, input.id))
+      .where(
+        and(
+          eq(publishDeliveries.id, input.id),
+          eq(publishDeliveries.status, ExtensionDeliveryStatus.Claimed),
+        ),
+      )
       .run();
     const updated = this.db
       .select()
       .from(publishDeliveries)
       .where(eq(publishDeliveries.id, input.id))
       .get()!;
-    return toDeliveryRecord(updated);
+    return toDeliveryRecord(result.changes ? updated : row);
   }
 
   async enqueueCapture(input: {
@@ -424,12 +461,15 @@ export class DrizzleExecutorStore implements ExecutorStore {
       )
       .get();
     if (!row) return null;
+    if (row.status !== ExtensionCaptureStatus.Pending) {
+      return toCaptureRecord(row);
+    }
     const updatedAt = (input.now ?? new Date()).toISOString();
     const nextStatus =
       input.status === "succeeded"
         ? ExtensionCaptureStatus.Succeeded
         : ExtensionCaptureStatus.Failed;
-    this.db
+    const result = this.db
       .update(extensionCaptures)
       .set({
         status: nextStatus,
@@ -437,11 +477,17 @@ export class DrizzleExecutorStore implements ExecutorStore {
         error: input.status === "failed" ? (input.error ?? "扩展抓取失败") : null,
         updatedAt,
       })
-      .where(eq(extensionCaptures.id, input.id))
+      .where(
+        and(
+          eq(extensionCaptures.id, input.id),
+          eq(extensionCaptures.status, ExtensionCaptureStatus.Pending),
+        ),
+      )
       .run();
     const updated = toCaptureRecord(
       this.db.select().from(extensionCaptures).where(eq(extensionCaptures.id, input.id)).get()!,
     );
+    if (!result.changes) return updated;
     const waiters = this.captureWaiters.get(input.id);
     if (waiters) {
       for (const resolve of waiters) resolve(updated);

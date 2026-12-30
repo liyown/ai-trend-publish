@@ -156,11 +156,17 @@ export async function resolveWritingStyle(input: {
 
 export function semanticWritingStyleSnapshot(style: WritingStyle): {
   id: string;
+  name: string;
+  description: string;
   rules: WritingStyleRules;
+  samples: WritingStyle["samples"];
 } {
   return {
     id: style.id,
+    name: style.name,
+    description: style.description ?? "",
     rules: structuredClone(style.rules),
+    samples: structuredClone(style.samples ?? []),
   };
 }
 

@@ -62,6 +62,7 @@ import { FormError } from "#components/product/form-error.tsx";
 import { notifications } from "#components/product/notifications.ts";
 import { PageGrid } from "#components/product/page-grid.tsx";
 import { cn } from "#lib/utils.ts";
+import { buildCustomApiConfig } from "./-sources-payload.ts";
 
 const PAGE_SIZE = 20;
 
@@ -556,25 +557,10 @@ function SourceEditorDialog({
       };
     }
     if (draft.kind === SourceKind.CustomApi) {
-      let headers: Record<string, string> | undefined;
-      const trimmed = headersJson.trim();
-      if (trimmed && trimmed !== "{}") {
-        const parsed = JSON.parse(trimmed) as unknown;
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-          throw new Error("Headers 必须是 JSON 对象");
-        }
-        headers = parsed as Record<string, string>;
-      }
       return {
         ...base,
         kind: SourceKind.CustomApi,
-        config: {
-          ...draft.config,
-          url: draft.config.url.trim(),
-          titleField: draft.config.titleField.trim(),
-          urlField: draft.config.urlField.trim(),
-          ...(headers ? { headers } : {}),
-        },
+        config: buildCustomApiConfig(draft.config, headersJson),
       };
     }
     return { ...base, kind: draft.kind, config: draft.config } as SaveSourcePayload;

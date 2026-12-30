@@ -143,6 +143,13 @@ const updateAccount = factory.createHandlers(
     const body = c.req.valid("json");
     const current = await runtime.workspace.get(WorkspaceKind.ChannelAccount, id);
     if (!current) throw new HttpError("发布账号不存在", 404);
+    // Validate the workspace optimistic lock before mutating the managed connection/credentials.
+    if (body.revision === undefined) {
+      throw new HttpError("更新必须携带当前 revision 以启用乐观锁", 428);
+    }
+    if (body.revision !== current.revision) {
+      throw new HttpError("对象已被其他操作更新，请刷新后重试", 409);
+    }
     validateChannelConnector(runtime, body.channel, body.connectorId);
     await validatePublisherTools(runtime, body.channel, body.publisher?.toolConnectionIds ?? []);
     await validateStoredLayouts(runtime, body.channel, body.publisher?.layouts ?? {});
@@ -395,11 +402,12 @@ const updateWritingStyle = factory.createHandlers(
       {
         revision: body.revision,
         name: body.name,
-        ...(body.description ? { description: body.description } : {}),
+        // Full-save payload: omitted/empty optional fields explicitly clear existing values.
+        description: body.description?.trim() || undefined,
         enabled: body.enabled,
-        ...(body.channel ? { channel: body.channel } : {}),
+        channel: body.channel || undefined,
         rules: body.rules,
-        ...(body.samples?.length ? { samples: body.samples } : {}),
+        samples: body.samples?.length ? body.samples : undefined,
       },
     );
     return c.json({ writingStyle });

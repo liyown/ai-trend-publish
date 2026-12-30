@@ -203,6 +203,8 @@ export interface RunActivity {
   id: string;
   runId: string;
   sessionId: string;
+  /** Job that produced this activity; distinguishes retry attempts of the same destination. */
+  jobId?: string;
   sequence: number;
   kind: RunActivityKind;
   status: RunActivityStatus;

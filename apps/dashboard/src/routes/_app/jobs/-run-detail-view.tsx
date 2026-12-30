@@ -14,8 +14,10 @@ import {
   channelPublicationPreviewKey,
   downloadRunDiagnostics,
   getChannelPublicationPreview,
+  reconcileRunDestination,
   resumeRun,
   retryRunDestination,
+  type ReconcileDestinationResolution,
 } from "#platform/api/runs.ts";
 import { Badge } from "#components/ui/badge.tsx";
 import { Button } from "#components/ui/button.tsx";
@@ -39,6 +41,7 @@ import {
   isWeixinArticleSession,
 } from "./-run-publication-flow.tsx";
 import { SessionDetail, streamStateLabel, useFollowLatest } from "./-run-activity-view.tsx";
+import { RunReconcileDialog } from "./-run-reconcile-dialog.tsx";
 
 export { channelPreviewDocument } from "./-run-publication-flow.tsx";
 export {
@@ -69,6 +72,7 @@ export function RunDetailView({
   const [sessionDirection, setSessionDirection] = useState(1);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [reconcileSessionId, setReconcileSessionId] = useState<string | null>(null);
   const [channelPreviewMode, setChannelPreviewMode] = useState<"cover" | "html" | null>(null);
   const sectionTabsId = useId();
   const reduceMotion = useReducedMotion();
@@ -100,6 +104,21 @@ export function RunDetailView({
     },
     onError: (error) => notifications.error("重试目的地失败", error),
   });
+  const reconcile = useMutation({
+    mutationFn: ({
+      destinationId,
+      resolution,
+    }: {
+      destinationId: string;
+      resolution: ReconcileDestinationResolution;
+    }) => reconcileRunDestination(runId!, destinationId, resolution),
+    onSuccess: () => {
+      setReconcileSessionId(null);
+      notifications.success("发布结果已核销", "已更新运行状态与发布台账。");
+      return queryClient.invalidateQueries({ queryKey: ["runs", runId] });
+    },
+    onError: (error) => notifications.error("核销发布结果失败", error),
+  });
   const diagnostics = useMutation({
     mutationFn: () => downloadRunDiagnostics(runId!),
     onSuccess: () => notifications.success("诊断包已导出", "已自动脱敏，可直接发送给支持团队。"),
@@ -121,6 +140,9 @@ export function RunDetailView({
   const selectedSessionId = typeof search.destination === "string" ? search.destination : null;
   const selectedPublication =
     publications.find((session) => session.id === selectedSessionId) ?? publications[0];
+  const reconcileSession = reconcileSessionId
+    ? (publications.find((session) => session.id === reconcileSessionId) ?? null)
+    : null;
   const selectedSession = section === "main" ? main : selectedPublication;
   const channelPreview = useQuery({
     queryKey: channelPublicationPreviewKey(runId, selectedPublication?.id),
@@ -413,6 +435,13 @@ export function RunDetailView({
                               ? () => retry.mutate(selectedSession.destination!.destinationId)
                               : undefined
                           }
+                          onReconcile={
+                            selectedSession.destination &&
+                            selectedSession.status === RunStatus.NeedsAttention
+                              ? () => setReconcileSessionId(selectedSession.id)
+                              : undefined
+                          }
+                          reconciling={reconcile.isPending}
                         />
                       ) : (
                         <EmptyState title="会话尚未开始" description="运行开始后会实时显示活动。" />
@@ -460,6 +489,21 @@ export function RunDetailView({
           </Button>
         </AppDialogFooter>
       </AppDialog>
+      <RunReconcileDialog
+        session={reconcileSession}
+        pending={reconcile.isPending}
+        error={reconcile.error}
+        onOpenChange={(open) => {
+          if (!open && !reconcile.isPending) {
+            setReconcileSessionId(null);
+            reconcile.reset();
+          }
+        }}
+        onSubmit={(resolution) => {
+          const destinationId = reconcileSession?.destination?.destinationId;
+          if (destinationId) reconcile.mutate({ destinationId, resolution });
+        }}
+      />
       <ChannelPreviewDialog
         mode={channelPreviewMode}
         preview={channelPreview.data}

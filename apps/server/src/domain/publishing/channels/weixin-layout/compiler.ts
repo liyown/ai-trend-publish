@@ -8,6 +8,7 @@ import type {
   MaterialReference,
   PublicationLayoutSelection,
 } from "@trendpublish/contracts";
+import { parseFragment } from "parse5";
 import { fingerprint } from "#runtime";
 import { articleAssetUri, escapeHtmlAttribute } from "../../rendering/article-html-renderer.ts";
 import {
@@ -642,12 +643,178 @@ function extractAssetIds(html: string): string[] {
   ].filter(Boolean);
 }
 
+const ALLOWED_WEIXIN_TAGS = new Set([
+  "a",
+  "abbr",
+  "article",
+  "aside",
+  "b",
+  "blockquote",
+  "br",
+  "caption",
+  "code",
+  "col",
+  "colgroup",
+  "dd",
+  "del",
+  "div",
+  "dl",
+  "dt",
+  "em",
+  "figcaption",
+  "figure",
+  "footer",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "header",
+  "hr",
+  "i",
+  "img",
+  "ins",
+  "kbd",
+  "li",
+  "main",
+  "mark",
+  "nav",
+  "ol",
+  "p",
+  "pre",
+  "q",
+  "s",
+  "samp",
+  "section",
+  "small",
+  "span",
+  "strike",
+  "strong",
+  "sub",
+  "sup",
+  "table",
+  "tbody",
+  "td",
+  "tfoot",
+  "th",
+  "thead",
+  "time",
+  "tr",
+  "u",
+  "ul",
+  "var",
+]);
+
+const GLOBAL_ALLOWED_ATTRIBUTES = new Set([
+  "class",
+  "dir",
+  "id",
+  "lang",
+  "role",
+  "slot",
+  "style",
+  "title",
+]);
+
+const TAG_ALLOWED_ATTRIBUTES: Record<string, ReadonlySet<string>> = {
+  a: new Set(["href", "hreflang", "name", "referrerpolicy", "rel", "target"]),
+  blockquote: new Set(["cite"]),
+  col: new Set(["span", "width"]),
+  colgroup: new Set(["span", "width"]),
+  del: new Set(["cite", "datetime"]),
+  img: new Set(["alt", "decoding", "height", "loading", "src", "width"]),
+  ins: new Set(["cite", "datetime"]),
+  li: new Set(["value"]),
+  ol: new Set(["reversed", "start", "type"]),
+  q: new Set(["cite"]),
+  table: new Set(["align", "border", "cellpadding", "cellspacing", "summary", "width"]),
+  td: new Set([
+    "abbr",
+    "align",
+    "colspan",
+    "headers",
+    "height",
+    "rowspan",
+    "scope",
+    "valign",
+    "width",
+  ]),
+  th: new Set([
+    "abbr",
+    "align",
+    "colspan",
+    "headers",
+    "height",
+    "rowspan",
+    "scope",
+    "valign",
+    "width",
+  ]),
+  time: new Set(["datetime"]),
+  ul: new Set(["type"]),
+};
+
+const HREF_ALLOWED_SCHEMES = new Set(["http", "https", "mailto", "tel"]);
+const SRC_ALLOWED_SCHEMES = new Set(["asset", "http", "https"]);
+const UNSAFE_INLINE_STYLE =
+  /javascript\s*:|vbscript\s*:|data\s*:\s*text\/html|expression\s*\(|@import|-moz-binding|\bbehavior\s*:/i;
+
+interface ParsedHtmlNode {
+  tagName?: string;
+  attrs?: Array<{ name: string; value: string }>;
+  childNodes?: ParsedHtmlNode[];
+  content?: ParsedHtmlNode;
+}
+
 function assertCompiledHtml(html: string): void {
-  if (/<\/?(?:script|style|iframe|form|object|embed)\b/i.test(html))
-    throw new Error("编译结果包含微信禁止标签");
-  if (/\son[a-z]+\s*=/i.test(html) || /(?:href|src)\s*=\s*["']\s*javascript:/i.test(html))
-    throw new Error("编译结果包含不安全属性");
-  if (/<link\b|@import/i.test(html)) throw new Error("编译结果包含外部样式资源");
+  if (/@import/i.test(html)) throw new Error("编译结果包含外部样式资源");
+  const fragment = parseFragment(html) as unknown as ParsedHtmlNode;
+  const stack: ParsedHtmlNode[] = [fragment];
+  while (stack.length) {
+    const node = stack.pop()!;
+    if (node.tagName) {
+      const tag = node.tagName.toLowerCase();
+      if (!ALLOWED_WEIXIN_TAGS.has(tag)) {
+        throw new Error(`编译结果包含微信禁止标签：<${tag}>`);
+      }
+      for (const attribute of node.attrs ?? []) {
+        const name = attribute.name.toLowerCase();
+        if (name.startsWith("on")) {
+          throw new Error(`编译结果包含不安全属性：${name}`);
+        }
+        if (name === "href" || name === "src") {
+          if (!isSafeHtmlUrl(attribute.value, name)) {
+            throw new Error(`编译结果包含不安全属性：${name}="${attribute.value.slice(0, 120)}"`);
+          }
+        }
+        if (name === "style" && UNSAFE_INLINE_STYLE.test(attribute.value)) {
+          throw new Error("编译结果包含不安全样式属性");
+        }
+        if (!isAllowedCompiledAttribute(tag, name)) {
+          throw new Error(`编译结果包含不安全属性：${name}`);
+        }
+      }
+    }
+    if (node.content) stack.push(node.content);
+    for (const child of node.childNodes ?? []) stack.push(child);
+  }
+}
+
+function isAllowedCompiledAttribute(tag: string, name: string): boolean {
+  if (GLOBAL_ALLOWED_ATTRIBUTES.has(name)) return true;
+  if (name.startsWith("aria-") || name.startsWith("data-")) return true;
+  return TAG_ALLOWED_ATTRIBUTES[tag]?.has(name) ?? false;
+}
+
+function isSafeHtmlUrl(value: string, attribute: "href" | "src"): boolean {
+  const normalized = value
+    .replace(/[\s\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202f\u2060\ufeff]/g, "")
+    .toLowerCase();
+  if (!normalized) return true;
+  const scheme = /^([a-z][a-z0-9+.-]*):/.exec(normalized)?.[1];
+  if (!scheme) return true;
+  return (attribute === "href" ? HREF_ALLOWED_SCHEMES : SRC_ALLOWED_SCHEMES).has(scheme);
 }
 
 /**

@@ -1,0 +1,60 @@
+---
+title: MCP Server
+description: 通过标准 Model Context Protocol 让 Claude Code、Cursor、n8n 等外部 Agent 读取趋势内容并触发 TrendPublish 运行
+---
+
+TrendPublish 在 `/api/mcp` 暴露无状态的 **Streamable HTTP MCP Server**，沿用与 REST API 相同的 Bearer Token 鉴权（`TRENDPUBLISH_API_KEY`）。任何支持远程 MCP 的客户端都可以直接读取内容方案、内容包、运行记录与诊断包，或在确认后触发生成与发布。
+
+## 连接方式
+
+服务地址：
+
+- 源码 / Docker 默认：`http://127.0.0.1:8000/api/mcp`
+- npm / Homebrew CLI 默认：`http://127.0.0.1:53683/api/mcp`
+
+请求头：`Authorization: Bearer <TRENDPUBLISH_API_KEY>`。
+
+### Claude Code
+
+```bash
+claude mcp add --transport http trendpublish \
+  http://127.0.0.1:8000/api/mcp \
+  --header "Authorization: Bearer <TRENDPUBLISH_API_KEY>"
+```
+
+### Cursor / 其他 MCP 客户端
+
+```json
+{
+  "mcpServers": {
+    "trendpublish": {
+      "url": "http://127.0.0.1:8000/api/mcp",
+      "headers": {
+        "Authorization": "Bearer <TRENDPUBLISH_API_KEY>"
+      }
+    }
+  }
+}
+```
+
+## 可用工具
+
+| 工具                     | 类型 | 说明                                                                       |
+| ------------------------ | ---- | -------------------------------------------------------------------------- |
+| `list_content_plans`     | 只读 | 列出内容方案、策略、模型连接与默认发布目的地                               |
+| `list_content_packages`  | 只读 | 列出最近生成的成品内容包摘要（`limit` 1–100）                              |
+| `get_content_package`    | 只读 | 读取指定内容包的完整文档、证据、资源与质量告警                             |
+| `list_runs`              | 只读 | 列出最近运行，可按 `status` / `kind` / `planId` 过滤                       |
+| `get_run`                | 只读 | 读取运行详情、发布会话与活动时间线（`includeActivities` 默认 `true`）      |
+| `list_channel_accounts`  | 只读 | 列出渠道账号与支持的发布类型（不返回任何凭证）                             |
+| `export_run_diagnostics` | 只读 | 导出脱敏运行诊断包，便于排障                                               |
+| `generate_article`       | 写入 | 按 `planId` 启动一次内容生成运行（异步，消耗模型与搜索额度）               |
+| `publish_content`        | 写入 | 将内容包发布到指定账号目的地（微信公众号只创建草稿，其他渠道可能对外发布） |
+
+写入工具会创建真实的运行与任务，并返回 `runId` / `jobId`，可继续用 `get_run` 轮询状态。建议在 MCP 客户端中为写入工具开启人工确认。
+
+## 安全说明
+
+- `/api/mcp` 与所有 `/api/*` 路由共享同一 Bearer Token 鉴权；未携带或密钥错误会返回 `401`。
+- 工具返回值不包含连接凭证；`list_channel_accounts` 仅返回账号 ID、名称、渠道、支持的发布类型与默认布局 / 风格键名。
+- 服务端无状态，不保存 MCP 会话；每次请求独立处理。

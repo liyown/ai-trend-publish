@@ -12,6 +12,7 @@ import { contentConfigRoutes } from "./routes/content-config.ts";
 import { executionRoutes } from "./routes/executions.ts";
 import { executorRoutes } from "./routes/executors.ts";
 import { healthRoutes } from "./routes/health.ts";
+import { mcpRoutes } from "./routes/mcp.ts";
 import { publishingConfigRoutes } from "./routes/publishing-config.ts";
 import { runRoutes } from "./routes/runs.ts";
 
@@ -26,7 +27,8 @@ export function createApiRoutes(oauthHub: OAuthCallbackHub) {
     .route("/", automationRoutes)
     .route("/", executionRoutes)
     .route("/", executorRoutes)
-    .route("/", runRoutes);
+    .route("/", runRoutes)
+    .route("/", mcpRoutes);
 }
 
 export type AppType = ReturnType<typeof createApiRoutes>;

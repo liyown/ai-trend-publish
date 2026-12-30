@@ -1,5 +1,12 @@
 # 更新日志
 
+## [4.1.0](https://github.com/liyown/ai-trend-publish/compare/ai-trend-publish-v4.0.0...ai-trend-publish-v4.1.0) (2026-12-30)
+
+
+### Features
+
+* run diagnostics, outbound proxy, topic fidelity and full audit fixes ([#103](https://github.com/liyown/ai-trend-publish/issues/103)) ([ff55c07](https://github.com/liyown/ai-trend-publish/commit/ff55c07a943ff8bad4d3a8b912392ed13bbcda1b))
+
 ## [4.0.0](https://github.com/liyown/ai-trend-publish/compare/ai-trend-publish-v4.0.0-beta.6...ai-trend-publish-v4.0.0) (2026-12-25)
 
 

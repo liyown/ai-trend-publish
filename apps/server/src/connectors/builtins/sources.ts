@@ -30,7 +30,7 @@ const apiKey = z.object({ apiKey: z.string().min(1) });
 const optionalApiKey = z.object({ apiKey: z.string().min(1).optional() });
 const bearer = z.object({ bearerToken: z.string().min(1) });
 const twitterSettingsSchema = z.object({
-  provider: z.enum(["twitterapi-io", "official"]).default("twitterapi-io"),
+  provider: z.enum(["twitterapi-io", "official", "blipbird"]).default("twitterapi-io"),
 });
 const searxngSettingsSchema = z.object({
   baseUrl: z.string().url(),
@@ -127,7 +127,7 @@ const providers: ProviderDefinition[] = [
   {
     id: "twitter",
     name: "X / Twitter",
-    description: "社交趋势搜索（默认使用 twitterapi.io，可按需切换官方 X API）。",
+    description: "社交趋势搜索，可使用官方 X API 或 Blipbird。",
     credential: "bearerToken",
   },
   {
@@ -182,13 +182,13 @@ const baseSourceConnectors = providers.map((provider) => {
               label: "接口服务商",
               input: "select" as const,
               required: true,
-              defaultValue: "twitterapi-io",
               options: [
-                { value: "twitterapi-io", label: "twitterapi.io（Prism Data API，推荐）" },
+                { value: "twitterapi-io", label: "twitterapi.io（已停服）" },
                 { value: "official", label: "官方 X API（api.x.com）" },
+                { value: "blipbird", label: "Blipbird" },
               ],
               description:
-                "选择 twitterapi.io 将通过 X-API-Key 请求头调用；选择官方 X API 将通过 Authorization: Bearer 直连 api.x.com。",
+                "twitterapi.io 已停服。请选择官方 X API 或 Blipbird，并填写对应服务商的密钥。",
               order: 10,
             },
             {
@@ -198,7 +198,7 @@ const baseSourceConnectors = providers.map((provider) => {
               input: "password" as const,
               required: true,
               description:
-                "选择 twitterapi.io 时填写 X-API-Key；选择官方 X API 时填写 X Developer Bearer Token。",
+                "选择 Blipbird 时填写新 API Key，选择官方 X API 时填写 X Developer Bearer Token。",
               order: 20,
             },
           ]
@@ -619,6 +619,14 @@ class BuiltInSourceClient implements SourceSearchClient, SourceFetchClient, Sour
       const token = credentials.bearerToken?.trim() ?? credentials.bearerToken;
       const apiProvider =
         (this.context.settings as Partial<TwitterSettings>).provider ?? "twitterapi-io";
+      // An edited connection can retain the previous provider's saved credential.
+      const useBlipbird = apiProvider === "blipbird";
+      if (useBlipbird !== /^blipbird_(?:test|live)_.+/.test(token)) {
+        throw new ConnectorError({
+          kind: "configuration",
+          message: "Blipbird 密钥仅限对应的服务商。切换服务商后请重新填写密钥。",
+        });
+      }
       if (apiProvider === "official") {
         return await executeJson(
           this.context,
@@ -630,11 +638,12 @@ class BuiltInSourceClient implements SourceSearchClient, SourceFetchClient, Sour
           signal,
         );
       }
+      const host = useBlipbird ? "api.blipbird.com" : "api.twitterapi.io";
       const payload = await executeJson(
         this.context,
         operation,
         {
-          url: `https://api.twitterapi.io/twitter/tweet/advanced_search?query=${encodeURIComponent(value)}&queryType=Top`,
+          url: `https://${host}/twitter/tweet/advanced_search?query=${encodeURIComponent(value)}&queryType=Top`,
           headers: { "X-API-Key": token },
         },
         signal,
@@ -647,10 +656,10 @@ class BuiltInSourceClient implements SourceSearchClient, SourceFetchClient, Sour
           typeof (payload as Record<string, unknown>).message === "string" &&
           (payload as Record<string, unknown>).message
             ? String((payload as Record<string, unknown>).message)
-            : "twitterapi.io 返回了无效响应";
+            : "返回了无效响应";
         throw new ConnectorError({
           kind: "provider",
-          message: `twitterapi.io 请求失败：${message}`,
+          message: `${useBlipbird ? "Blipbird" : "twitterapi.io"} 请求失败：${message}`,
         });
       }
       return payload;

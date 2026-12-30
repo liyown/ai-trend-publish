@@ -7,6 +7,7 @@ import type {
   ConnectorCallEvent,
 } from "#connectors";
 import { splitAssistantContent, type JsonObject, type JsonValue } from "@trendpublish/contracts";
+import { completeWithRetry } from "./model-retry.ts";
 
 export interface InteractiveChatTool {
   name: string;
@@ -112,7 +113,8 @@ export class InteractiveChatAgent {
       });
       let output: ChatOutput;
       try {
-        output = await this.model.complete(
+        output = await completeWithRetry(
+          this.model,
           {
             messages: structuredClone(messages),
             tools: availableDefinitions,

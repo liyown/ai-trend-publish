@@ -4,6 +4,7 @@ import type {
   PublicationMetadataValue,
   WritingStyleSelection,
 } from "@trendpublish/contracts";
+import { fingerprint } from "#runtime";
 
 export type {
   AdaptedPublicationContent,
@@ -44,4 +45,28 @@ export interface PublicationRequest {
   contentPackage: ContentPackage;
   destinations: PublicationDestination[];
   accounts: ChannelAccount[];
+}
+
+/**
+ * The single deterministic destination identifier shared by run-session creation and publishing
+ * execution. Layout and writing-style choices are part of the identity so every pre-created
+ * session matches the `destination:<id>` task IDs produced at execution time.
+ */
+export async function publicationDestinationId(input: {
+  accountId: string;
+  channel: string;
+  publicationType: string;
+  layout?: PublicationLayoutSelection;
+  writingStyle?: WritingStyleSelection;
+  options?: Record<string, PublicationMetadataValue>;
+}): Promise<string> {
+  const checksum = await fingerprint({
+    accountId: input.accountId,
+    channel: input.channel,
+    publicationType: input.publicationType,
+    ...(input.layout ? { layout: input.layout } : {}),
+    ...(input.writingStyle ? { writingStyle: input.writingStyle } : {}),
+    options: input.options ?? {},
+  });
+  return `destination_${checksum.slice(0, 24)}`;
 }

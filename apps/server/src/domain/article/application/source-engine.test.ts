@@ -770,3 +770,98 @@ test("hardening: RunManager.completeWithoutPublication settles queued publicatio
   expect(detail?.run.publicationSummary.succeeded).toBe(1);
   expect(detail?.run.finishedAt).toBeTruthy();
 });
+
+test("gatherForPlan filters pre-gathered signals and materials by requested topic focus", async () => {
+  const rssXml = `<?xml version="1.0"?>
+  <rss version="2.0"><channel><title>Tech Feed</title>
+    <item>
+      <title>OpenAI Launches Realtime Coding Agent Platform</title>
+      <link>https://blog-a.example.com/openai-coding-agent</link>
+      <description>New realtime platform for engineering teams.</description>
+      <pubDate>Fri, 04 Dec 2026 09:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>Rust 2.0 Runtime Released With Deterministic Scheduling</title>
+      <link>https://blog-a.example.com/rust-runtime</link>
+      <description>Rust runtime ships deterministic scheduling.</description>
+      <pubDate>Fri, 04 Dec 2026 09:30:00 GMT</pubDate>
+    </item>
+  </channel></rss>`;
+  const transport = new RoutingTestTransport((req) => {
+    if (req.url.includes("blog-a.example.com/rss.xml")) {
+      return fakeResponse(rssXml, "application/rss+xml");
+    }
+    if (req.url.includes("example.com/unrelated")) {
+      return fakeResponse(
+        "<html><head><title>Market Weekly</title></head><body><article><h1>Stock Market Weekly</h1><p>Equities and bonds review for the week.</p></article></body></html>",
+        "text/html",
+      );
+    }
+    throw new Error(`unexpected URL ${req.url}`);
+  });
+  const registry = createBuiltInConnectorRegistry();
+  const connections = new MemoryConnectionStore();
+  const credentials = new MemoryCredentialStore();
+  const connectors = new ConnectorClientResolver({ registry, connections, credentials, transport });
+  const connectionManager = new ConnectorManager(connectors, registry, connections, credentials);
+  const router = new ResearchRouter({ connectors, connectionManager });
+  const workspace = new MemoryWorkspaceRepository();
+  const gatherer = new SourceGatherer({
+    workspace,
+    connectors,
+    router,
+    now: () => new Date("2026-12-04T10:00:00Z"),
+  });
+  await workspace.save(
+    WorkspaceKind.Source,
+    createWorkspaceEntity({
+      id: "src-rss",
+      name: "Blog A RSS",
+      enabled: true,
+      kind: SourceKind.Rss,
+      tags: ["AI"],
+      priorityWeight: 1.5,
+      config: { url: "https://blog-a.example.com/rss.xml" },
+    }) as Source,
+  );
+  await workspace.save(
+    WorkspaceKind.Source,
+    createWorkspaceEntity({
+      id: "src-url",
+      name: "Unrelated Page",
+      enabled: true,
+      kind: SourceKind.Url,
+      tags: ["AI"],
+      priorityWeight: 1.5,
+      config: { url: "https://example.com/unrelated" },
+    }) as Source,
+  );
+  const plan = createWorkspaceEntity<Omit<ContentPlan, "revision" | "createdAt" | "updatedAt">>({
+    id: "plan-focused",
+    name: "AI 日报",
+    enabled: true,
+    identityId: "id-ai",
+    knowledgeBaseIds: [],
+    sourceIds: [],
+    sourceTags: ["AI"],
+    connections: { chat: "chat-1" },
+    publishing: { destinations: [] },
+  });
+  const context = {
+    task: { jobId: "job-1", taskId: "pre-gather" } as never,
+    signal: new AbortController().signal,
+    now: () => new Date("2026-12-04T10:00:00Z"),
+  };
+
+  const focused = await gatherer.gatherForPlan(plan, context, {
+    focus: { topic: "Rust 2.0 运行时发布" },
+  });
+  expect(focused.briefing.freshSignals.map((signal) => signal.title)).toEqual([
+    "Rust 2.0 Runtime Released With Deterministic Scheduling",
+  ]);
+  expect(focused.preFetchedMaterials).toHaveLength(0);
+
+  const unfocused = await gatherer.gatherForPlan(plan, context);
+  expect(unfocused.briefing.freshSignals).toHaveLength(3);
+  expect(unfocused.preFetchedMaterials).toHaveLength(1);
+});

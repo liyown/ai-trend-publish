@@ -27,6 +27,7 @@ import { fingerprint } from "#runtime";
 import type { ContentPackage, MaterialSnapshot } from "../domain.ts";
 import type {
   ArticleOperationContext,
+  PreGatherFocus,
   PreGatherOutcome,
   PreGatheredBriefing,
   PreGatheredSignal,
@@ -631,10 +632,12 @@ export class SourceGatherer {
   async gatherForPlan(
     plan: ContentPlan,
     context: ArticleOperationContext,
+    options: { focus?: PreGatherFocus } = {},
   ): Promise<PreGatherOutcome> {
     const resolvedSources = await this.resolvePlanSources(plan);
     const now = context.now();
     const recentArticles = await this.loadRecentArticleMemories(plan, now);
+    const focusTerms = extractFocusTerms(options.focus);
 
     if (!resolvedSources.length) {
       return {
@@ -655,8 +658,11 @@ export class SourceGatherer {
     const pullOutcomes = await Promise.all(
       resolvedSources.map(async (source) => {
         const timeoutController = new AbortController();
-        const timer = setTimeout(() => timeoutController.abort(), PER_SOURCE_TIMEOUT_MS);
-        const onParentAbort = () => timeoutController.abort();
+        const timer = setTimeout(
+          () => timeoutController.abort(new DOMException("数据源拉取超时", "TimeoutError")),
+          PER_SOURCE_TIMEOUT_MS,
+        );
+        const onParentAbort = () => timeoutController.abort(context.signal.reason);
         context.signal.addEventListener("abort", onParentAbort, { once: true });
         try {
           const result = await this.pullSource(
@@ -819,7 +825,7 @@ export class SourceGatherer {
       }
     }
 
-    const freshSignals: PreGatheredSignal[] = clusters
+    const rankedSignals: PreGatheredSignal[] = clusters
       .map((cluster) => {
         const resonanceCount = cluster.sourceNames.size;
         const freshnessMultiplier = computeFreshnessMultiplier(cluster.primary.publishedAt, now);
@@ -847,8 +853,21 @@ export class SourceGatherer {
           ...(preFetchedMaterialId ? { preFetchedMaterialId } : {}),
         };
       })
-      .sort((a, b) => b.priorityScore - a.priorityScore)
-      .slice(0, MAX_BRIEFING_SIGNALS);
+      .sort((a, b) => b.priorityScore - a.priorityScore);
+    // A user-specified topic (or automation keywords) outranks source hotness: keep only signals
+    // that mention the requested focus and drop pre-fetched materials for unrelated signals.
+    const focusedSignals = focusTerms.length
+      ? rankedSignals.filter((signal) => signalMatchesFocus(signal, focusTerms))
+      : rankedSignals;
+    const freshSignals = focusedSignals.slice(0, MAX_BRIEFING_SIGNALS);
+    const focusedMaterialIds = new Set(
+      freshSignals
+        .map((signal) => signal.preFetchedMaterialId)
+        .filter((id): id is string => Boolean(id)),
+    );
+    const materials = focusTerms.length
+      ? preFetchedMaterials.filter((material) => focusedMaterialIds.has(material.id))
+      : preFetchedMaterials;
 
     const briefing: PreGatheredBriefing = {
       gatheredAt: now.toISOString(),
@@ -862,7 +881,7 @@ export class SourceGatherer {
 
     return {
       briefing,
-      preFetchedMaterials,
+      preFetchedMaterials: materials,
       resolvedSourceIds: resolvedSources.map((s) => s.id),
     };
   }
@@ -1349,6 +1368,81 @@ export function buildFeedTarget(config: FeedSourceConfig): string {
   }
 }
 
+const FOCUS_FILLER_PATTERN =
+  /写一篇|生成一篇|写一篇文章|写文章|生成文章|帮我|请|关于|围绕|主题|文章|内容|选题|角度|谈谈|聊聊|分析一下|介绍一下|写点/g;
+const FOCUS_STOP_BIGRAMS = new Set([
+  "我们",
+  "你们",
+  "他们",
+  "如何",
+  "怎么",
+  "什么",
+  "为什",
+  "这个",
+  "那个",
+  "以及",
+  "一个",
+  "一些",
+  "可以",
+  "需要",
+  "进行",
+  "通过",
+  "对于",
+  "目前",
+  "现在",
+  "最新",
+  "今天",
+  "今年",
+  "相关",
+]);
+
+/**
+ * Converts a free-form requested topic/keywords into compact match terms: latin words are matched
+ * on word boundaries, CJK runs become bigrams so e.g. "AI 编程工具" still matches a title that
+ * only contains "编程". Returns an empty list when no usable focus is provided.
+ */
+export function extractFocusTerms(focus: PreGatherFocus | undefined): string[] {
+  if (!focus) return [];
+  // An explicit requested topic is authoritative; automation keywords only act as a fallback when
+  // no topic was provided, so a broad keyword cannot re-admit unrelated signals.
+  const topic = focus.topic?.trim();
+  const sources = topic ? [topic] : (focus.keywords ?? []);
+  const terms = new Set<string>();
+  for (const source of sources) {
+    const normalized = source.trim().toLowerCase();
+    if (!normalized) continue;
+    const cleaned = normalized.replace(FOCUS_FILLER_PATTERN, " ").replace(/[的了吗呢]+/g, " ");
+    for (const token of cleaned.split(/[^\p{L}\p{N}]+/u)) {
+      if (!token) continue;
+      for (const latin of token.match(/[a-z0-9][a-z0-9.+#-]*/g) ?? []) {
+        if (latin.length >= 2) terms.add(latin);
+      }
+      for (const run of token.match(/[\u4e00-\u9fff]+/g) ?? []) {
+        if (run.length >= 2 && run.length <= 3) {
+          if (!FOCUS_STOP_BIGRAMS.has(run)) terms.add(run);
+          continue;
+        }
+        for (let index = 0; index < run.length - 1; index += 1) {
+          const bigram = run.slice(index, index + 2);
+          if (!FOCUS_STOP_BIGRAMS.has(bigram)) terms.add(bigram);
+        }
+      }
+    }
+  }
+  return [...terms];
+}
+
+function signalMatchesFocus(signal: PreGatheredSignal, terms: string[]): boolean {
+  const haystack = `${signal.title}\n${signal.snippet ?? ""}`.toLowerCase();
+  return terms.some((term) => matchesFocusTerm(haystack, term));
+}
+
+function matchesFocusTerm(haystack: string, term: string): boolean {
+  if (!/^[a-z0-9]/.test(term)) return haystack.includes(term);
+  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`).test(haystack);
+}
+
 function computeFreshnessMultiplier(publishedAt: string | undefined, now: Date): number {
   if (!publishedAt) return 1;
   const parsed = Date.parse(publishedAt);
@@ -1416,8 +1510,8 @@ function createAdHocContext(
 ): ArticleOperationContext {
   const controller = new AbortController();
   if (signal) {
-    if (signal.aborted) controller.abort();
-    else signal.addEventListener("abort", () => controller.abort(), { once: true });
+    if (signal.aborted) controller.abort(signal.reason);
+    else signal.addEventListener("abort", () => controller.abort(signal.reason), { once: true });
   }
   return {
     signal: controller.signal,

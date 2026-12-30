@@ -9,6 +9,7 @@ import {
   type MaterialSnapshot,
 } from "#article";
 import type { ChatClient, ChatMessage, ChatToolDefinition } from "#connectors";
+import { completeWithRetry } from "#agent";
 import {
   ArticleSourceFormat,
   DiagnosticCode,
@@ -94,7 +95,8 @@ export async function adaptContentForWritingStyle(
 
   let lastError = "未能生成通过校验的风格改写稿";
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
-    const response = await input.model.complete(
+    const response = await completeWithRetry(
+      input.model,
       {
         messages: structuredClone(messages),
         tools: [SUBMIT_TOOL],
@@ -106,7 +108,14 @@ export async function adaptContentForWritingStyle(
         taskId: input.taskId,
       },
     );
-    const parsed = parseAdaptationSubmission(response);
+    let parsed: ReturnType<typeof parseAdaptationSubmission>;
+    try {
+      parsed = parseAdaptationSubmission(response);
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+      appendAdaptationRetryFeedback(response, lastError, messages);
+      continue;
+    }
     const source: ArticleSource = {
       format: ArticleSourceFormat.Markdown,
       title: parsed.title,
@@ -145,31 +154,44 @@ export async function adaptContentForWritingStyle(
           : diagnostic.message,
       )
       .join("；");
-    const callId = response.toolCalls?.[0]?.id;
-    messages.push({
-      role: "assistant",
-      content: response.content || undefined,
-      ...(response.toolCalls?.length ? { toolCalls: structuredClone(response.toolCalls) } : {}),
-    });
-    if (callId) {
-      messages.push({
-        role: "tool",
-        toolCallId: callId,
-        content: JSON.stringify({
-          ok: false,
-          error: lastError,
-          nextAction: "请修正上述问题并重新调用 submit_adapted_content，不得丢失有效证据引用。",
-        }),
-      });
-    } else {
-      messages.push({
-        role: "user",
-        content: `校验失败：${lastError}。请修正并调用 submit_adapted_content。`,
-      });
-    }
+    appendAdaptationRetryFeedback(response, lastError, messages);
   }
 
   throw new Error(`写作风格改写未通过冻结证据校验：${lastError}`);
+}
+
+function appendAdaptationRetryFeedback(
+  response: {
+    content: string;
+    toolCalls?: Array<{ id?: string; name: string; arguments: string }>;
+  },
+  error: string,
+  messages: ChatMessage[],
+): void {
+  const callId = response.toolCalls?.[0]?.id;
+  messages.push({
+    role: "assistant",
+    content: response.content || undefined,
+    ...(response.toolCalls?.length
+      ? { toolCalls: structuredClone(response.toolCalls) as never }
+      : {}),
+  });
+  if (callId) {
+    messages.push({
+      role: "tool",
+      toolCallId: callId,
+      content: JSON.stringify({
+        ok: false,
+        error,
+        nextAction: "请修正上述问题并重新调用 submit_adapted_content，不得丢失有效证据引用。",
+      }),
+    });
+  } else {
+    messages.push({
+      role: "user",
+      content: `校验失败：${error}。请修正并调用 submit_adapted_content。`,
+    });
+  }
 }
 
 function buildSystemPrompt(style: WritingStyle, requireCitation: boolean): string {

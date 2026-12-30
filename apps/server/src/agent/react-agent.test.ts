@@ -72,7 +72,11 @@ test("native ReAct keeps model turns transient while checkpointing tools and sub
   expect(toolCalls).toBe(1);
   expect(observedResults).toBe(2);
   expect(await store.get("agent-job", "agent/turn/1")).toBeNull();
-  expect(await store.get("agent-job", "agent/submission/2/1-submit_result")).not.toBeNull();
+  expect(
+    (await store.list("agent-job")).some((task) =>
+      task.taskId.startsWith("agent/submission/2/1-submit_result/"),
+    ),
+  ).toBe(true);
 });
 
 test("terminal repair keeps the failed candidate and only submits changed fields", async () => {
@@ -141,7 +145,11 @@ test("terminal repair keeps the failed candidate and only submits changed fields
   expect(receivedRepairInstruction).toBe(true);
   expect(fullSubmissionRemovedDuringRepair).toBe(true);
   expect(submittedToolNames).toEqual(["submit_result", "repair_result"]);
-  expect(await store.get("repair-job", "agent/repair/2/1-repair_result")).not.toBeNull();
+  expect(
+    (await store.list("repair-job")).some((task) =>
+      task.taskId.startsWith("agent/repair/2/1-repair_result/"),
+    ),
+  ).toBe(true);
 });
 
 test("reserves the last turn for a forced terminal submission", async () => {
@@ -292,4 +300,49 @@ test("reports a finalization failure instead of a budget error after the final t
 
   await expect(promise).rejects.toBeInstanceOf(ReactAgentFinalizationError);
   await expect(promise).rejects.not.toThrow(/预算/);
+});
+
+test("final turn falls back to auto tool_choice when a provider rejects named tool_choice", async () => {
+  const observedChoices: unknown[] = [];
+  let calls = 0;
+  const model: ChatClient = {
+    async complete(input) {
+      calls += 1;
+      observedChoices.push(input.toolChoice);
+      if (calls === 1) {
+        throw Object.assign(new Error("Unsupported parameter: tool_choice must be auto"), {
+          kind: "invalid_request",
+          statusCode: 400,
+        });
+      }
+      return {
+        content: "",
+        toolCalls: [
+          {
+            id: "submit-1",
+            name: "submit_result",
+            arguments: JSON.stringify({ title: "完成" }),
+          },
+        ],
+      };
+    },
+  };
+  const result = await new ReactAgent(model).run({
+    system: "提交结果",
+    user: "生成内容",
+    tools: [],
+    terminal: {
+      name: "submit_result",
+      description: "提交结果",
+      inputSchema: { type: "object" },
+      parse(value) {
+        return { title: String(value.title) };
+      },
+    },
+    task: new TaskRunner(new MemoryTaskStore()).forJob("tool-choice-fallback-job"),
+    budget: { maxTurns: 1 },
+  });
+
+  expect(result).toEqual({ title: "完成" });
+  expect(observedChoices).toEqual([{ name: "submit_result" }, "auto"]);
 });

@@ -531,31 +531,43 @@ export class DrizzleRunStore implements RunStore {
 
 function decideTaskClaim<T>(current: TaskRecord<T> | null, input: TaskClaimInput): TaskClaim<T> {
   if (current && (current.fingerprint !== input.fingerprint || current.version !== input.version)) {
-    return { kind: TaskClaimKind.Conflict, record: current };
-  }
-  if (current?.status === TaskStatus.Succeeded || current?.status === TaskStatus.Degraded) {
-    return { kind: TaskClaimKind.Replay, record: current };
-  }
-  if (current?.status === TaskStatus.Unknown) {
-    return { kind: TaskClaimKind.Unknown, record: current };
-  }
-  if (
-    current?.status === TaskStatus.Running &&
-    current.leaseExpiresAt &&
-    current.leaseExpiresAt > input.now
-  ) {
-    return { kind: TaskClaimKind.Busy, record: current };
-  }
-  if (current?.status === TaskStatus.Running && current.effect === TaskEffect.Unsafe) {
-    const unknown = {
-      ...current,
-      status: TaskStatus.Unknown,
-      error: "执行器失联，无法确认外部副作用是否已经发生",
-      updatedAt: input.now,
-      finishedAt: input.now,
-      leaseExpiresAt: undefined,
-    };
-    return { kind: TaskClaimKind.Unknown, record: unknown };
+    const activeLease =
+      current.status === TaskStatus.Running &&
+      Boolean(current.leaseExpiresAt) &&
+      current.leaseExpiresAt! > input.now;
+    const resettable =
+      input.resetOnConflict === true &&
+      current.effect !== TaskEffect.Unsafe &&
+      input.effect !== TaskEffect.Unsafe &&
+      !activeLease;
+    if (!resettable) {
+      return { kind: TaskClaimKind.Conflict, record: current };
+    }
+  } else {
+    if (current?.status === TaskStatus.Succeeded || current?.status === TaskStatus.Degraded) {
+      return { kind: TaskClaimKind.Replay, record: current };
+    }
+    if (current?.status === TaskStatus.Unknown) {
+      return { kind: TaskClaimKind.Unknown, record: current };
+    }
+    if (
+      current?.status === TaskStatus.Running &&
+      current.leaseExpiresAt &&
+      current.leaseExpiresAt > input.now
+    ) {
+      return { kind: TaskClaimKind.Busy, record: current };
+    }
+    if (current?.status === TaskStatus.Running && current.effect === TaskEffect.Unsafe) {
+      const unknown = {
+        ...current,
+        status: TaskStatus.Unknown,
+        error: "执行器失联，无法确认外部副作用是否已经发生",
+        updatedAt: input.now,
+        finishedAt: input.now,
+        leaseExpiresAt: undefined,
+      };
+      return { kind: TaskClaimKind.Unknown, record: unknown };
+    }
   }
   const record: TaskRecord<T> = {
     jobId: input.jobId,

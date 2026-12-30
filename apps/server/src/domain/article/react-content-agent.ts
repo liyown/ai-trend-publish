@@ -16,7 +16,7 @@ import type {
   MaterialSnapshot,
   WorkingArticle,
 } from "./domain.ts";
-import type { PreGatheredBriefing, ResearchTool } from "./extensions.ts";
+import type { PreGatheredBriefing, ResearchCandidate, ResearchTool } from "./extensions.ts";
 import type { TaskContext } from "#runtime";
 import { ArticleCompiler } from "./compiler.ts";
 import { isBlockingDiagnostic } from "./domain.ts";
@@ -72,7 +72,7 @@ export class ContentReactAgent {
         repair: {
           name: "repair_master_content",
           description:
-            "修补上一次未通过校验的候选稿。只提交出错证据的替换字段；正文引用有误时可提交 bodyMarkdown。系统保留标题和其他已通过内容。",
+            "修补上一次未通过校验的候选稿。只提交出错字段的替换值；未提交字段保持不变。可修补 evidence（增量合并，新 ID 会追加）、bodyMarkdown、title、digest、topic、angle、synopsis、thesis、outline 和 claims。",
           inputSchema: masterContentRepairSchema,
           apply: applyMasterContentRepair,
         },
@@ -110,12 +110,16 @@ export class ContentReactAgent {
   }
 
   private createTools(materials: MaterialSnapshot[]): AgentTool[] {
+    // 搜索/榜单返回的是 URL 候选而非冻结素材；记录候选 ID 以便在模型误用时给出可执行的纠正提示。
+    const candidateById = new Map<string, { url: string; title?: string }>();
+    const missingMaterialError = (materialId: string) =>
+      new Error(missingMaterialMessage(materialId, materials, candidateById));
     const tools: AgentTool[] = [
       {
         name: "locate_material_quotes",
         version: "1",
         description:
-          "批量定位冻结素材中的逐字原文。提交文本证据前调用一次，并把返回的 source、start、end 原样放入对应 evidence locator；不要重新抄写 excerpt。",
+          "批量定位冻结素材中的逐字原文。提交文本证据前调用一次，并把返回的 source、start、end 原样放入对应 evidence locator；不要重新抄写 excerpt。materialId 必须是 fetch_url 返回的素材 ID，不能使用 search_web / browse_feed 的 candidateId。",
         inputSchema: {
           type: "object",
           additionalProperties: false,
@@ -143,7 +147,7 @@ export class ContentReactAgent {
             const request = jsonObject(item, `证据定位请求 ${index + 1}`);
             const materialId = requiredText(request.materialId, `证据定位请求 ${index + 1}材料`);
             const material = materials.find((candidate) => candidate.id === materialId);
-            if (!material) throw new Error(`材料不存在：${materialId}`);
+            if (!material) throw missingMaterialError(materialId);
             const candidates = locateQuoteCandidates(
               material,
               requiredText(request.query, `证据定位请求 ${index + 1}查询`),
@@ -163,7 +167,7 @@ export class ContentReactAgent {
         name: "read_material_content",
         version: "1",
         description:
-          "按材料 ID 分段阅读冻结素材正文或转录，用于深入理解上下文。默认每次返回前 16000 字，超出时可传 offset 续读。证据定位必须使用 locate_material_quotes，不要手抄 excerpt。",
+          "按材料 ID 分段阅读冻结素材正文或转录，用于深入理解上下文。默认每次返回前 16000 字，超出时可传 offset 续读。证据定位必须使用 locate_material_quotes，不要手抄 excerpt。materialId 必须是 fetch_url 返回的素材 ID，不能使用 search_web / browse_feed 的 candidateId。",
         inputSchema: {
           type: "object",
           additionalProperties: false,
@@ -177,7 +181,7 @@ export class ContentReactAgent {
         execute: async (value) => {
           const materialId = requiredText(value.materialId, "材料 ID");
           const material = materials.find((item) => item.id === materialId);
-          if (!material) throw new Error(`材料不存在：${materialId}`);
+          if (!material) throw missingMaterialError(materialId);
           const offset =
             value.offset === undefined ? 0 : requiredInteger(value.offset, "读取偏移量");
           const maxChars =
@@ -224,7 +228,7 @@ export class ContentReactAgent {
           name,
           version: researchTool.version,
           description:
-            "智能联网搜索新闻、来源和证据候选 URL（自动按语言路由最优搜索引擎并降级兜底；支持 timeRange 时间窗口与 includeDomains/excludeDomains 域名过滤）。搜索摘要不能直接作为证据；已报道条目会标注 alreadyCovered: true。",
+            "智能联网搜索新闻、来源和证据候选 URL（自动按语言路由最优搜索引擎并降级兜底；支持 timeRange 时间窗口与 includeDomains/excludeDomains 域名过滤）。返回条目的 candidateId 只是搜索候选标识，不是已冻结素材，不能用于 read_material_content 或 locate_material_quotes；搜索摘要不能直接作为证据，必须对选中的 url 调用 fetch_url 抓取后才能引用。已报道条目会标注 alreadyCovered: true。",
           inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -247,7 +251,7 @@ export class ContentReactAgent {
             },
           },
           execute: async (value, context) =>
-            (
+            candidateObservation(
               await researchTool.search(requiredText(value.query, "搜索词"), operation(context), {
                 ...(typeof value.timeRange === "string"
                   ? { timeRange: value.timeRange as "24h" | "72h" | "7d" | "30d" | "all" }
@@ -267,18 +271,9 @@ export class ContentReactAgent {
                     }
                   : {}),
                 ...(typeof value.limit === "number" ? { limit: value.limit } : {}),
-              })
-            ).map((candidate) => ({
-              id: candidate.id,
-              title: candidate.title,
-              url: candidate.url,
-              snippet: candidate.snippet ?? null,
-              publishedAt: candidate.publishedAt ?? null,
-              author: candidate.author ?? null,
-              score: candidate.score ?? null,
-              sourceName: candidate.sourceName ?? null,
-              alreadyCovered: candidate.alreadyCovered ?? false,
-            })),
+              }),
+            ),
+          observe: (value) => rememberCandidateCandidates(value, candidateById),
         });
       } else if (researchTool.capability === "feed") {
         toolCounts.feed += 1;
@@ -287,7 +282,7 @@ export class ContentReactAgent {
           name,
           version: researchTool.version,
           description:
-            "按需拉取最新榜单或 RSS/RSSHub 候选清单（自动路由到对应内置或自建引擎，带热度分与 alreadyCovered 去重标记）。筛选高价值条目后，调 fetch_url 精读原文核验。",
+            "按需拉取最新榜单或 RSS/RSSHub 候选清单（自动路由到对应内置或自建引擎，带热度分与 alreadyCovered 去重标记）。返回条目的 candidateId 只是榜单候选标识，不是已冻结素材，必须对选中的 url 调用 fetch_url 精读原文核验后才能作为素材引用。",
           inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -315,7 +310,7 @@ export class ContentReactAgent {
             },
           },
           execute: async (value, context) =>
-            (
+            candidateObservation(
               await researchTool.list(
                 {
                   feedType: requiredText(value.feedType, "订阅源类型") as
@@ -334,18 +329,9 @@ export class ContentReactAgent {
                     : {}),
                 },
                 operation(context),
-              )
-            ).map((candidate) => ({
-              id: candidate.id,
-              title: candidate.title,
-              url: candidate.url,
-              snippet: candidate.snippet ?? null,
-              publishedAt: candidate.publishedAt ?? null,
-              author: candidate.author ?? null,
-              score: candidate.score ?? null,
-              sourceName: candidate.sourceName ?? null,
-              alreadyCovered: candidate.alreadyCovered ?? false,
-            })),
+              ),
+            ),
+          observe: (value) => rememberCandidateCandidates(value, candidateById),
         });
       } else {
         toolCounts.fetch += 1;
@@ -394,17 +380,27 @@ export class ContentReactAgent {
     const titleRangeLine = this.options.titleRange
       ? `标题建议长度：${this.options.titleRange.minLength}-${this.options.titleRange.maxLength} 字。`
       : undefined;
+    const requestedTopic = input.requestedTopic?.trim();
     return [
       "你是内容生产 ReAct Agent。自主决定研究、抓取、证据核验与写作的顺序，写稿中若发现缺少事实或反例可随时补搜，不遵循固定流水线。",
+      ...(requestedTopic
+        ? [
+            `本次用户明确指定了主题（最高优先级，必须严格遵守）：${requestedTopic}。文章的选题、标题、摘要、正文、论点和证据都必须围绕该主题展开；禁止改写成 preGatheredBriefing、搜索候选或绑定数据源中的其他热点。若现有材料与该主题无关，必须围绕该主题调用 search_web 并用 fetch_url 抓取原文补充材料，而不是更换主题。`,
+          ]
+        : []),
       "搜索摘要不能作为证据；具体外部事实必须引用抓取材料中的可定位证据。没有证据时可以写分析框架和行动建议，但不得虚构事实。",
-      "若输入中已提供 preGatheredBriefing（系统已完成所有数据源并发预采集、跨源聚类与去重），优先从 freshSignals 中挑选高优先级、多源共振（resonanceCount > 1）的新鲜选题，直接调用 fetch_url 精读原文核验，必要时调用 search_web 补充背景或反例。",
+      requestedTopic
+        ? "输入中已提供 preGatheredBriefing（系统已完成数据源并发预采集与聚类）时，freshSignals 仅作为可能与指定主题相关的参考；与指定主题无关的信号一律忽略，不得据此选题。"
+        : "若输入中已提供 preGatheredBriefing（系统已完成所有数据源并发预采集、跨源聚类与去重），优先从 freshSignals 中挑选高优先级、多源共振（resonanceCount > 1）的新鲜选题，直接调用 fetch_url 精读原文核验，必要时调用 search_web 补充背景或反例。",
       "preGatheredBriefing.recentArticles 列出了近 7 天该身份/方案已发布文章；除非有实质新进展，请勿重复写相同题材。",
       "写作风格铁律：保持自然、克制、具体的人类编辑表达；禁止机械总分总套话、刻意升华和空洞过渡词（如“总而言之”“综上所述”“值得注意的是”“不仅如此”“毫无疑问”）。",
       "不要输出隐藏推理。通过工具获取 observation，完成后调用 submit_master_content。",
       "submit_master_content 中 claims、evidence、outline 必须是数组。每条 claim 必须有非空且唯一的 id、statement 和 evidenceIds。",
-      "每条 evidence 必须有非空且唯一的 id、statement、materialId 和 locator；materialId 必须原样使用抓取工具返回的材料 ID，禁止留空或自行编造。",
+      "每条 evidence 必须有非空且唯一的 id、statement、materialId 和 locator；materialId 必须原样使用 fetch_url 返回的材料 ID，禁止留空或自行编造。",
+      "search_web / browse_feed 返回的 candidateId 只是候选标识，不是材料 ID，不能传给 read_material_content 或 locate_material_quotes；必须先用 fetch_url 抓取对应 url，再用 fetch_url 返回的材料 ID 读取和引用。",
       '正文引用格式必须是 [来源](evidence://证据ID)，其中证据 ID 必须与 evidence 数组中的 id 完全一致。提交文本证据前，把所有 evidence 的 materialId 和待核验陈述批量传给 locate_material_quotes；locator 使用返回的 {type:"text",source,start,end}，不要抄写 excerpt。',
-      "首次完整提交失败后，候选稿会被保留。证据定位失败时使用 locate_material_quotes 批量定位并只修补对应 locator；正文引用缺失或错误时只提交修正后的 bodyMarkdown。不要重新生成标题、摘要和全部证据，也不要再次完整提交。",
+      "正文使用纯 Markdown / annotated Markdown，禁止包含原始 HTML 标签（如 <br>、<div>）、远程图片（![...](https://...)）或 asset-request 资源引用；配图会由发布层按渠道布局另行处理。",
+      "首次完整提交失败后，候选稿会被保留，之后只能调用 repair_master_content 修补失败字段（未提交的字段保持不变）：证据定位或摘录失败时先用 locate_material_quotes 批量定位再只提交修正后的 evidence（新证据 ID 会追加）；正文引用缺失/错误或原始 HTML 时只提交修正后的 bodyMarkdown；标题、摘要、结构、论点等字段有误时直接提交对应字段（claims 需提交完整数组）。不要丢弃已通过的其他字段，也不要再次完整提交。",
       `策略：${this.options.strategyInstructions}`,
       ...(titleRangeLine ? [titleRangeLine] : []),
       `内容身份：${JSON.stringify(input.identity)}`,
@@ -500,11 +496,50 @@ const masterContentSchema: JsonObject = {
 const masterContentRepairSchema: JsonObject = {
   type: "object",
   additionalProperties: false,
+  description:
+    "修补上一次未通过校验的候选稿。只提交需要修正的字段；未提交字段保持不变。evidence 按 ID 增量合并，新 ID 会追加到候选稿。",
   properties: {
+    topic: { type: "string", minLength: 1 },
+    angle: { type: "string", minLength: 1 },
+    synopsis: { type: "string", minLength: 1 },
+    thesis: { type: "string", minLength: 1 },
+    outline: {
+      type: "array",
+      minItems: 1,
+      items: { type: "string", minLength: 1 },
+      description: "非空文章结构列表。",
+    },
+    title: { type: "string", minLength: 1 },
+    digest: { type: "string", minLength: 1 },
+    bodyMarkdown: {
+      type: "string",
+      minLength: 1,
+      description: "仅当需要替换正文（引用缺失/错误、原始 HTML 等）时提交完整修正后的正文。",
+    },
+    claims: {
+      type: "array",
+      minItems: 1,
+      description: "核心论点完整数组；仅当论点为失败字段时提交。",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "statement", "evidenceIds"],
+        properties: {
+          id: { type: "string", minLength: 1 },
+          statement: { type: "string", minLength: 1 },
+          evidenceIds: {
+            type: "array",
+            uniqueItems: true,
+            items: { type: "string", minLength: 1 },
+          },
+        },
+      },
+    },
     evidence: {
       type: "array",
       minItems: 1,
-      description: "只包含需要修补的证据；未列出的证据和其他候选稿字段保持不变。",
+      description:
+        "只包含需要修补或新增的证据；已有 ID 按字段合并，新 ID 会追加；未列出的证据保持不变。",
       items: {
         type: "object",
         additionalProperties: false,
@@ -532,46 +567,64 @@ const masterContentRepairSchema: JsonObject = {
         },
       },
     },
-    bodyMarkdown: {
-      type: "string",
-      minLength: 1,
-      description: "仅当证据 ID 变化导致正文引用也必须变化时才提交完整替换正文。",
-    },
   },
 };
 
+const REPAIR_TEXT_FIELDS: Array<{ key: string; label: string }> = [
+  { key: "topic", label: "主题" },
+  { key: "angle", label: "角度" },
+  { key: "synopsis", label: "内容概要" },
+  { key: "thesis", label: "核心论点" },
+  { key: "title", label: "标题" },
+  { key: "digest", label: "摘要" },
+  { key: "bodyMarkdown", label: "正文" },
+];
+
 function applyMasterContentRepair(candidate: JsonObject, patch: JsonObject): JsonObject {
-  if (patch.evidence === undefined && patch.bodyMarkdown === undefined) {
-    throw new Error("结构化内容修补至少需要 evidence 或 bodyMarkdown");
+  const presentTextFields = REPAIR_TEXT_FIELDS.filter(({ key }) => patch[key] !== undefined);
+  const hasEvidence = patch.evidence !== undefined;
+  const hasClaims = patch.claims !== undefined;
+  const hasOutline = patch.outline !== undefined;
+  if (!presentTextFields.length && !hasEvidence && !hasClaims && !hasOutline) {
+    throw new Error(
+      "结构化内容修补至少需要提交一个失败字段（例如 evidence、bodyMarkdown、title、digest、claims 或 outline）",
+    );
   }
-  const evidence = requiredArray(candidate.evidence, "候选稿证据").map((item, index) =>
-    structuredClone(jsonObject(item, `候选稿证据 ${index + 1}`)),
-  );
-  for (const [index, item] of array(patch.evidence).entries()) {
-    const repair = jsonObject(item, `证据修补 ${index + 1}`);
-    const id = requiredText(repair.id, `证据修补 ${index + 1} ID`);
-    const target = evidence.findIndex((current) => current.id === id);
-    if (target < 0) throw new Error(`证据修补引用了候选稿中不存在的证据 ${id}`);
-    evidence[target] = {
-      ...evidence[target]!,
-      ...(repair.statement !== undefined
-        ? { statement: requiredText(repair.statement, `证据 ${id}陈述`) }
-        : {}),
-      ...(repair.materialId !== undefined
-        ? { materialId: requiredText(repair.materialId, `证据 ${id}材料`) }
-        : {}),
-      ...(repair.locator !== undefined
-        ? { locator: structuredClone(jsonObject(repair.locator, `证据 ${id}定位`)) }
-        : {}),
-    };
+  const next = structuredClone(candidate);
+  for (const { key, label } of presentTextFields) {
+    next[key] = requiredText(patch[key], label);
   }
-  return {
-    ...structuredClone(candidate),
-    evidence,
-    ...(patch.bodyMarkdown !== undefined
-      ? { bodyMarkdown: requiredText(patch.bodyMarkdown, "正文") }
-      : {}),
-  };
+  if (hasOutline) next.outline = requiredNonEmptyTextArray(patch.outline, "文章结构");
+  if (hasClaims) next.claims = structuredClone(requiredArray(patch.claims, "论点"));
+  if (hasEvidence) {
+    const evidence = requiredArray(candidate.evidence, "候选稿证据").map((item, index) =>
+      structuredClone(jsonObject(item, `候选稿证据 ${index + 1}`)),
+    );
+    for (const [index, item] of array(patch.evidence).entries()) {
+      const repair = jsonObject(item, `证据修补 ${index + 1}`);
+      const id = requiredText(repair.id, `证据修补 ${index + 1} ID`);
+      const target = evidence.findIndex((current) => current.id === id);
+      if (target < 0) {
+        // New evidence IDs are appended so missing evidence can be added during repair.
+        evidence.push(structuredClone(repair));
+        continue;
+      }
+      evidence[target] = {
+        ...evidence[target]!,
+        ...(repair.statement !== undefined
+          ? { statement: requiredText(repair.statement, `证据 ${id}陈述`) }
+          : {}),
+        ...(repair.materialId !== undefined
+          ? { materialId: requiredText(repair.materialId, `证据 ${id}材料`) }
+          : {}),
+        ...(repair.locator !== undefined
+          ? { locator: structuredClone(jsonObject(repair.locator, `证据 ${id}定位`)) }
+          : {}),
+      };
+    }
+    next.evidence = evidence;
+  }
+  return next;
 }
 
 function parseMasterContent(
@@ -705,6 +758,59 @@ function parseLocator(value: JsonObject, material?: MaterialSnapshot): EvidenceL
 
 function operation(context: AgentToolContext) {
   return { task: context.task, signal: context.signal, now: () => new Date() };
+}
+
+function candidateObservation(candidates: ResearchCandidate[]): JsonValue {
+  return candidates.map((candidate) => ({
+    candidateId: candidate.id,
+    title: candidate.title,
+    url: candidate.url,
+    snippet: candidate.snippet ?? null,
+    publishedAt: candidate.publishedAt ?? null,
+    author: candidate.author ?? null,
+    score: candidate.score ?? null,
+    sourceName: candidate.sourceName ?? null,
+    alreadyCovered: candidate.alreadyCovered ?? false,
+  }));
+}
+
+function rememberCandidateCandidates(
+  value: JsonValue,
+  candidates: Map<string, { url: string; title?: string }>,
+): void {
+  if (!Array.isArray(value)) return;
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const record = item as Record<string, JsonValue>;
+    const id =
+      typeof record.candidateId === "string"
+        ? record.candidateId
+        : typeof record.id === "string"
+          ? record.id
+          : undefined;
+    const url = typeof record.url === "string" ? record.url : undefined;
+    if (!id || !url) continue;
+    candidates.set(id, {
+      url,
+      ...(typeof record.title === "string" && record.title ? { title: record.title } : {}),
+    });
+  }
+}
+
+function missingMaterialMessage(
+  materialId: string,
+  materials: MaterialSnapshot[],
+  candidates: Map<string, { url: string; title?: string }>,
+): string {
+  const candidate = candidates.get(materialId);
+  if (candidate) {
+    return `材料不存在：${materialId}。该 ID 是搜索/榜单候选 ID，尚未抓取为素材；请先调用 fetch_url 抓取 ${candidate.url}，再用返回的素材 ID 读取或定位证据。`;
+  }
+  const available = materials.map((material) => material.id);
+  const availableHint = available.length
+    ? `当前可用素材 ID：${available.slice(0, 8).join("、")}${available.length > 8 ? ` 等共 ${available.length} 个` : ""}。`
+    : "当前还没有已抓取的素材。";
+  return `材料不存在：${materialId}。${availableHint}请原样使用 fetch_url 返回的素材 ID，不要编造 ID 或复用搜索结果 ID。`;
 }
 
 function materialSummaryForAgent(material: MaterialSnapshot): JsonObject {

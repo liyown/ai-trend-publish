@@ -56,6 +56,41 @@ export const listRunActivities = (
 export const resumeRun = (runId: string): Promise<RunDetail> =>
   parseJson(api.api.runs[":runId"].resume.$post({ param: { runId } }));
 
+export function runDiagnosticsFilename(runId: string): string {
+  return `trendpublish-diagnostics-${runId.replace(/[^a-zA-Z0-9._-]+/g, "-")}.json`;
+}
+
+export function formatRunDiagnosticsBundle(
+  runId: string,
+  bundle: unknown,
+): {
+  filename: string;
+  content: string;
+} {
+  return {
+    filename: runDiagnosticsFilename(runId),
+    content: JSON.stringify(bundle, null, 2),
+  };
+}
+
+export async function downloadRunDiagnostics(runId: string): Promise<string> {
+  const bundle = await parseJson<unknown>(
+    api.api.runs[":runId"].diagnostics.$get({ param: { runId } }),
+  );
+  const { filename, content } = formatRunDiagnosticsBundle(runId, bundle);
+  const blob = new Blob([content], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.rel = "noopener";
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+  return filename;
+}
+
 export const retryRunDestination = (
   runId: string,
   destinationId: string,

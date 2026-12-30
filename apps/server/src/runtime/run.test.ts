@@ -226,3 +226,20 @@ test("resuming an interrupted job clears stale run and session errors", async ()
   expect((await store.getRun(run.id))?.error).toBeUndefined();
   expect((await store.getSession(session.id))?.error).toBeUndefined();
 });
+
+test("content run fails when the outer automation job fails before starting the main session", async () => {
+  const store = new MemoryRunStore();
+  const jobs = new MemoryJobStore();
+  const manager = new RunManager(store, jobs, new RuntimeEventHub());
+  const run = await manager.createRun({
+    kind: RunKind.Content,
+    trigger: { kind: RunTriggerKind.Automation, automationId: "automation-1" },
+  });
+  await manager.createMainSession(run.id);
+  const outer = await jobs.create(createJob("automation.run", {}, new Date(), { runId: run.id }));
+  await manager.onJobChanged(finishJob(outer, "failed", { error: "自动化任务不存在或已停用" }));
+
+  const updated = await store.getRun(run.id);
+  expect(updated?.status).toBe(RunStatus.Failed);
+  expect(updated?.error).toBe("自动化任务不存在或已停用");
+});

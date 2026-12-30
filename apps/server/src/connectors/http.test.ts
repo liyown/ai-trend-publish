@@ -5,6 +5,7 @@ import {
   ConnectorExecutor,
   FetchHttpTransport,
   HttpStreamResponse,
+  resolveProxyEnvironment,
   type OperationEndEvent,
   type HttpTransport,
 } from "./http.ts";
@@ -422,4 +423,85 @@ test("executor adds connector and operation context to root errors", async () =>
       return true;
     },
   );
+});
+
+test("fetch transport preserves the underlying network cause and redacts request secrets", async () => {
+  const cause = Object.assign(new Error("getaddrinfo ENOTFOUND api.example.com"), {
+    code: "ENOTFOUND",
+    hostname: "api.example.com",
+  });
+  const transport = new FetchHttpTransport(async () => {
+    throw Object.assign(new TypeError("fetch failed"), { cause });
+  });
+  await rejects(
+    () =>
+      transport.send(
+        {
+          url: "https://api.example.com/v1/chat/completions?api_key=request-secret",
+          method: "POST",
+        },
+        {},
+      ),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      const message = (error as Error).message;
+      equal((error as ConnectorError).kind, "network");
+      equal(message.includes("无法连接外部服务"), true);
+      equal(message.includes("ENOTFOUND"), true);
+      equal(message.includes("getaddrinfo ENOTFOUND api.example.com"), true);
+      equal(message.includes("POST https://api.example.com/v1/chat/completions"), true);
+      equal(message.includes("request-secret"), false);
+      return true;
+    },
+  );
+});
+
+test("fetch transport reports each aggregate connection failure code", async () => {
+  const transport = new FetchHttpTransport(async () => {
+    const errors = [
+      Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), { code: "ECONNREFUSED" }),
+      Object.assign(new Error("connect ECONNREFUSED ::1:443"), { code: "ECONNREFUSED" }),
+    ];
+    throw Object.assign(new TypeError("fetch failed"), {
+      cause: new AggregateError(errors, "tries"),
+    });
+  });
+  await rejects(
+    () => transport.send({ url: "https://api.example.com/v1/chat/completions" }, {}),
+    (error: unknown) => {
+      const message = (error as Error).message;
+      equal(message.includes("ECONNREFUSED"), true);
+      equal(message.includes("127.0.0.1:443"), true);
+      return true;
+    },
+  );
+});
+
+test("proxy environment resolution prefers explicit proxy vars and falls back to ALL_PROXY", () => {
+  deepStrictEqual(
+    resolveProxyEnvironment({
+      HTTPS_PROXY: "http://proxy.example.com:8080",
+      NO_PROXY: "localhost,127.0.0.1",
+    }),
+    {
+      httpsProxy: "http://proxy.example.com:8080",
+      noProxy: "localhost,127.0.0.1",
+    },
+  );
+  deepStrictEqual(resolveProxyEnvironment({ ALL_PROXY: "http://all.example.com:8080" }), {
+    httpProxy: "http://all.example.com:8080",
+    httpsProxy: "http://all.example.com:8080",
+  });
+  deepStrictEqual(
+    resolveProxyEnvironment({
+      all_proxy: "http://all.example.com:8080",
+      http_proxy: "http://http.example.com:8080",
+      https_proxy: "http://https.example.com:8080",
+    }),
+    {
+      httpProxy: "http://http.example.com:8080",
+      httpsProxy: "http://https.example.com:8080",
+    },
+  );
+  equal(resolveProxyEnvironment({ NO_PROXY: "example.com" }), null);
 });

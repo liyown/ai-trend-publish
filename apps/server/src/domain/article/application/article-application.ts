@@ -83,6 +83,7 @@ export class ArticleApplication {
       now: this.now,
       events: options.events,
       activities: options.runs,
+      resetStaleCheckpoints: true,
     });
   }
 
@@ -143,6 +144,12 @@ export class ArticleApplication {
       const hasBoundSources =
         (plan.sourceIds?.length ?? 0) > 0 || (plan.sourceTags?.length ?? 0) > 0;
       if (this.options.sourceGatherer && hasBoundSources) {
+        const metadataKeywords = Array.isArray(job.input.metadata?.keywords)
+          ? job.input.metadata.keywords.filter(
+              (item): item is string => typeof item === "string" && item.trim().length > 0,
+            )
+          : [];
+        const focusTopic = job.input.requestedTopic?.trim();
         preGather = await taskContext.run(
           {
             id: "research/pre-gather",
@@ -155,11 +162,22 @@ export class ArticleApplication {
             },
           },
           async (signal) =>
-            await this.options.sourceGatherer!.gatherForPlan(plan, {
-              task: taskContext,
-              signal,
-              now: this.now,
-            }),
+            await this.options.sourceGatherer!.gatherForPlan(
+              plan,
+              {
+                task: taskContext,
+                signal,
+                now: this.now,
+              },
+              focusTopic
+                ? {
+                    focus: {
+                      topic: focusTopic,
+                      ...(metadataKeywords.length ? { keywords: metadataKeywords } : {}),
+                    },
+                  }
+                : {},
+            ),
         );
 
         const emptyPolicy = plan.emptySignalPolicy ?? EmptySignalPolicy.Skip;
@@ -170,10 +188,16 @@ export class ArticleApplication {
           preGather.briefing.freshSignals.length === 0 &&
           preGather.preFetchedMaterials.length === 0
         ) {
-          const reason =
-            preGather.briefing.failedSourceCount === preGather.briefing.totalSourcesChecked
-              ? "所有数据源本次拉取均失败，已跳过写稿（可前往「数据源」检查健康状态）"
-              : "今日数据源去重后无新增高价值信号，已静默跳过本次生成";
+          const allFailed =
+            preGather.briefing.failedSourceCount === preGather.briefing.totalSourcesChecked;
+          const failureDetail = preGather.briefing.sourceReports
+            .filter((report) => report.status === "error")
+            .slice(0, 5)
+            .map((report) => `${report.sourceName}：${(report.error ?? "未知错误").slice(0, 240)}`)
+            .join("；");
+          const reason = allFailed
+            ? `所有数据源本次拉取均失败，已跳过写稿${failureDetail ? `：${failureDetail}` : ""}（可前往「数据源」检查健康状态）`
+            : "今日数据源去重后无新增高价值信号，已静默跳过本次生成";
           if (running.runId) {
             await this.options.runs?.completeWithoutPublication?.(running.runId, reason);
           }

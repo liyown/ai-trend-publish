@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Bot, Eye, Radio, RotateCcw } from "lucide-react";
+import { Bot, Download, Eye, Radio, RotateCcw } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { RunSessionKind, RunStatus } from "#platform/api/types.ts";
 import { useRunMonitor } from "#platform/api/use-run-monitor.ts";
@@ -11,6 +11,7 @@ import {
 } from "#platform/api/articles.ts";
 import {
   channelPublicationPreviewKey,
+  downloadRunDiagnostics,
   getChannelPublicationPreview,
   resumeRun,
   retryRunDestination,
@@ -84,6 +85,11 @@ export function RunDetailView({
       return queryClient.invalidateQueries({ queryKey: ["runs", runId] });
     },
     onError: (error) => notifications.error("重试目的地失败", error),
+  });
+  const diagnostics = useMutation({
+    mutationFn: () => downloadRunDiagnostics(runId!),
+    onSuccess: () => notifications.success("诊断包已导出", "已自动脱敏，可直接发送给支持团队。"),
+    onError: (error) => notifications.error("导出诊断包失败", error),
   });
   const detail = monitor.data;
   const packageContext = useQuery({
@@ -271,10 +277,21 @@ export function RunDetailView({
                 恢复运行
               </Button>
             ) : null}
+            <Button
+              variant="outline"
+              loading={diagnostics.isPending}
+              title="导出已脱敏的运行诊断 JSON（排查报错用，可直接发给支持团队）"
+              onClick={() => diagnostics.mutate()}
+            >
+              <Download className="size-4" />
+              导出诊断包
+            </Button>
           </div>
         </div>
         {detail.run.error ? (
-          <p className="mt-3 text-xs text-[var(--danger)]">{detail.run.error}</p>
+          <p className="mt-3 whitespace-pre-wrap break-words text-xs text-[var(--danger)]">
+            {detail.run.error}
+          </p>
         ) : null}
       </header>
       {sectionSwitcher}

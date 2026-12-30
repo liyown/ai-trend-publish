@@ -12,8 +12,13 @@ import {
   finishJob,
   startJob,
 } from "#runtime";
-import { ChannelRegistry, PublicationRunner, PublishingApplication } from "#publishing";
-import { ChannelId, WorkspaceKind } from "@trendpublish/contracts";
+import {
+  ChannelRegistry,
+  PublicationRunner,
+  PublishingApplication,
+  publicationDestinationId,
+} from "#publishing";
+import { ChannelId, WorkspaceKind, WritingStyleMode } from "@trendpublish/contracts";
 import type { ApplicationRuntime } from "../application/runtime.ts";
 import { createHttpApp } from "./app.ts";
 import { auth, buildTestDeps } from "./app-test-support.ts";
@@ -295,6 +300,8 @@ test("reconcile confirms an unknown publication side effect and records a ledger
     detail?.sessions.find((item) => item.destination?.destinationId === destinationId)?.status,
     "succeeded",
   );
+  assertEquals(detail?.run.status, "succeeded");
+  assertEquals(detail?.run.error, undefined);
   const publications = await runtime.workspace.list(WorkspaceKind.Publication);
   assert(
     publications.some(
@@ -784,4 +791,162 @@ test("health verifies the modular application runtime", async () => {
   assert(body.ok);
   assert("runtime" in body.checks);
   assert("storage" in body.checks);
+});
+
+test("run diagnostics export bundles redacted failures for support", async () => {
+  const deps = buildTestDeps();
+  const runtime = await deps.getRuntime();
+  const run = await runtime.runs.createRun({ kind: "content", trigger: { kind: "manual" } });
+  const session = await runtime.runs.createMainSession(run.id);
+  const job = await runtime.jobs.create(
+    createJob(
+      "article.generate",
+      { planId: "plan-live", apiKey: "sk-job-secret-1234567890" },
+      new Date("2026-08-04T12:00:00.000Z"),
+      { runId: run.id, sessionId: session.id },
+    ),
+  );
+  await runtime.connectionManager.save({
+    connectorId: "openai-compatible",
+    name: "模型连接",
+    settings: { baseUrl: "https://api.example.com/v1", model: "gpt-x" },
+    credentials: { apiKey: "sk-connection-secret-1234567890" },
+  });
+  await runtime.runs.onTaskActivity({
+    jobId: job.id,
+    taskId: "react/agent/tool/1/1-read_material_content",
+    attempt: 1,
+    effect: "pure",
+    input: { materialId: "tavily-search-0-abc", authorization: "Bearer top-secret-token" },
+    error:
+      "材料不存在：tavily-search-0-abc；Authorization: Bearer top-secret-token；sk-live-1234567890abcdef",
+    status: "failed",
+    occurredAt: "2026-08-04T12:00:00.000Z",
+  });
+
+  const app = createHttpApp(deps);
+  const response = await app.request(`/api/runs/${run.id}/diagnostics`, { headers: auth });
+  assertEquals(response.status, 200);
+  assert(
+    response.headers.get("content-disposition")?.includes(`trendpublish-diagnostics-${run.id}-`) ===
+      true,
+  );
+  const bundle = (await response.json()) as {
+    schemaVersion: string;
+    run: { id: string };
+    sessions: Array<{ id: string }>;
+    activities: Array<{ error?: string; input?: { materialId?: string } }>;
+    jobs: Array<{ id: string; type: string }>;
+    tasks: unknown[];
+    connections: Array<{
+      connectorId: string;
+      credentialState: Record<string, boolean>;
+      settings: Record<string, unknown>;
+    }>;
+    notes: string[];
+  };
+  assertEquals(bundle.schemaVersion, "trendpublish.run-diagnostics.v1");
+  assertEquals(bundle.run.id, run.id);
+  assertEquals(bundle.sessions[0]?.id, session.id);
+  assertEquals(bundle.activities[0]?.error?.includes("材料不存在：tavily-search-0-abc"), true);
+  assertEquals(bundle.activities[0]?.error?.includes("sk-live-1234567890abcdef"), false);
+  assertEquals(bundle.jobs[0]?.type, "article.generate");
+  assertEquals(bundle.connections[0]?.connectorId, "openai-compatible");
+  assertEquals(bundle.connections[0]?.credentialState, { apiKey: true });
+  assertEquals(bundle.connections[0]?.settings.baseUrl, "https://api.example.com/v1");
+  assert(bundle.notes.length > 0);
+  const serialized = JSON.stringify(bundle);
+  assert(!serialized.includes("sk-connection-secret-1234567890"));
+  assert(!serialized.includes("sk-job-secret-1234567890"));
+  assert(!serialized.includes("top-secret-token"));
+  assert(!serialized.includes("sk-live-1234567890abcdef"));
+
+  const missing = await app.request("/api/runs/run-missing/diagnostics", { headers: auth });
+  assertEquals(missing.status, 404);
+});
+
+test("destination retry requires a failed session and matches layout-aware destination ids", async () => {
+  const workspace = new MemoryWorkspaceRepository();
+  const jobs = new MemoryJobStore();
+  const tasks = new MemoryTaskStore();
+  const events = new RuntimeEventHub();
+  const runs = new RunManager(new MemoryRunStore(), jobs, events);
+  const publishing = new PublishingApplication({
+    workspace,
+    jobs,
+    tasks,
+    publishing: new PublicationRunner(new ChannelRegistry([])),
+    events,
+    runs,
+  });
+  const deps = buildTestDeps({
+    workspace,
+    jobs,
+    tasks,
+    events,
+    runs,
+    publishing,
+    background: { start() {}, async waitForIdle() {} } as never,
+  });
+  const runtime = await deps.getRuntime();
+  await workspace.save(
+    WorkspaceKind.ChannelAccount,
+    createWorkspaceEntity({
+      id: "account-retry",
+      name: "公众号",
+      enabled: true,
+      channel: ChannelId.WeixinOfficialAccount,
+      connectionId: "wx-retry",
+      settings: {},
+    }),
+  );
+  const run = await runtime.runs.createRun({
+    kind: "publication",
+    trigger: { kind: "manual" },
+    packageId: "package-retry",
+  });
+  const selection = {
+    accountId: "account-retry",
+    publicationType: "article",
+    writingStyle: { mode: WritingStyleMode.None },
+  };
+  const destinationId = await publicationDestinationId({
+    accountId: "account-retry",
+    channel: ChannelId.WeixinOfficialAccount,
+    publicationType: "article",
+    writingStyle: selection.writingStyle,
+    options: {},
+  });
+  const session = await runtime.runs.ensurePublicationSession(run.id, {
+    destinationId,
+    accountId: "account-retry",
+    accountName: "公众号",
+    channel: ChannelId.WeixinOfficialAccount,
+    publicationType: "article",
+  });
+  const job = await publishing.createPublishJob(
+    { packageId: "package-retry", destinations: [selection] },
+    { runId: run.id },
+  );
+  await runtime.runs.attachJob(run.id, session.id, job.id);
+  await runtime.runs.store.updateSession({
+    ...(await runtime.runs.store.getSession(session.id))!,
+    status: "failed",
+    error: "旧失败",
+    updatedAt: "2026-08-04T12:00:00.000Z",
+  });
+
+  const app = createHttpApp(deps);
+  const response = await app.request(`/api/runs/${run.id}/destinations/${destinationId}/retry`, {
+    method: "POST",
+    headers: auth,
+  });
+  assertEquals(response.status, 202);
+  assert(Boolean(((await response.json()) as { job: { id: string } }).job.id));
+
+  const again = await app.request(`/api/runs/${run.id}/destinations/${destinationId}/retry`, {
+    method: "POST",
+    headers: auth,
+  });
+  assertEquals(again.status, 409);
 });

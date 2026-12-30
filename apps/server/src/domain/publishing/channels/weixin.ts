@@ -7,6 +7,7 @@ import {
 import {
   ConnectorError,
   ConnectorOutcome,
+  environmentAwareFetch,
   type WeixinAssetInput,
   type WeixinClient,
   type ChatClient,
@@ -330,7 +331,7 @@ export class FetchPublicationAssetLoader implements PublicationAssetLoader {
   private readonly objects?: ObjectStorageReader;
 
   constructor(options: { fetcher?: typeof fetch; objects?: ObjectStorageReader } = {}) {
-    this.fetcher = options.fetcher ?? fetch;
+    this.fetcher = options.fetcher ?? environmentAwareFetch;
     this.objects = options.objects;
   }
 

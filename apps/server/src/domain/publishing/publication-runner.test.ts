@@ -663,3 +663,20 @@ test("lookupPrepared reuses frozen preparation (including writingStyle adaptatio
   expect(prepareCalls).toBe(2);
   expect(afterTemplateChange.destinations[0]?.prepared?.title).toBe("改写标题-2:v2");
 });
+
+test("model resolution failure only fails destinations that require a model", async () => {
+  const calls = new Map<string, number>();
+  const service = new PublicationRunner(testRegistry(fakeAdapter(calls, {})), {
+    now: fixedNow,
+    resolveModel: async () => {
+      throw new Error("模型连接已禁用");
+    },
+  });
+  const request = await publicationRequest();
+  const result = await service.publish(
+    request,
+    new TaskRunner(new MemoryTaskStore()).forJob("publish-model-error"),
+  );
+  expect(result.status).toBe("succeeded");
+  expect(calls.get("target-a:create")).toBe(1);
+});

@@ -128,3 +128,34 @@ test("DashScope wanx models expose one-call submit and poll without blocking loo
     "连接器不执行阻塞轮询",
   );
 });
+
+test("unknown image submit outcomes are checkpointed as needs-attention instead of failed", async () => {
+  const { ConnectorError, ConnectorOutcome } = await import("#connectors");
+  const store = new MemoryTaskStore();
+  const image: ImageClient = {
+    async submit() {
+      throw new ConnectorError({
+        kind: "timeout",
+        message: "外部服务请求超时",
+        retryable: true,
+        outcome: ConnectorOutcome.Unknown,
+      });
+    },
+    async generate() {
+      throw new Error("generate should not be called when submit is present");
+    },
+  };
+  await expect(
+    generateImageWithPolling({
+      image,
+      request: { prompt: "封面", aspect_ratio: "16:9" },
+      signal: new AbortController().signal,
+      traceId: "job-img-unknown",
+      task: new TaskRunner(store).forJob("job-img-unknown").scope("cover"),
+      pollIntervalMs: 0,
+      maxPolls: 1,
+    }),
+  ).rejects.toThrow(/图片生成提交结果未知/);
+  const [record] = await store.list("job-img-unknown");
+  expect(record?.status).toBe("unknown");
+});

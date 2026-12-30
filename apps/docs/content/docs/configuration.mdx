@@ -28,6 +28,21 @@ OTEL_ENABLED=true
 OTEL_SERVICE_NAME=trendpublish
 ```
 
+### 出站网络代理（国内 IP 服务器推荐了解）
+
+服务端所有 Connector 请求（模型对话与流式输出、Tavily / Jina / Firecrawl 搜索抓取、发布渠道等）默认直连。如果服务器位于国内网络，访问 OpenAI Compatible 模型或 Jina 等海外服务出现 `ENOTFOUND` / `ECONNREFUSED` / 连接超时 / 连接被重置时，直接配置标准代理环境变量即可，无需修改代码：
+
+```dotenv
+HTTPS_PROXY=http://user:pass@proxy.example.com:8080
+HTTP_PROXY=http://user:pass@proxy.example.com:8080
+# 可选：这些地址保持直连，不走代理
+NO_PROXY=localhost,127.0.0.1
+```
+
+- 支持 `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY`（大小写均可），也兼容只设置 `ALL_PROXY` 的写法。
+- 该配置只影响服务端出站请求；微信公众号的账号级住宅代理仍按账号独立生效，两者互不冲突。
+- **测试连接**会直接展示请求地址、底层错误原因（如 `ENOTFOUND`、`ECONNREFUSED`、证书错误）与排查提示；报错中的请求 URL 和响应片段已自动脱敏。
+
 ### 对象存储（图片与装饰资源）
 
 封面图、配图和固定模板里的装饰图统一用内部 `object://` URI 引用，**存储桶不需要对外公开**——工作台预览和发布适配器都由服务端直接读取字节，API 响应、日志和内容包里永远不会出现 S3 密钥或预签名链接。

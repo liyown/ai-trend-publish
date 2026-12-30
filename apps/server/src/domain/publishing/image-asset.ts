@@ -1,11 +1,13 @@
 import {
+  ConnectorError,
+  ConnectorOutcome,
   describeConnectorError,
   type ImageClient,
   type ImageInput,
   type ImageOutput,
   type ImageSubmitResult,
 } from "#connectors";
-import { TaskEffect, type TaskContext } from "#runtime";
+import { TaskEffect, UnknownTaskOutcomeError, type TaskContext } from "#runtime";
 
 export interface GenerateImageWithPollingInput {
   image: ImageClient;
@@ -52,6 +54,14 @@ export async function generateImageWithPolling(
       };
     } catch (error) {
       if (signal.aborted) throw error;
+      // A lost/timed-out response for an Unsafe paid submission has an unknown outcome; preserve
+      // that so TaskRunner marks it Unknown instead of treating it as a deterministic failure.
+      if (error instanceof ConnectorError && error.outcome === ConnectorOutcome.Unknown) {
+        throw new UnknownTaskOutcomeError(
+          `图片生成提交结果未知：${describeConnectorError(error)}`,
+          { cause: error },
+        );
+      }
       throw new Error(`图片生成提交失败：${describeConnectorError(error)}`, { cause: error });
     }
   };

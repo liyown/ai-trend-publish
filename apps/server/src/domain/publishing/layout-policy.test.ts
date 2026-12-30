@@ -215,3 +215,134 @@ test("omitting templateVersionId tracks template activeVersionId dynamically", a
   expect(resolved.selection.templateVersionId).toBe("v2");
   expect(resolved.outputMode).toBe("prompt_only");
 });
+
+test("legacy chatbot template checksum with basedOnArtifactId still resolves", async () => {
+  const artifact: JsonObject = {
+    outputMode: "prompt_only",
+    prompt: "固定技术简报布局",
+    designSummary: "技术简报",
+    provenance: { method: "consultation" },
+    compilerVersion: WEIXIN_LAYOUT_COMPILER_VERSION,
+  };
+  const wrapper = {
+    profileId: "channel-template-authoring/weixin/article",
+    profileVersion: "3",
+    kind: "weixin-html-layout",
+    schemaVersion: "channel-template-artifact.v3",
+    payload: artifact,
+    basedOnArtifactId: null,
+  };
+  const checksum = await fingerprint(wrapper);
+  const template: ChannelPublicationTemplate = {
+    id: "template-legacy",
+    revision: 1,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    name: "旧版模板",
+    enabled: true,
+    channel: "weixin-official-account",
+    publicationType: "article",
+    templateKind: "weixin-html-layout",
+    activeVersionId: "v1",
+    versions: [
+      {
+        id: "v1",
+        version: 1,
+        schemaVersion: "weixin-html-layout.v2",
+        checksum,
+        compilerVersion: WEIXIN_LAYOUT_COMPILER_VERSION,
+        artifact,
+        artifactSchemaVersion: "channel-template-artifact.v3",
+        profileId: "channel-template-authoring/weixin/article",
+        profileVersion: "3",
+        artifactChecksum: checksum,
+        source: { kind: ChannelTemplateSourceKind.Chatbot },
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+  };
+  const resolved = await resolvePublicationLayout({
+    destination: {
+      id: "destination",
+      channel: "weixin-official-account",
+      accountId: "account",
+      publicationType: "article",
+      options: { layout: { mode: PublicationLayoutMode.Template, templateId: "template-legacy" } },
+    },
+    account: {
+      id: "account",
+      channel: "weixin-official-account",
+      name: "公众号",
+      connectionId: "connection",
+      revision: 1,
+    },
+    options: { getTemplate: async () => template },
+  });
+  expect(resolved.templateChecksum).toBe(checksum);
+});
+
+test("tampered template artifacts still fail integrity validation", async () => {
+  const artifact: JsonObject = {
+    outputMode: "prompt_only",
+    prompt: "固定技术简报布局",
+    designSummary: "技术简报",
+    provenance: { method: "consultation" },
+    compilerVersion: WEIXIN_LAYOUT_COMPILER_VERSION,
+  };
+  const checksum = await fingerprint({
+    profileId: "channel-template-authoring/weixin/article",
+    profileVersion: "3",
+    kind: "weixin-html-layout",
+    schemaVersion: "channel-template-artifact.v3",
+    payload: artifact,
+  });
+  const template: ChannelPublicationTemplate = {
+    id: "template-tampered",
+    revision: 1,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    name: "被篡改模板",
+    enabled: true,
+    channel: "weixin-official-account",
+    publicationType: "article",
+    templateKind: "weixin-html-layout",
+    activeVersionId: "v1",
+    versions: [
+      {
+        id: "v1",
+        version: 1,
+        schemaVersion: "weixin-html-layout.v2",
+        checksum,
+        compilerVersion: WEIXIN_LAYOUT_COMPILER_VERSION,
+        artifact: { ...artifact, prompt: "被改过的 Prompt" },
+        artifactSchemaVersion: "channel-template-artifact.v3",
+        profileId: "channel-template-authoring/weixin/article",
+        profileVersion: "3",
+        artifactChecksum: checksum,
+        source: { kind: ChannelTemplateSourceKind.Chatbot },
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+  };
+  await expect(
+    resolvePublicationLayout({
+      destination: {
+        id: "destination",
+        channel: "weixin-official-account",
+        accountId: "account",
+        publicationType: "article",
+        options: {
+          layout: { mode: PublicationLayoutMode.Template, templateId: "template-tampered" },
+        },
+      },
+      account: {
+        id: "account",
+        channel: "weixin-official-account",
+        name: "公众号",
+        connectionId: "connection",
+        revision: 1,
+      },
+      options: { getTemplate: async () => template },
+    }),
+  ).rejects.toThrow("固定模板版本完整性校验失败");
+});

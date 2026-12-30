@@ -6,9 +6,9 @@ import {
   type ContentPackage,
 } from "#article";
 import { ReactAgent, type AgentTool } from "#agent";
-import { type ChatClient, type ImageClient } from "#connectors";
+import { environmentAwareFetch, type ChatClient, type ImageClient } from "#connectors";
 import { ContentAssetMediaType, type JsonObject, type JsonValue } from "@trendpublish/contracts";
-import { type TaskContext } from "#runtime";
+import { TaskEffect, type TaskContext } from "#runtime";
 import { objectStorageUri, type ObjectStorage } from "#storage";
 import { optionalText, requiredText } from "#shared/validation";
 import type { ChannelAccount, PublicationDestination } from "../domain.ts";
@@ -109,6 +109,7 @@ export class WeixinArticlePreparationAgent {
     const createAssetTool = (name: "create_layout_asset" | "create_cover_asset"): AgentTool => ({
       name,
       version: "2",
+      effect: TaskEffect.Unsafe,
       description:
         name === "create_cover_asset"
           ? this.options.image
@@ -141,7 +142,7 @@ export class WeixinArticlePreparationAgent {
                 traceId: toolContext.task.jobId,
                 taskId: toolContext.task.taskId,
                 task: toolContext.task,
-                fetcher: this.options.fetcher ?? fetch,
+                fetcher: this.options.fetcher ?? environmentAwareFetch,
                 objectStorage: this.options.objectStorage,
                 source: name,
               });

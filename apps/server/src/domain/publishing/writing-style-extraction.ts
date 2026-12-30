@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ChatClient, ChatToolDefinition } from "#connectors";
+import { completeWithRetry } from "#agent";
 import type { WritingStyleRules, WritingStyleSample } from "@trendpublish/contracts";
 import { requiredText } from "#shared/validation";
 
@@ -98,7 +99,8 @@ const extractedSchema = z.object({
 export async function extractWritingStyle(
   input: ExtractWritingStyleInput,
 ): Promise<ExtractedWritingStyle> {
-  const response = await input.model.complete(
+  const response = await completeWithRetry(
+    input.model,
     {
       messages: [
         {

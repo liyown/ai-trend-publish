@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ConnectorError } from "../errors.ts";
 import { ConnectorCategory, defineConnector, type ConnectorCreateContext } from "../definition.ts";
+import type { HttpStreamResponse } from "../http.ts";
 import type {
   ChatClient,
   ChatFinishReason,
@@ -197,45 +198,60 @@ class OpenAICompatibleChatClient implements ChatClient {
       authorization(this.context.credentials.apiKey),
     );
     const data = response.json<OpenAIChatResponse>();
-    const choice = data.choices?.[0];
-    const message = choice?.message;
-    const content = typeof message?.content === "string" ? message.content : "";
-    const toolCalls = normalizeToolCalls(message?.tool_calls);
-    if (!content && !toolCalls.length) {
-      throw new ConnectorError({
-        kind: "invalid_response",
-        message: "模型服务未返回消息或工具调用",
-      });
-    }
-    return {
-      content,
-      ...(toolCalls.length ? { toolCalls } : {}),
-      finishReason: normalizeFinishReason(choice?.finish_reason),
-      model: data.model,
-      usage: data.usage
-        ? {
-            inputTokens: data.usage.prompt_tokens,
-            outputTokens: data.usage.completion_tokens,
-            totalTokens: data.usage.total_tokens,
-          }
-        : undefined,
-      raw: data as unknown as JsonObject,
-    };
+    return chatOutputFromResponse(data, true);
   }
 
   private async completeStreaming(body: JsonObject, callContext: CallContext): Promise<ChatOutput> {
     body.stream = true;
-    const response = await this.context.executeStream(
-      chatOperation,
-      {
-        url: joinUrl(this.context.settings.baseUrl, "chat/completions"),
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-        body: JSON.stringify(body),
-      },
-      callContext,
-      authorization(this.context.credentials.apiKey),
-    );
+    const watchdog = createStreamWatchdog(callContext.signal);
+    let response: HttpStreamResponse;
+    try {
+      response = await this.context.executeStream(
+        chatOperation,
+        {
+          url: joinUrl(this.context.settings.baseUrl, "chat/completions"),
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+          body: JSON.stringify(body),
+        },
+        { ...callContext, signal: watchdog.signal },
+        authorization(this.context.credentials.apiKey),
+      );
+    } catch (error) {
+      watchdog.dispose();
+      throw error;
+    }
+    // Some OpenAI-compatible relays ignore `stream: true` and answer with a buffered JSON body.
+    // Accept that shape instead of failing with a generic truncated-stream error.
+    const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+    if (contentType.includes("application/json")) {
+      try {
+        const text = await readStreamText(response.body, watchdog.touch);
+        const output = chatOutputFromResponse(JSON.parse(text) as OpenAIChatResponse);
+        callContext.onEvent?.({ type: "response.started", model: output.model });
+        callContext.onEvent?.({
+          type: "response.completed",
+          model: output.model,
+          usage: output.usage,
+          finishReason: output.finishReason,
+          accumulatedCharacters: output.content.length,
+        });
+        response.finalize();
+        return output;
+      } catch (error) {
+        const streamError =
+          error instanceof ConnectorError
+            ? error
+            : new ConnectorError({
+                kind: "invalid_response",
+                message: "模型服务返回了无效的 JSON 响应",
+                cause: error,
+              });
+        throw response.fail(streamError);
+      } finally {
+        watchdog.dispose();
+      }
+    }
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let pending = "";
@@ -374,6 +390,7 @@ class OpenAICompatibleChatClient implements ChatClient {
           flushEvent();
           break;
         }
+        watchdog.touch();
         pending += decoder.decode(value, { stream: true });
         consumePendingLines();
       }
@@ -423,6 +440,7 @@ class OpenAICompatibleChatClient implements ChatClient {
       }
       throw normalized;
     } finally {
+      watchdog.dispose();
       reader.releaseLock();
     }
     const toolCalls = normalizeToolCalls(
@@ -568,16 +586,100 @@ function openAIMessage(message: ChatInput["messages"][number]): JsonObject {
 
 function normalizeToolCalls(value: OpenAIToolCall[] | undefined): ChatToolCall[] {
   return (value ?? []).map((call, index) => {
-    const id = call.id?.trim();
     const name = call.function?.name?.trim();
-    if (!id || !name) {
+    if (!name) {
       throw new ConnectorError({
         kind: "invalid_response",
         message: `模型服务返回了无效的工具调用 ${index + 1}`,
       });
     }
+    // Some compatible providers omit tool-call ids; synthesize one so the following tool
+    // observation still correlates with its assistant tool call.
+    const id = call.id?.trim() || `tool_call_${index + 1}_${crypto.randomUUID().slice(0, 8)}`;
     return { id, name, arguments: call.function?.arguments ?? "{}" };
   });
+}
+
+function chatOutputFromResponse(data: OpenAIChatResponse, includeRaw = false): ChatOutput {
+  const choice = data.choices?.[0];
+  const message = choice?.message;
+  const content = typeof message?.content === "string" ? message.content : "";
+  const toolCalls = normalizeToolCalls(message?.tool_calls);
+  if (!content && !toolCalls.length) {
+    throw new ConnectorError({
+      kind: "invalid_response",
+      message: "模型服务未返回消息或工具调用",
+    });
+  }
+  return {
+    content,
+    ...(toolCalls.length ? { toolCalls } : {}),
+    finishReason: normalizeFinishReason(choice?.finish_reason),
+    model: data.model,
+    usage: data.usage
+      ? {
+          inputTokens: data.usage.prompt_tokens,
+          outputTokens: data.usage.completion_tokens,
+          totalTokens: data.usage.total_tokens,
+        }
+      : undefined,
+    ...(includeRaw ? { raw: data as unknown as JsonObject } : {}),
+  };
+}
+
+const STREAM_IDLE_TIMEOUT_MS = 180_000;
+
+interface StreamWatchdog {
+  signal: AbortSignal;
+  touch(): void;
+  dispose(): void;
+}
+
+/** Aborts a hung model stream when no new bytes arrive within the idle window. */
+function createStreamWatchdog(parentSignal?: AbortSignal): StreamWatchdog {
+  const controller = new AbortController();
+  const forwardAbort = () => controller.abort(parentSignal?.reason);
+  if (parentSignal) {
+    if (parentSignal.aborted) forwardAbort();
+    else parentSignal.addEventListener("abort", forwardAbort, { once: true });
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const touch = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      controller.abort(new DOMException("模型响应流长时间无响应", "TimeoutError"));
+    }, STREAM_IDLE_TIMEOUT_MS);
+  };
+  touch();
+  return {
+    signal: controller.signal,
+    touch,
+    dispose() {
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+      parentSignal?.removeEventListener("abort", forwardAbort);
+    },
+  };
+}
+
+async function readStreamText(
+  body: ReadableStream<Uint8Array>,
+  onChunk?: () => void,
+): Promise<string> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      onChunk?.();
+      text += decoder.decode(value, { stream: true });
+    }
+    return text + decoder.decode();
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 /** Endpoint paths people paste in place of the base URL (the API root they were told to use). */

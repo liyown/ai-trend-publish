@@ -15,14 +15,15 @@ import {
   type RunSession,
 } from "@trendpublish/contracts";
 import type { JobRecord, RuntimeEvent } from "#runtime";
-import { JobStatus } from "#runtime";
-import type { PublishContentInput } from "#publishing";
+import { finishJob, JobStatus } from "#runtime";
+import { publicationDestinationId, type PublishContentInput } from "#publishing";
 import { encodeContentDataUri } from "#article";
 import { parseObjectStorageUri, type ObjectStorageReader } from "#storage";
 import { type AppVariables, factory } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
 import { paginate, parsePage } from "./helpers.ts";
 import { keepSseAlive } from "./sse.ts";
+import { buildRunDiagnostics } from "../../ops/run-diagnostics.ts";
 
 const runParam = z.object({ runId: z.string().min(1) });
 const sessionParam = z.object({ runId: z.string().min(1), sessionId: z.string().min(1) });
@@ -94,6 +95,24 @@ const getSessionPreview = factory.createHandlers(
     const prepared = await resolvePreparedPublication(runtime, session);
     if (!prepared) throw new HttpError("渠道内容尚未准备完成", 409);
     return c.json(await toChannelPublicationPreview(session, prepared, runtime.objects));
+  },
+);
+
+const exportRunDiagnostics = factory.createHandlers(
+  zValidator("param", runParam, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const runId = c.req.valid("param").runId;
+    const bundle = await buildRunDiagnostics(runtime, runId, { mode: c.var.deps.mode });
+    if (!bundle) throw new HttpError("运行不存在", 404);
+    const safeRunId = runId.replace(/[^a-zA-Z0-9._-]+/g, "-");
+    const stamp = bundle.exportedAt.replace(/[:.]/g, "-");
+    c.header(
+      "Content-Disposition",
+      `attachment; filename="trendpublish-diagnostics-${safeRunId}-${stamp}.json"`,
+    );
+    c.header("Cache-Control", "no-store");
+    return c.json(bundle);
   },
 );
 
@@ -227,15 +246,28 @@ const retryDestination = factory.createHandlers(
     if (session.status === RunStatus.NeedsAttention) {
       throw new HttpError("该目的地存在未确认外部副作用，不能自动重试", 409);
     }
+    if (session.status !== RunStatus.Failed) {
+      throw new HttpError("只有失败的目的地才能重试", 409);
+    }
     const sourceJobs = await Promise.all(session.jobIds.map((id) => runtime.jobs.get(id)));
     const source = sourceJobs.findLast((job) => job?.type === JobType.PublishContent) as
       | JobRecord<PublishContentInput>
       | undefined;
-    const selection = source?.input.destinations.find(
-      (item) =>
-        item.accountId === session.destination?.accountId &&
-        item.publicationType === session.destination?.publicationType,
-    );
+    const selection = (
+      await Promise.all(
+        (source?.input.destinations ?? []).map(async (item) => ({
+          item,
+          id: await publicationDestinationId({
+            accountId: item.accountId,
+            channel: session.destination?.channel ?? "unknown",
+            publicationType: item.publicationType,
+            layout: item.layout,
+            writingStyle: item.writingStyle,
+            options: item.options ?? {},
+          }),
+        })),
+      )
+    ).find((entry) => entry.id === destinationId)?.item;
     if (!source || !selection || !detail.run.packageId) {
       throw new HttpError("无法恢复该发布目的地的输入", 409);
     }
@@ -293,6 +325,27 @@ const reconcileDestination = factory.createHandlers(
       finishedAt: timestamp,
       updatedAt: timestamp,
     });
+    if (source.parentJobId) {
+      const parent = await runtime.jobs.get(source.parentJobId);
+      if (
+        parent &&
+        parent.type === JobType.RunAutomation &&
+        (parent.status === JobStatus.NeedsAttention || parent.status === JobStatus.Failed)
+      ) {
+        await runtime.jobs.update(
+          finishJob(
+            parent,
+            succeeded ? JobStatus.Succeeded : JobStatus.Failed,
+            {
+              output: parent.output,
+              error: succeeded ? undefined : "人工核销：确认外部副作用未发生",
+            },
+            new Date(timestamp),
+          ),
+        );
+      }
+    }
+    await runtime.runs.reconcile(runId);
     return c.json({ status: result.status, run: (await runtime.runs.getDetail(runId))!.run }, 200);
   },
 );
@@ -302,6 +355,7 @@ export const runRoutes = new Hono<{ Variables: AppVariables }>()
   .get("/api/runs/:runId", ...getRun)
   .get("/api/runs/:runId/sessions/:sessionId/preview", ...getSessionPreview)
   .get("/api/runs/:runId/activities", ...listActivities)
+  .get("/api/runs/:runId/diagnostics", ...exportRunDiagnostics)
   .get("/api/runs/:runId/events", ...streamRunActivities)
   .get("/api/runs/:runId/model-stream", ...streamModelOutput)
   .post("/api/runs/:runId/resume", ...resumeRun)

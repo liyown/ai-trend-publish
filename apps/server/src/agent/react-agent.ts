@@ -142,12 +142,18 @@ export class ReactAgent {
       const output = await input.task.run(
         {
           id: `agent/turn/${turn}`,
-          version: "1",
-          input: { messages: modelMessages, tools: availableDefinitions },
-          transient: true,
+          // Model turns are read-only; checkpointing them lets a resumed run replay completed
+          // turns and retry only the failed one instead of re-calling (and re-paying for) every
+          // turn from the beginning.
+          version: "2",
+          input: {
+            messages: modelMessages,
+            tools: availableDefinitions,
+            toolChoice: finalTurn ? finalToolName : "auto",
+          },
         },
-        (signal, task) =>
-          completeWithToolChoiceFallback(
+        async (signal, task) => {
+          const output = await completeWithToolChoiceFallback(
             this.model,
             {
               messages: structuredClone(modelMessages),
@@ -180,7 +186,16 @@ export class ReactAgent {
             },
             finalTurn ? finalToolName : undefined,
             this.retryOptions,
-          ),
+          );
+          // Keep only the public assistant message parts in the checkpoint; never persist raw
+          // provider payloads or hidden reasoning fields.
+          return {
+            content: output.content,
+            ...(output.toolCalls ? { toolCalls: structuredClone(output.toolCalls) } : {}),
+            ...(output.model ? { model: output.model } : {}),
+            ...(output.usage ? { usage: structuredClone(output.usage) } : {}),
+          };
+        },
       );
       const calls = output.toolCalls ?? [];
       messages.push({

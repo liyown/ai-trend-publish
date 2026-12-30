@@ -243,3 +243,48 @@ test("content run fails when the outer automation job fails before starting the 
   expect(updated?.status).toBe(RunStatus.Failed);
   expect(updated?.error).toBe("自动化任务不存在或已停用");
 });
+
+test("recoverable tool failures keep the session running without leaving a stale error", async () => {
+  const store = new MemoryRunStore();
+  const jobs = new MemoryJobStore();
+  const manager = new RunManager(store, jobs, new RuntimeEventHub());
+  const run = await manager.createRun({
+    kind: RunKind.Content,
+    trigger: { kind: RunTriggerKind.Manual },
+  });
+  const session = await manager.createMainSession(run.id);
+  const job = await jobs.create(
+    createJob("article.generate", {}, new Date("2026-08-04T12:00:00Z"), {
+      runId: run.id,
+      sessionId: session.id,
+    }),
+  );
+
+  await manager.onTaskActivity({
+    jobId: job.id,
+    taskId: "react/agent/tool/1/1-browse_feed/abc",
+    attempt: 1,
+    effect: "pure",
+    status: "failed",
+    error: "无法连接外部服务",
+    occurredAt: "2026-08-04T12:00:01Z",
+  });
+
+  const failedSession = await store.getSession(session.id);
+  expect(failedSession?.status).toBe(RunStatus.Running);
+  expect(failedSession?.error).toBeUndefined();
+  const activities = await store.listActivities(run.id);
+  expect(activities[0]?.error).toBe("无法连接外部服务");
+
+  await manager.onTaskActivity({
+    jobId: job.id,
+    taskId: "react/agent/turn/2",
+    attempt: 1,
+    effect: "pure",
+    status: "running",
+    occurredAt: "2026-08-04T12:00:02Z",
+  });
+  const runningSession = await store.getSession(session.id);
+  expect(runningSession?.status).toBe(RunStatus.Running);
+  expect(runningSession?.error).toBeUndefined();
+});

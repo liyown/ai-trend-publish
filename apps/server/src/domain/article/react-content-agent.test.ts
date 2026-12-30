@@ -482,18 +482,6 @@ test("fetch_source rehydrates materials via observe on crash recovery replay", a
           content: "",
           toolCalls: [
             {
-              id: "fetch-1",
-              name: "fetch_url",
-              arguments: JSON.stringify({ url: "https://example.com/replay" }),
-            },
-          ],
-        };
-      }
-      if (secondRunTurns === 2) {
-        return {
-          content: "",
-          toolCalls: [
-            {
               id: "locate-en",
               name: "locate_material_quotes",
               arguments: JSON.stringify({
@@ -560,6 +548,7 @@ test("fetch_source rehydrates materials via observe on crash recovery replay", a
   );
 
   expect(fetchCalls).toBe(1);
+  expect(secondRunTurns).toBe(2);
   expect(locatedEnglishExcerpt).toContain("Hono RPC reduces schema drift by 90%");
   expect(result.brief.materials.map((item) => item.id)).toEqual(["material-replay"]);
   expect(result.brief.evidence[0]?.locator).toEqual({
@@ -824,4 +813,249 @@ test("repair_master_content can fix non-evidence fields and append missing evide
   expect(repairArguments).not.toContain("bodyMarkdown");
   expect(result.brief.outline).toEqual(["变化", "影响"]);
   expect(result.brief.evidence[0]?.id).toBe("evidence-1");
+});
+
+test("locate_material_quotes reports per-request misses and matches short CJK queries in long sentences", async () => {
+  const sentence =
+    "日常护理里，很多人只关注擦得干不干净，却忽略了过度摩擦带来的刺激，其实温水轻柔清洁配合及时擦干，往往比反复用力擦拭更能维持局部皮肤的舒适状态，长期坚持对保持清爽和整体效果也有帮助。";
+  let calls = 0;
+  let locateObservation = "";
+  const model: ChatClient = {
+    async complete(input) {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: "locate-mixed",
+              name: "locate_material_quotes",
+              arguments: JSON.stringify({
+                requests: [
+                  { key: "matched", materialId: "material-long", query: "清洁效果" },
+                  { key: "missing", materialId: "material-other", query: "清洁效果" },
+                ],
+              }),
+            },
+          ],
+        };
+      }
+      locateObservation =
+        input.messages.find(
+          (message) => message.role === "tool" && message.toolCallId === "locate-mixed",
+        )?.content ?? "";
+      const observation = JSON.parse(locateObservation) as {
+        result: {
+          results: Array<{
+            key: string;
+            candidates: Array<{ source: "content" | "transcript"; start: number; end: number }>;
+          }>;
+        };
+      };
+      const matched = observation.result.results.find((item) => item.key === "matched");
+      const candidate = matched!.candidates[0]!;
+      return {
+        content: "",
+        toolCalls: [
+          {
+            id: "submit-1",
+            name: "submit_master_content",
+            arguments: JSON.stringify({
+              topic: "湿厕纸清洁",
+              angle: "日常护理",
+              synopsis: "解释清洁与护理方式",
+              thesis: "温和清洁更舒适",
+              outline: ["清洁方式", "护理建议"],
+              title: "湿厕纸的日常清洁怎么理解",
+              digest: "解释温和清洁对皮肤舒适的影响",
+              bodyMarkdown: "温和清洁有助于维持清爽和整体效果。[来源](evidence://evidence-1)",
+              claims: [
+                {
+                  id: "claim-1",
+                  statement: "温和清洁有助于维持清爽和整体效果",
+                  evidenceIds: ["evidence-1"],
+                },
+              ],
+              evidence: [
+                {
+                  id: "evidence-1",
+                  statement: "温和清洁有助于维持清爽和整体效果",
+                  materialId: "material-long",
+                  locator: {
+                    type: "text",
+                    source: candidate.source,
+                    start: candidate.start,
+                    end: candidate.end,
+                  },
+                },
+              ],
+            }),
+          },
+        ],
+      };
+    },
+  };
+
+  const result = await new ContentReactAgent({
+    model,
+    modelConnectionId: "model-1",
+    strategyId: "brief",
+    strategyInstructions: "准确提交",
+  }).produce(
+    {
+      identity: {
+        id: "identity-1",
+        name: "技术作者",
+        positioning: "工程解释",
+        audience: "开发者",
+        tone: "清晰",
+        revision: 1,
+      },
+      requestedTopic: "湿厕纸",
+      requestedAt: "2026-08-04T00:00:00.000Z",
+      materials: [
+        {
+          id: "material-long",
+          mediaType: "webpage",
+          title: "长句",
+          content: sentence,
+          retrievedAt: "2026-08-04T00:00:00.000Z",
+          contentHash: "hash-long",
+        },
+        {
+          id: "material-other",
+          mediaType: "webpage",
+          title: "无关",
+          content: "今天天气晴朗，适合户外散步。",
+          retrievedAt: "2026-08-04T00:00:00.000Z",
+          contentHash: "hash-other",
+        },
+      ],
+    },
+    new TaskRunner(new MemoryTaskStore()).forJob("locate-mixed-agent"),
+  );
+
+  expect(calls).toBe(2);
+  const observation = JSON.parse(locateObservation) as {
+    result: {
+      results: Array<{
+        key: string;
+        candidates: Array<{ excerpt: string }>;
+        error?: string;
+        hint?: string;
+      }>;
+    };
+  };
+  const byKey = Object.fromEntries(observation.result.results.map((item) => [item.key, item]));
+  expect(byKey.matched?.candidates[0]?.excerpt).toBe(sentence);
+  expect(byKey.matched?.error).toBeUndefined();
+  expect(byKey.missing?.candidates).toEqual([]);
+  expect(byKey.missing?.error).toContain("没有找到与查询足够相关的原文");
+  expect(byKey.missing?.hint).toContain("不要重复相同的查询");
+  expect(result.brief.evidence[0]?.locator).toEqual({ type: "text", excerpt: sentence });
+});
+
+test("fetch_url exposes preview metadata and lets the agent request built-in refetch", async () => {
+  let receivedOptions: unknown;
+  let fetchObservation = "";
+  let calls = 0;
+  const model: ChatClient = {
+    async complete(input) {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: "fetch-builtin",
+              name: "fetch_url",
+              arguments: JSON.stringify({
+                url: "https://example.com/article",
+                useBuiltIn: true,
+              }),
+            },
+          ],
+        };
+      }
+      fetchObservation =
+        input.messages.find(
+          (message) => message.role === "tool" && message.toolCallId === "fetch-builtin",
+        )?.content ?? "";
+      return {
+        content: "",
+        toolCalls: [
+          {
+            id: "submit-builtin",
+            name: "submit_master_content",
+            arguments: JSON.stringify({
+              topic: "Agent",
+              angle: "工程影响",
+              synopsis: "解释抓取判断",
+              thesis: "由 agent 判断抓取质量",
+              outline: ["抓取", "判断"],
+              title: "Agent 如何判断抓取内容",
+              digest: "解释 agent 自主决定是否重抓",
+              bodyMarkdown: "短导航。[来源](evidence://evidence-1)",
+              claims: [{ id: "claim-1", statement: "短导航", evidenceIds: ["evidence-1"] }],
+              evidence: [
+                {
+                  id: "evidence-1",
+                  statement: "短导航",
+                  materialId: "material-thin",
+                  locator: { type: "text", excerpt: "短导航" },
+                },
+              ],
+            }),
+          },
+        ],
+      };
+    },
+  };
+
+  const result = await new ContentReactAgent({
+    model,
+    modelConnectionId: "model-1",
+    strategyId: "brief",
+    strategyInstructions: "自主判断",
+    tools: [
+      {
+        id: "web",
+        version: "1",
+        capability: "fetch",
+        async fetch(_url, _context, options) {
+          receivedOptions = options;
+          return [
+            {
+              id: "material-thin",
+              mediaType: "webpage",
+              title: "导航页",
+              content: "短导航",
+              retrievedAt: "2026-08-04T00:00:00.000Z",
+              contentHash: "hash-thin",
+            },
+          ];
+        },
+      },
+    ],
+  }).produce(
+    {
+      identity: {
+        id: "identity-1",
+        name: "技术作者",
+        positioning: "工程解释",
+        audience: "开发者",
+        tone: "清晰",
+        revision: 1,
+      },
+      requestedTopic: "Agent",
+      requestedAt: "2026-08-04T00:00:00.000Z",
+    },
+    new TaskRunner(new MemoryTaskStore()).forJob("fetch-builtin-agent"),
+  );
+
+  expect(calls).toBe(2);
+  expect(receivedOptions).toEqual({ useBuiltIn: true });
+  expect(fetchObservation).toContain('"contentLength":3');
+  expect(fetchObservation).toContain('"preview":"短导航"');
+  expect(result.article.source.title).toBe("Agent 如何判断抓取内容");
 });

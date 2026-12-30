@@ -16,8 +16,13 @@ import type {
   MaterialSnapshot,
   WorkingArticle,
 } from "./domain.ts";
-import type { PreGatheredBriefing, ResearchCandidate, ResearchTool } from "./extensions.ts";
-import type { TaskContext } from "#runtime";
+import type {
+  PreGatheredBriefing,
+  ResearchCandidate,
+  ResearchFetchOptions,
+  ResearchTool,
+} from "./extensions.ts";
+import { describeUnknown, type TaskContext } from "#runtime";
 import { ArticleCompiler } from "./compiler.ts";
 import { isBlockingDiagnostic } from "./domain.ts";
 import { EvidenceDiagnosticCode } from "./evidence.ts";
@@ -43,6 +48,12 @@ export interface ContentReactAgentOptions {
 const MATERIAL_PREVIEW_CHARS = 500;
 const MATERIAL_READ_DEFAULT_CHARS = 16_000;
 const MATERIAL_READ_MAX_CHARS = 32_000;
+const LOCATE_NO_MATCH_HINT =
+  "不要重复相同的查询；该材料可能不包含这条信息。请改用 read_material_content 核对正文，再把正文中逐字连续的原文作为 evidence.locator.excerpt，或换用其他材料/来源。";
+const LOCATE_MISSING_MATERIAL_HINT =
+  "locate_material_quotes 只能使用 fetch_url 返回的材料 ID；search_web/browse_feed 返回的 candidateId 必须先 fetch_url 才能引用。";
+const LOCATE_REQUEST_INVALID_HINT =
+  "请检查该条请求的 key、materialId 和 query 均为非空字符串，然后只重试失败的条目。";
 
 /** One shared ReAct session owns research, evidence selection, and channel-neutral writing. */
 export class ContentReactAgent {
@@ -119,7 +130,7 @@ export class ContentReactAgent {
         name: "locate_material_quotes",
         version: "1",
         description:
-          "批量定位冻结素材中的逐字原文。提交文本证据前调用一次，并把返回的 source、start、end 原样放入对应 evidence locator；不要重新抄写 excerpt。materialId 必须是 fetch_url 返回的素材 ID，不能使用 search_web / browse_feed 的 candidateId。",
+          "批量定位冻结素材中的逐字原文。提交文本证据前调用一次，并把返回的 source、start、end 原样放入对应 evidence locator；不要重新抄写 excerpt。某条未找到时会在该条返回 error 和 hint，不影响其他条目；不要用相同查询反复重试，可改用 read_material_content 后使用正文中逐字连续的 excerpt，或换其他材料。materialId 必须是 fetch_url 返回的素材 ID，不能使用 search_web / browse_feed 的 candidateId。",
         inputSchema: {
           type: "object",
           additionalProperties: false,
@@ -142,32 +153,56 @@ export class ContentReactAgent {
             },
           },
         },
-        execute: async (value) => ({
-          results: requiredArray(value.requests, "证据定位请求").map((item, index) => {
-            const request = jsonObject(item, `证据定位请求 ${index + 1}`);
-            const materialId = requiredText(request.materialId, `证据定位请求 ${index + 1}材料`);
-            const material = materials.find((candidate) => candidate.id === materialId);
-            if (!material) throw missingMaterialError(materialId);
-            const candidates = locateQuoteCandidates(
-              material,
-              requiredText(request.query, `证据定位请求 ${index + 1}查询`),
-            );
-            if (!candidates.length) {
-              throw new Error(`材料 ${materialId} 中没有找到与查询足够相关的原文`);
-            }
-            return {
-              key: requiredText(request.key, `证据定位请求 ${index + 1}标识`),
-              materialId,
-              candidates,
-            };
-          }),
-        }),
+        execute: async (value) => {
+          const requests = requiredArray(value.requests, "证据定位请求");
+          return {
+            results: requests.map((item, index): JsonValue => {
+              try {
+                const request = jsonObject(item, `证据定位请求 ${index + 1}`);
+                const key = requiredText(request.key, `证据定位请求 ${index + 1}标识`);
+                const materialId = requiredText(
+                  request.materialId,
+                  `证据定位请求 ${index + 1}材料`,
+                );
+                const query = requiredText(request.query, `证据定位请求 ${index + 1}查询`);
+                const material = materials.find((candidate) => candidate.id === materialId);
+                if (!material) {
+                  return {
+                    key,
+                    materialId,
+                    candidates: [],
+                    error: missingMaterialMessage(materialId, materials, candidateById),
+                    hint: LOCATE_MISSING_MATERIAL_HINT,
+                  };
+                }
+                const candidates = locateQuoteCandidates(material, query);
+                if (!candidates.length) {
+                  return {
+                    key,
+                    materialId,
+                    candidates: [],
+                    error: `材料 ${materialId} 中没有找到与查询足够相关的原文`,
+                    hint: LOCATE_NO_MATCH_HINT,
+                  };
+                }
+                return { key, materialId, candidates };
+              } catch (error) {
+                return {
+                  key: `request-${index + 1}`,
+                  candidates: [],
+                  error: describeUnknown(error),
+                  hint: LOCATE_REQUEST_INVALID_HINT,
+                };
+              }
+            }),
+          };
+        },
       },
       {
         name: "read_material_content",
         version: "1",
         description:
-          "按材料 ID 分段阅读冻结素材正文或转录，用于深入理解上下文。默认每次返回前 16000 字，超出时可传 offset 续读。证据定位必须使用 locate_material_quotes，不要手抄 excerpt。materialId 必须是 fetch_url 返回的素材 ID，不能使用 search_web / browse_feed 的 candidateId。",
+          "按材料 ID 分段阅读冻结素材正文或转录，用于深入理解上下文。默认每次返回前 16000 字，超出时可传 offset 续读。证据定位优先使用 locate_material_quotes；若某条查询未找到匹配，可直接使用本工具返回正文中的逐字连续原文作为 locator.excerpt（系统会校验与原文完全一致）。materialId 必须是 fetch_url 返回的素材 ID，不能使用 search_web / browse_feed 的 candidateId。",
         inputSchema: {
           type: "object",
           additionalProperties: false,
@@ -340,7 +375,7 @@ export class ContentReactAgent {
           name,
           version: researchTool.version,
           description:
-            "智能抓取任意 URL 正文并冻结素材（自动识别并路由普通网页、PDF 论文、YouTube/B站字幕、播客音频及需登录的微信/知乎/小红书页面，并自动降级兜底）。返回材料 ID 与摘要预览；细读全文请调 read_material_content，定位证据请调 locate_material_quotes。",
+            "智能抓取任意 URL 正文并冻结素材（自动识别并路由普通网页、PDF 论文、YouTube/B站字幕、播客音频及需登录的微信/知乎/小红书页面，并自动降级兜底）。返回材料 ID、contentLength 与 preview；是否属于有效正文由你根据 preview 自行判断：若明显只有导航、登录/验证提示、反爬占位或与目标无关，不要引用该材料，可换 URL/来源，或用 useBuiltIn:true 跳过第三方抓取连接改用内置抓取器重试，或用 useExtension:true 走浏览器扩展。细读全文请调 read_material_content，定位证据请调 locate_material_quotes。",
           inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -348,15 +383,24 @@ export class ContentReactAgent {
             properties: {
               url: { type: "string", minLength: 1 },
               useExtension: { type: "boolean" },
+              useBuiltIn: {
+                type: "boolean",
+                description:
+                  "跳过已配置的第三方抓取连接，改用内置抓取器重试；当返回内容明显是导航/空白/反爬占位时由你决定是否使用。",
+              },
             },
           },
           execute: async (value, context) => {
+            const fetchOptions: ResearchFetchOptions = {
+              ...(typeof value.useExtension === "boolean"
+                ? { useExtension: value.useExtension }
+                : {}),
+              ...(typeof value.useBuiltIn === "boolean" ? { useBuiltIn: value.useBuiltIn } : {}),
+            };
             const fetched = await researchTool.fetch(
               requiredText(value.url, "来源 URL"),
               operation(context),
-              typeof value.useExtension === "boolean"
-                ? { useExtension: value.useExtension }
-                : undefined,
+              Object.keys(fetchOptions).length ? fetchOptions : undefined,
             );
             return fetched as unknown as JsonValue;
           },
@@ -398,9 +442,10 @@ export class ContentReactAgent {
       "submit_master_content 中 claims、evidence、outline 必须是数组。每条 claim 必须有非空且唯一的 id、statement 和 evidenceIds。",
       "每条 evidence 必须有非空且唯一的 id、statement、materialId 和 locator；materialId 必须原样使用 fetch_url 返回的材料 ID，禁止留空或自行编造。",
       "search_web / browse_feed 返回的 candidateId 只是候选标识，不是材料 ID，不能传给 read_material_content 或 locate_material_quotes；必须先用 fetch_url 抓取对应 url，再用 fetch_url 返回的材料 ID 读取和引用。",
-      '正文引用格式必须是 [来源](evidence://证据ID)，其中证据 ID 必须与 evidence 数组中的 id 完全一致。提交文本证据前，把所有 evidence 的 materialId 和待核验陈述批量传给 locate_material_quotes；locator 使用返回的 {type:"text",source,start,end}，不要抄写 excerpt。',
+      "fetch_url 返回的材料包含 contentLength、preview 和 truncated。请根据内容自行判断抓取质量：若 preview 明显只有导航、登录/验证提示、反爬占位或与目标无关，不要把该材料当作证据；可改用 useBuiltIn:true 跳过第三方抓取连接重试、useExtension:true 走浏览器扩展、换其它候选 URL，或重新 search_web。",
+      '正文引用格式必须是 [来源](evidence://证据ID)，其中证据 ID 必须与 evidence 数组中的 id 完全一致。提交文本证据前，优先把所有 evidence 的 materialId 和待核验陈述批量传给 locate_material_quotes；locator 使用返回的 {type:"text",source,start,end}，不要抄写 excerpt。若 locate_material_quotes 对某条返回未找到，不要重复相同查询：改用 read_material_content 核对正文后，把正文中逐字连续的原文作为 locator.excerpt，或改用其他材料/来源。',
       "正文使用纯 Markdown / annotated Markdown，禁止包含原始 HTML 标签（如 <br>、<div>）、远程图片（![...](https://...)）或 asset-request 资源引用；配图会由发布层按渠道布局另行处理。",
-      "首次完整提交失败后，候选稿会被保留，之后只能调用 repair_master_content 修补失败字段（未提交的字段保持不变）：证据定位或摘录失败时先用 locate_material_quotes 批量定位再只提交修正后的 evidence（新证据 ID 会追加）；正文引用缺失/错误或原始 HTML 时只提交修正后的 bodyMarkdown；标题、摘要、结构、论点等字段有误时直接提交对应字段（claims 需提交完整数组）。不要丢弃已通过的其他字段，也不要再次完整提交。",
+      "首次完整提交失败后，候选稿会被保留，之后只能调用 repair_master_content 修补失败字段（未提交的字段保持不变）：证据定位或摘录失败时先用 locate_material_quotes 批量定位，未找到的条目不要重复相同查询，可改用 read_material_content 后直接引用正文逐字摘录，再只提交修正后的 evidence（新证据 ID 会追加）；正文引用缺失/错误或原始 HTML 时只提交修正后的 bodyMarkdown；标题、摘要、结构、论点等字段有误时直接提交对应字段（claims 需提交完整数组）。不要丢弃已通过的其他字段，也不要再次完整提交。",
       `策略：${this.options.strategyInstructions}`,
       ...(titleRangeLine ? [titleRangeLine] : []),
       `内容身份：${JSON.stringify(input.identity)}`,
@@ -923,10 +968,14 @@ function quoteSimilarity(query: string, excerpt: string): number {
   const leftBigrams = characterBigrams(normalizedQuery);
   const rightBigrams = characterBigrams(normalizedExcerpt);
   let bigramScore = 0;
+  let bigramCoverage = 0;
   if (leftBigrams.size && rightBigrams.size) {
     let overlap = 0;
     for (const value of leftBigrams) if (rightBigrams.has(value)) overlap += 1;
     bigramScore = (2 * overlap) / (leftBigrams.size + rightBigrams.size);
+    // Short CJK keyword queries (for example "清洁效果") are easily diluted by a long
+    // sentence under symmetric Dice scoring; query-side coverage keeps them findable.
+    bigramCoverage = overlap / leftBigrams.size;
   }
   const leftTokens = wordTokens(query);
   const rightTokens = wordTokens(excerpt);
@@ -936,7 +985,7 @@ function quoteSimilarity(query: string, excerpt: string): number {
     for (const value of leftTokens) if (rightTokens.has(value)) overlap += 1;
     tokenScore = overlap / leftTokens.size;
   }
-  return Math.max(bigramScore, tokenScore * 0.9);
+  return Math.max(bigramScore, bigramCoverage * 0.85, tokenScore * 0.9);
 }
 
 function wordTokens(value: string): Set<string> {

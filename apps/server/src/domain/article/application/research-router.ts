@@ -99,7 +99,7 @@ export class ResearchRouter {
     const errors: string[] = [];
 
     // 1. Explicit preferred connection override
-    if (fetchOptions.preferredConnectionId) {
+    if (!fetchOptions.useBuiltIn && fetchOptions.preferredConnectionId) {
       try {
         const docs = await (
           await this.options.connectors.get(
@@ -172,17 +172,17 @@ export class ResearchRouter {
     }
 
     // 3. Login-walled sites or explicit extension preference: try online paired extension first
-    const preferExtension = Boolean(fetchOptions.useExtension) || isLoginWalledUrl(url);
+    const preferExtension =
+      !fetchOptions.useBuiltIn && (Boolean(fetchOptions.useExtension) || isLoginWalledUrl(url));
     if (preferExtension) {
       const captured = await this.tryExtensionCapture(url, context);
       if (captured) return captured;
     }
 
-    // 4. Configured premium fetchers (Firecrawl -> Jina)
-    const fetchConnections = await this.listPreferredConnections(
-      "source-fetch",
-      WEB_FETCH_PRIORITY,
-    );
+    // 4. Configured premium fetchers (Firecrawl -> Jina); agent can opt out via useBuiltIn
+    const fetchConnections = fetchOptions.useBuiltIn
+      ? []
+      : await this.listPreferredConnections("source-fetch", WEB_FETCH_PRIORITY);
     for (const conn of fetchConnections) {
       if (
         conn.connectorId === "audio-transcribe" ||
@@ -216,7 +216,7 @@ export class ResearchRouter {
     }
 
     // 6. Last-resort extension fallback for general URLs if not already attempted
-    if (!preferExtension) {
+    if (!fetchOptions.useBuiltIn && !preferExtension) {
       const captured = await this.tryExtensionCapture(url, context);
       if (captured) return captured;
     }

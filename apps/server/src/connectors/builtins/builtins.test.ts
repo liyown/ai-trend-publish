@@ -882,6 +882,111 @@ test("Weixin Relay confirms the exact cover bytes before accepting an upload", a
   equal(body.payload.imageBufferBase64, btoa("generated-cover"));
 });
 
+test("Weixin Relay accepts protocol v2/v3 and rejects older relays", async () => {
+  const accepted = [
+    { result: "ok", protocolVersion: 2 },
+    { result: "ok", protocolVersion: 3 },
+  ];
+  for (const [index, data] of accepted.entries()) {
+    const clients = createStandaloneConnectorClients(weixinRelayConnector, {
+      id: `weixin-relay-version-${index}`,
+      settings: { relayUrl: "https://relay.example.com" },
+      credentials: { relayToken: "relay-secret", appId: "wx-app", appSecret: "wx-secret" },
+      transport: new RecordingTransport({ success: true, data }),
+    });
+    equal(await clients.weixin!.check(), "连接成功，微信 Relay 可用");
+  }
+  const stale = createStandaloneConnectorClients(weixinRelayConnector, {
+    id: "weixin-relay-version-stale",
+    settings: { relayUrl: "https://relay.example.com" },
+    credentials: { relayToken: "relay-secret", appId: "wx-app", appSecret: "wx-secret" },
+    transport: new RecordingTransport({
+      success: true,
+      data: { result: "ok", protocolVersion: 1 },
+    }),
+  });
+  await rejects(() => stale.weixin!.check(), /Relay 版本过旧/);
+});
+
+test("Weixin Relay creates newspic drafts with exact image receipt and reads drafts back", async () => {
+  const transport = new QueueRecordingTransport([
+    {
+      success: true,
+      data: { mediaId: "newspic-draft", imageMediaIds: ["media-1", "media-2"] },
+    },
+    {
+      success: true,
+      data: { mediaId: "draft-1", titles: ["草稿标题"], items: [{ title: "草稿标题" }] },
+    },
+  ]);
+  const clients = createStandaloneConnectorClients(weixinRelayConnector, {
+    id: "weixin-relay-newspic",
+    settings: { relayUrl: "https://relay.example.com" },
+    credentials: { relayToken: "relay-secret", appId: "wx-app", appSecret: "wx-secret" },
+    transport,
+  });
+
+  const draft = await clients.weixin!.createNewspicDraft!({
+    title: "短标题",
+    content: "纯文本正文",
+    imageMediaIds: ["media-1", "media-2"],
+  });
+  equal(draft.mediaId, "newspic-draft");
+  equal(new URL(transport.requests[0]!.url).pathname, "/api/weixin/publish-newspic");
+  const body = JSON.parse(transport.requests[0]!.body as string);
+  deepStrictEqual(body.payload, {
+    title: "短标题",
+    content: "纯文本正文",
+    imageMediaIds: ["media-1", "media-2"],
+  });
+
+  const readback = await clients.weixin!.getDraft!("draft-1");
+  equal(readback.titles[0], "草稿标题");
+  equal(new URL(transport.requests[1]!.url).pathname, "/api/weixin/draft");
+  deepStrictEqual(JSON.parse(transport.requests[1]!.body as string).payload, {
+    mediaId: "draft-1",
+  });
+});
+
+test("Weixin Relay rejects newspic uploads without an exact image receipt", async () => {
+  const clients = createStandaloneConnectorClients(weixinRelayConnector, {
+    id: "weixin-relay-newspic-mismatch",
+    settings: { relayUrl: "https://relay.example.com" },
+    credentials: { relayToken: "relay-secret", appId: "wx-app", appSecret: "wx-secret" },
+    transport: new RecordingTransport({
+      success: true,
+      data: { mediaId: "newspic-draft", imageMediaIds: ["media-1"] },
+    }),
+  });
+  await rejects(
+    () =>
+      clients.weixin!.createNewspicDraft!({
+        title: "短标题",
+        content: "正文",
+        imageMediaIds: ["media-1", "media-2"],
+      }),
+    /未确认草稿使用了本次上传的图片素材/,
+  );
+});
+
+test("Weixin Relay maps a missing newspic route to an actionable upgrade error", async () => {
+  const clients = createStandaloneConnectorClients(weixinRelayConnector, {
+    id: "weixin-relay-old",
+    settings: { relayUrl: "https://relay.example.com" },
+    credentials: { relayToken: "relay-secret", appId: "wx-app", appSecret: "wx-secret" },
+    transport: new RecordingTransport({ success: false, error: "Not Found" }),
+  });
+  await rejects(
+    () =>
+      clients.weixin!.createNewspicDraft!({
+        title: "短标题",
+        content: "正文",
+        imageMediaIds: ["media-1"],
+      }),
+    /Relay 版本过旧，不支持图片消息（newspic）草稿/,
+  );
+});
+
 test("Weixin Relay connection check rejects a stale protocol", async () => {
   const clients = createStandaloneConnectorClients(weixinRelayConnector, {
     id: "weixin-relay-check",

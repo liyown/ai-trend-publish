@@ -128,6 +128,19 @@ test.each(["direct", "relay"] as const)(
             news_item: [{ title: "标题", content: "<p>正文</p>" }],
           });
         }
+        if (path === "/api/weixin/draft") {
+          const payload = JSON.parse(request.body as string) as {
+            payload: { mediaId: string };
+          };
+          return jsonResponse({
+            success: true,
+            data: {
+              mediaId: payload.payload.mediaId,
+              titles: ["标题"],
+              items: [{ title: "标题", content: "<p>正文</p>" }],
+            },
+          });
+        }
         if (path === "/cgi-bin/draft/add" || path === "/api/weixin/publish") {
           drafts += 1;
           const body = JSON.parse(request.body as string);
@@ -302,7 +315,7 @@ test.each(["direct", "relay"] as const)(
         metadata: {
           stage: "draft",
           aiDisclosureRequired: true,
-          ...(mode === "direct" ? { draftVerified: true } : {}),
+          draftVerified: true,
         },
       },
     });
@@ -705,6 +718,9 @@ test("weixin newspic adapter prepares plain-text image messages and uploads all 
       expect(input.imageMediaIds).toEqual(["image-media-1", "image-media-2"]);
       return { mediaId: "newspic-draft" };
     },
+    async getDraft() {
+      return { mediaId: "newspic-draft", titles: ["标题"], items: [] };
+    },
   };
   const adapter = new WeixinNewspicAdapter({
     resolveClient: async () => client,
@@ -736,6 +752,7 @@ test("weixin newspic adapter prepares plain-text image messages and uploads all 
     articleType: "newspic",
     imageCount: 2,
     aiDisclosureRequired: true,
+    draftVerified: true,
   });
   expect(calls).toEqual({ uploads: 2, drafts: 1 });
 });
@@ -773,7 +790,43 @@ test("weixin newspic adapter falls back to a generated cover and shortens long t
   const ids = input.metadata?.imageAssetIds as string[];
   expect(ids).toHaveLength(1);
   const fallback = input.assets.find((asset) => asset.id === ids[0]);
-  expect(fallback?.metadata).toMatchObject({ generatedBy: "default-cover-fallback" });
+  expect(fallback?.metadata).toMatchObject({ generatedBy: "default-newspic-cover-fallback" });
+  expect(fallback).toMatchObject({ width: 1080, height: 1440 });
+});
+
+test("weixin newspic adapter uses the configured image connector for a 3:4 cover", async () => {
+  const requests: Array<{ prompt: string; aspect_ratio?: string }> = [];
+  const adapter = new WeixinNewspicAdapter({
+    resolveClient: async () => client({ cover: 0, content: 0, draft: 0 }),
+    assetLoader: {
+      async load() {
+        return { bytes: sampleImage, mimeType: "image/jpeg", filename: "sample.jpg" };
+      },
+    },
+  });
+  const input = await adapter.prepare(
+    contentPackageWithoutAssets(),
+    { ...publicationDestination(), publicationType: "newspic" },
+    channelAccount(),
+    {
+      task: new TaskRunner(new MemoryTaskStore()).forJob("prepare-newspic-ai"),
+      image: {
+        async generate(request) {
+          requests.push(request);
+          return {
+            images: [{ base64: sampleImage.toString("base64"), mimeType: "image/jpeg" }],
+          };
+        },
+      },
+      now: fixedNow,
+    },
+  );
+  expect(requests).toHaveLength(1);
+  expect(requests[0]?.aspect_ratio).toBe("3:4");
+  expect(requests[0]?.prompt).toContain("标题");
+  const ids = input.metadata?.imageAssetIds as string[];
+  const generated = input.assets.find((asset) => asset.id === ids[0]);
+  expect(generated?.metadata).toMatchObject({ generatedBy: "newspic-generated-cover" });
 });
 
 function adapterWithClient(weixin: WeixinClient): WeixinChannelAdapter {

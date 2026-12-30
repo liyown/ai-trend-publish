@@ -1,11 +1,17 @@
 import { verifyContentAssetChecksum, type ContentAsset, type ContentPackage } from "#article";
+import {
+  environmentAwareFetch,
+  type HostLookup,
+  type WeixinAssetInput,
+  type WeixinClient,
+} from "#connectors";
 import { fingerprint, TaskEffect } from "#runtime";
 import {
   ChannelId,
   ChannelVariantSchemaVersion,
   ContentAssetMediaType,
   PublicationTargetStatus,
-  type JsonObject,
+  type PublicationMetadataValue,
 } from "@trendpublish/contracts";
 import type { ObjectStorage } from "#storage";
 import type { ChannelAdapter } from "../adapter.ts";
@@ -17,9 +23,10 @@ import type {
   PublishReceipt,
 } from "../domain.ts";
 import { prepareImageForDelivery } from "../image-delivery.ts";
-import { callExternalEffect, renderPackagePlainText } from "./standard-channel.ts";
 import { Logger } from "#shared/logging";
-import { createDefaultWeixinCoverAsset } from "./weixin-default-cover.ts";
+import { callExternalEffect, renderPackagePlainText } from "./standard-channel.ts";
+import { createDefaultWeixinNewspicCoverAsset } from "./weixin-default-cover.ts";
+import { createWeixinGeneratedAsset } from "./weixin-preparation-agent.ts";
 import {
   WEIXIN_NEWSPIC_MAX_CONTENT_LENGTH,
   WEIXIN_NEWSPIC_MAX_IMAGES,
@@ -27,7 +34,6 @@ import {
   WEIXIN_NEWSPIC_PROFILE,
   type WeixinNewspicVariantPayload,
 } from "./weixin-profile.ts";
-import type { WeixinAssetInput, WeixinClient } from "#connectors";
 import { WEIXIN_COVER_IMAGE_SPEC, type PublicationAssetLoader } from "./weixin.ts";
 
 const logger = new Logger("weixin-newspic");
@@ -36,6 +42,8 @@ export interface WeixinNewspicAdapterOptions {
   resolveClient(connectionId: string): Promise<WeixinClient>;
   assetLoader: PublicationAssetLoader;
   objectStorage?: ObjectStorage;
+  fetcher?: typeof fetch;
+  lookup?: HostLookup;
 }
 
 /**
@@ -68,7 +76,11 @@ export function buildWeixinNewspicContent(contentPackage: ContentPackage): strin
   return `${fallback.slice(0, WEIXIN_NEWSPIC_MAX_CONTENT_LENGTH - 1)}…`;
 }
 
-/** Deterministic WeChat image-message (newspic / 贴图) adapter. */
+/**
+ * WeChat image-message (newspic / 贴图) adapter. Uses content-package images when present;
+ * otherwise generates a 3:4 cover with the configured image connector, falling back to the
+ * built-in deterministic 3:4 editorial cover.
+ */
 export class WeixinNewspicAdapter implements ChannelAdapter {
   readonly id = ChannelId.WeixinOfficialAccount;
   readonly version = "1";
@@ -97,14 +109,47 @@ export class WeixinNewspicAdapter implements ChannelAdapter {
       })
       .slice(0, WEIXIN_NEWSPIC_MAX_IMAGES);
     if (!imageAssets.length) {
-      const cover = await createDefaultWeixinCoverAsset({
-        title: contentPackage.document.title,
-        digest: contentPackage.document.digest,
-        alt: "图片消息默认封面",
-        objectStorage: this.options.objectStorage,
-      });
-      assets.push(cover);
-      imageAssets.push(cover);
+      const title = shortenWeixinNewspicTitle(contentPackage.document.title);
+      const useGeneratedImage = Boolean(context.image);
+      const generated = await context.task.run(
+        {
+          id: "create-newspic-cover",
+          version: "1",
+          input: {
+            title,
+            digest: contentPackage.document.digest,
+            generator: useGeneratedImage ? "image-connector" : "default-cover",
+          },
+          effect: useGeneratedImage ? TaskEffect.Unsafe : TaskEffect.Pure,
+        },
+        async (signal, task) => {
+          if (context.image) {
+            return await createWeixinGeneratedAsset({
+              image: context.image,
+              prompt: `为微信公众号图片消息（贴图）生成一张 3:4 封面插画，主题：「${title}」。摘要：${contentPackage.document.digest}。风格干净克制、有编辑设计感，避免任何文字、字母与伪文字。`,
+              alt: `${title}图片消息封面`,
+              aspectRatio: "3:4",
+              signal,
+              traceId: task.jobId,
+              taskId: task.taskId,
+              task,
+              fetcher: this.options.fetcher ?? environmentAwareFetch,
+              objectStorage: this.options.objectStorage,
+              lookup: this.options.lookup,
+              source: "newspic-generated-cover",
+            });
+          }
+          return await createDefaultWeixinNewspicCoverAsset({
+            title: contentPackage.document.title,
+            digest: contentPackage.document.digest,
+            alt: `${title}图片消息默认封面`,
+            objectStorage: this.options.objectStorage,
+            signal,
+          });
+        },
+      );
+      assets.push(generated);
+      imageAssets.push(generated);
     }
     const payload: WeixinNewspicVariantPayload = {
       title: shortenWeixinNewspicTitle(contentPackage.document.title),
@@ -149,7 +194,7 @@ export class WeixinNewspicAdapter implements ChannelAdapter {
     const client = await this.options.resolveClient(account.connectionId);
     if (!client.createNewspicDraft) {
       throw new Error(
-        "当前微信连接不支持图片消息（newspic）草稿：请使用公众号直连模式账号，或升级 Relay 后重试",
+        "当前微信连接不支持图片消息（newspic）草稿，请升级客户端或改用公众号直连账号",
       );
     }
     const imageAssetIds = stringArrayMetadata(prepared.metadata, "imageAssetIds");
@@ -201,6 +246,24 @@ export class WeixinNewspicAdapter implements ChannelAdapter {
           ),
         ),
     );
+    let draftVerified: boolean | undefined;
+    let draftTitle: string | undefined;
+    if (client.getDraft) {
+      try {
+        const readback = await client.getDraft(draft.mediaId, {
+          traceId: context.task.jobId,
+          idempotencyKey: context.idempotencyKey,
+        });
+        draftTitle = readback.titles[0];
+        draftVerified = readback.titles.length > 0 && readback.titles[0] === prepared.title;
+      } catch (error) {
+        draftVerified = false;
+        logger.warn("微信图片消息草稿回读校验失败", {
+          mediaId: draft.mediaId,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
     return {
       status: PublicationTargetStatus.Succeeded,
       externalId: draft.mediaId,
@@ -212,6 +275,8 @@ export class WeixinNewspicAdapter implements ChannelAdapter {
         articleType: "newspic",
         imageCount: mediaIds.length,
         aiDisclosureRequired: true,
+        ...(draftVerified !== undefined ? { draftVerified } : {}),
+        ...(draftTitle && draftTitle !== prepared.title ? { draftTitle } : {}),
       },
     };
   }
@@ -237,7 +302,7 @@ export class WeixinNewspicAdapter implements ChannelAdapter {
 }
 
 function stringArrayMetadata(
-  metadata: Record<string, import("@trendpublish/contracts").PublicationMetadataValue> | undefined,
+  metadata: Record<string, PublicationMetadataValue> | undefined,
   key: string,
 ): string[] {
   const value = metadata?.[key];

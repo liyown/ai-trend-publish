@@ -3,7 +3,6 @@ import {
   weixinOfficialAccountConnector,
   type WeixinAssetInput,
   type WeixinClient,
-  type WeixinDraftInput,
 } from "#connectors";
 import { initializeAppConfig } from "#shared/config";
 import { Logger } from "#shared/logging";
@@ -12,21 +11,12 @@ import { redactSensitiveText } from "#shared/utilities";
 import { createEntitlementVerifier, type RelayEntitlement } from "./entitlement.ts";
 import { readBoundedBytes, resolveRelayAssetInput } from "./asset.ts";
 import { createQuotaStore } from "./quota.ts";
+import { draftInput, newspicDraftInput, RelayRequestError } from "./payloads.ts";
 
 const logger = new Logger("weixin-relay");
-const WEIXIN_RELAY_PROTOCOL_VERSION = 2;
+const WEIXIN_RELAY_PROTOCOL_VERSION = 3;
 const MAX_RELAY_REQUEST_BYTES = 20 * 1024 * 1024;
 const config = initializeAppConfig();
-
-class RelayRequestError extends Error {
-  constructor(
-    message: string,
-    readonly status: number = 400,
-  ) {
-    super(message);
-    this.name = "RelayRequestError";
-  }
-}
 
 // Hosted mode: verify becomeopc entitlement JWTs + enforce relay-side quota.
 // Self-hosted/simple mode (no issuer): fall back to the shared server.apiKey token.
@@ -56,6 +46,8 @@ const RELAY_POST_ROUTES = new Set([
   "/api/weixin/upload-image",
   "/api/weixin/upload-content-image",
   "/api/weixin/publish",
+  "/api/weixin/publish-newspic",
+  "/api/weixin/draft",
 ]);
 
 async function authenticate(
@@ -120,34 +112,39 @@ const server = serveFetch({ port }, async (request) => {
     }
     if (url.pathname === "/api/weixin/publish") {
       const draft = draftInput(body.payload);
-      const nowMs = Date.now();
-      let reserved: { sub: string; periodKey: string } | null = null;
-      if (auth.entitlement && quota) {
-        const status = quota.tryReserve(auth.entitlement, nowMs);
-        if (!status.allowed) {
-          return Response.json(
-            {
-              success: false,
-              error: "quota_exhausted",
-              message: status.isTrial
-                ? `本试用周期配额已用尽（${status.limit} 篇），请订阅正式套餐`
-                : `本月配额已用尽（${status.limit} 篇），下月自动重置`,
-              quota: { limit: status.limit, used: status.used, isTrial: status.isTrial },
-            },
-            { status: 402 },
-          );
-        }
-        reserved = { sub: auth.entitlement.sub, periodKey: status.periodKey };
-      }
+      const reservation = reserveRelayQuota(auth, Date.now());
+      if (reservation.rejected) return reservation.rejected;
       try {
         const result = await client.createDraft(draft);
         return ok({ ...result, coverMediaId: draft.coverMediaId });
       } catch (error) {
-        if (reserved && quota) {
-          quota.release(reserved.sub, reserved.periodKey);
-        }
+        releaseRelayQuota(reservation.reserved);
         throw error;
       }
+    }
+    if (url.pathname === "/api/weixin/publish-newspic") {
+      const draft = newspicDraftInput(body.payload);
+      const reservation = reserveRelayQuota(auth, Date.now());
+      if (reservation.rejected) return reservation.rejected;
+      try {
+        if (!client.createNewspicDraft) throw new Error("当前 Relay 客户端不支持图片消息草稿");
+        const result = await client.createNewspicDraft(draft);
+        return ok({ ...result, imageMediaIds: draft.imageMediaIds });
+      } catch (error) {
+        releaseRelayQuota(reservation.reserved);
+        throw error;
+      }
+    }
+    if (url.pathname === "/api/weixin/draft") {
+      const mediaId = typeof body.payload.mediaId === "string" ? body.payload.mediaId.trim() : "";
+      if (!mediaId) throw new RelayRequestError("mediaId 必填", 400);
+      if (!client.getDraft) throw new Error("当前 Relay 客户端不支持草稿回读");
+      const readback = await client.getDraft(mediaId);
+      return ok({
+        mediaId: readback.mediaId,
+        titles: readback.titles,
+        items: readback.items,
+      });
     }
     return Response.json({ success: false, error: "Not Found" }, { status: 404 });
   } catch (error) {
@@ -157,6 +154,35 @@ const server = serveFetch({ port }, async (request) => {
     return Response.json({ success: false, error: message }, { status });
   }
 });
+
+function reserveRelayQuota(
+  auth: { entitlement: RelayEntitlement | null },
+  nowMs: number,
+): { reserved: { sub: string; periodKey: string } | null; rejected?: Response } {
+  if (!auth.entitlement || !quota) return { reserved: null };
+  const status = quota.tryReserve(auth.entitlement, nowMs);
+  if (!status.allowed) {
+    return {
+      reserved: null,
+      rejected: Response.json(
+        {
+          success: false,
+          error: "quota_exhausted",
+          message: status.isTrial
+            ? `本试用周期配额已用尽（${status.limit} 篇），请订阅正式套餐`
+            : `本月配额已用尽（${status.limit} 篇），下月自动重置`,
+          quota: { limit: status.limit, used: status.used, isTrial: status.isTrial },
+        },
+        { status: 402 },
+      ),
+    };
+  }
+  return { reserved: { sub: auth.entitlement.sub, periodKey: status.periodKey } };
+}
+
+function releaseRelayQuota(reserved: { sub: string; periodKey: string } | null): void {
+  if (reserved && quota) quota.release(reserved.sub, reserved.periodKey);
+}
 
 logger.info(`Weixin relay listening on http://0.0.0.0:${port}`);
 
@@ -247,20 +273,6 @@ async function verifiedAssetInput(
     throw new Error("图片校验和不一致，Relay 已拒绝上传");
   }
   return { input, checksum };
-}
-
-function draftInput(payload: Record<string, unknown>): WeixinDraftInput {
-  const required = (key: string) => {
-    const value = payload[key];
-    if (typeof value !== "string" || !value.trim()) throw new Error(`${key} 必填`);
-    return value;
-  };
-  return {
-    title: required("title"),
-    digest: required("digest"),
-    contentHtml: required("content"),
-    coverMediaId: required("coverMediaId"),
-  };
 }
 
 async function authorized(request: Request, expected: string): Promise<boolean> {

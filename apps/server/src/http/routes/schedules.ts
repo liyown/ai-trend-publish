@@ -191,6 +191,7 @@ const calendar = factory.createHandlers(async (c) => {
   const from = parseOptionalTimestamp(c.req.query("from")) ?? now.getTime() - 7 * 86_400_000;
   const to = parseOptionalTimestamp(c.req.query("to")) ?? now.getTime() + 60 * 86_400_000;
   if (to < from) throw new HttpError("日历时间范围无效：to 必须晚于 from", 400);
+  const nextFrom = new Date(Math.max(now.getTime(), from) - 1);
   const [schedules, automations, runs] = await Promise.all([
     runtime.workspace.list(WorkspaceKind.PublicationSchedule),
     runtime.workspace.list(WorkspaceKind.Automation),
@@ -210,7 +211,7 @@ const calendar = factory.createHandlers(async (c) => {
       .map((automation) => {
         const trigger = automation.trigger;
         if (trigger.type !== "schedule") return null;
-        const nextRunAt = nextFireTime(trigger.cron, trigger.timezone, new Date(from - 1));
+        const nextRunAt = nextFireTime(trigger.cron, trigger.timezone, nextFrom);
         return nextRunAt && nextRunAt.getTime() <= to
           ? {
               id: automation.id,

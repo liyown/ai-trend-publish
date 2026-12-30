@@ -107,7 +107,7 @@ const createNewspicDraftOperation = {
 } as const;
 const readDraftOperation = { name: "weixin.read-draft", capability: "weixin" } as const;
 const relayOperation = { name: "weixin.relay", capability: "weixin" } as const;
-const WEIXIN_RELAY_PROTOCOL_VERSION = 2;
+const WEIXIN_RELAY_MIN_PROTOCOL_VERSION = 2;
 
 export const weixinOfficialAccountConnector = defineConnector({
   id: ChannelId.WeixinOfficialAccount,
@@ -519,7 +519,10 @@ class RelayWeixinClient implements WeixinClient {
       {},
       callContext,
     );
-    if (result.protocolVersion !== WEIXIN_RELAY_PROTOCOL_VERSION) {
+    if (
+      typeof result.protocolVersion !== "number" ||
+      result.protocolVersion < WEIXIN_RELAY_MIN_PROTOCOL_VERSION
+    ) {
       throw invalidResponse("微信 Relay 版本过旧，请升级 Relay 后重试");
     }
     return "连接成功，微信 Relay 可用";
@@ -527,12 +530,13 @@ class RelayWeixinClient implements WeixinClient {
 
   async uploadCover(asset: WeixinAssetInput, callContext: CallContext = {}): Promise<string> {
     const payload = await assetPayload(asset);
-    const result = await this.request<{ mediaId: string; receivedChecksum?: string }>(
+    const result = await this.request<{ mediaId?: string; receivedChecksum?: string }>(
       "/api/weixin/upload-image",
       payload,
       callContext,
     );
     assertRelayAssetReceipt(result.receivedChecksum, payload.checksum);
+    if (!result.mediaId) throw invalidResponse("微信 Relay 未返回素材 ID");
     return result.mediaId;
   }
 
@@ -575,6 +579,70 @@ class RelayWeixinClient implements WeixinClient {
     const mediaId = result.mediaId ?? result.publishId;
     if (!mediaId) throw invalidResponse("微信 Relay 未返回草稿 ID");
     return { mediaId, url: result.url, raw: result as JsonObject };
+  }
+
+  async createNewspicDraft(
+    input: WeixinNewspicDraftInput,
+    callContext: CallContext = {},
+  ): Promise<WeixinDraftResult> {
+    let result: {
+      publishId?: string;
+      mediaId?: string;
+      imageMediaIds?: string[];
+    };
+    try {
+      result = await this.request(
+        "/api/weixin/publish-newspic",
+        {
+          title: input.title,
+          content: input.content,
+          imageMediaIds: input.imageMediaIds,
+        },
+        callContext,
+      );
+    } catch (error) {
+      if (isRelayRouteMissing(error)) {
+        throw invalidResponse(
+          "微信 Relay 版本过旧，不支持图片消息（newspic）草稿，请升级 Relay 后重试",
+        );
+      }
+      throw error;
+    }
+    if (
+      !Array.isArray(result.imageMediaIds) ||
+      result.imageMediaIds.length !== input.imageMediaIds.length ||
+      result.imageMediaIds.some((mediaId, index) => mediaId !== input.imageMediaIds[index])
+    ) {
+      throw relayReceiptMismatch(
+        "微信 Relay 未确认草稿使用了本次上传的图片素材，请升级 Relay 后重试",
+      );
+    }
+    const mediaId = result.mediaId ?? result.publishId;
+    if (!mediaId) throw invalidResponse("微信 Relay 未返回草稿 ID");
+    return { mediaId, raw: result as JsonObject };
+  }
+
+  async getDraft(mediaId: string, callContext: CallContext = {}): Promise<WeixinDraftReadback> {
+    try {
+      const result = await this.request<{
+        mediaId?: string;
+        titles?: string[];
+        items?: JsonValue[];
+      }>("/api/weixin/draft", { mediaId }, callContext);
+      const titles = Array.isArray(result.titles)
+        ? result.titles.filter((title): title is string => typeof title === "string")
+        : [];
+      return {
+        mediaId: result.mediaId ?? mediaId,
+        titles,
+        items: Array.isArray(result.items) ? result.items : [],
+      };
+    } catch (error) {
+      if (isRelayRouteMissing(error)) {
+        throw invalidResponse("微信 Relay 版本过旧，不支持草稿回读校验，请升级 Relay 后重试");
+      }
+      throw error;
+    }
   }
 
   private async request<T>(path: string, payload: unknown, callContext: CallContext): Promise<T> {
@@ -690,6 +758,12 @@ function assertRelayAssetReceipt(received: string | undefined, expected: string)
   if (received !== expected) {
     throw relayReceiptMismatch("微信 Relay 未确认收到本次上传的图片，请升级 Relay 后重试");
   }
+}
+
+function isRelayRouteMissing(error: unknown): boolean {
+  if (!(error instanceof ConnectorError)) return false;
+  if (error.statusCode === 404) return true;
+  return /HTTP 404|\bNot Found\b/i.test(error.message);
 }
 
 function relayReceiptMismatch(message: string): ConnectorError {

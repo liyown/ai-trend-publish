@@ -106,6 +106,16 @@ export const WEIXIN_NEWSPIC_PROFILE: PublicationTypeProfile<WeixinNewspicVariant
     supportedModalities: ["article", "image"],
     requiredArtifacts: ["images"],
     optionalArtifacts: ["cover"],
+    publisherTools: [
+      {
+        id: "newspic-image",
+        name: "图片消息配图生成（可选）",
+        description:
+          "可选配置 MiniMax / DashScope 图片生成连接：内容包没有图片资产时生成一张 3:4 图片消息封面；未配置时使用内置默认 3:4 封面兜底。",
+        capability: "image",
+        required: false,
+      },
+    ],
   },
   instructions:
     "生成微信公众号图片消息（贴图）。标题不超过 32 字；正文为纯文本；使用 1-20 张图片作为图集，首图作为封面。",

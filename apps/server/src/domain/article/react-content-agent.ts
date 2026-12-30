@@ -197,6 +197,29 @@ export class ContentReactAgent {
             }),
           };
         },
+        failureOf: (value) => {
+          if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+          const results = (value as JsonObject).results;
+          if (!Array.isArray(results) || !results.length) return undefined;
+          const failed = results.filter(
+            (item): item is JsonObject =>
+              Boolean(item) &&
+              typeof item === "object" &&
+              !Array.isArray(item) &&
+              typeof (item as JsonObject).error === "string",
+          );
+          if (failed.length !== results.length) return undefined;
+          const first = failed[0]!;
+          const message =
+            typeof first.error === "string" ? first.error : "证据定位请求全部未找到匹配原文";
+          return {
+            message:
+              failed.length > 1
+                ? `${failed.length} 条证据定位请求均未找到匹配原文（例如：${message}）`
+                : message,
+            hint: typeof first.hint === "string" ? first.hint : LOCATE_NO_MATCH_HINT,
+          };
+        },
       },
       {
         name: "read_material_content",

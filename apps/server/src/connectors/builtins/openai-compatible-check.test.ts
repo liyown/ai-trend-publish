@@ -131,3 +131,52 @@ describe("openAICompatibleConnector.check Tool Calling probe", () => {
     ).rejects.toThrow(/不支持原生 Tool Calling/);
   });
 });
+
+test("persists contextWindowTokens and exposes it as model capabilities", async () => {
+  const parsed = openAICompatibleConnector.settingsSchema.parse({
+    baseUrl: "http://192.168.1.10:8080/v1",
+    model: "local-model",
+    contextWindowTokens: "32768",
+  }) as { contextWindowTokens?: number };
+  expect(parsed.contextWindowTokens).toBe(32768);
+  const empty = openAICompatibleConnector.settingsSchema.parse({
+    baseUrl: "http://192.168.1.10:8080/v1",
+    model: "local-model",
+    contextWindowTokens: "",
+  }) as { contextWindowTokens?: number };
+  expect(empty.contextWindowTokens).toBeUndefined();
+
+  let capturedBody: Record<string, unknown> = {};
+  const message = await openAICompatibleConnector.check({
+    settings: {
+      baseUrl: "http://192.168.1.10:8080/v1",
+      model: "local-model",
+      contextWindowTokens: 8192,
+    },
+    credentials: { apiKey: "test" },
+    async execute(_op, req) {
+      capturedBody = JSON.parse(String(req.body ?? "{}")) as Record<string, unknown>;
+      return {
+        status: 200,
+        headers: new Headers({ "content-type": "application/json" }),
+        text: () => "",
+        json: () => ({
+          model: "local-model",
+          choices: [{ message: { role: "assistant", content: "OK" }, finish_reason: "stop" }],
+        }),
+      };
+    },
+  } as never);
+  expect(capturedBody.model).toBe("local-model");
+  expect(message).toContain("8192 tokens");
+
+  const clients = openAICompatibleConnector.create({
+    settings: {
+      baseUrl: "http://192.168.1.10:8080/v1",
+      model: "local-model",
+      contextWindowTokens: 8192,
+    },
+    credentials: { apiKey: "test" },
+  } as never) as { chat: { capabilities?: { contextWindowTokens?: number } } };
+  expect(clients.chat.capabilities).toEqual({ contextWindowTokens: 8192 });
+});

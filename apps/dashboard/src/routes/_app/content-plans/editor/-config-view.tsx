@@ -174,6 +174,25 @@ function SectionContent({
   const enabledSources = workspace.sources.filter((item) => item.enabled);
   if (section === "basic") {
     const agent = resolvedAgent(form);
+    const selectedModelConnection = workspace.connections.find(
+      (connection) => connection.id === agent.modelConnectionId,
+    );
+    const selectedModelSettings = selectedModelConnection?.settings ?? {};
+    const selectedModelName =
+      typeof selectedModelSettings.model === "string"
+        ? selectedModelSettings.model
+        : selectedModelConnection?.name;
+    const selectedContextWindowTokens =
+      typeof selectedModelSettings.contextWindowTokens === "number"
+        ? selectedModelSettings.contextWindowTokens
+        : undefined;
+    const modelConnectionHelper = selectedModelConnection
+      ? `当前模型：${selectedModelName ?? "未命名模型"}${
+          selectedContextWindowTokens
+            ? ` · 上下文窗口 ${selectedContextWindowTokens} tokens`
+            : " · 未填写上下文窗口（默认按 64000 tokens 裁剪，可在连接设置中补充）"
+        }`
+      : "Agent 需要支持原生 Tool Calling 的对话模型；本地或自建服务请先测试连接，并建议在连接设置中填写真实上下文窗口。";
     const toolConnections = workspace.connections.filter((connection) => {
       if (!connection.enabled) return false;
       const definition = definitions.get(connection.connectorId);
@@ -208,7 +227,7 @@ function SectionContent({
             placeholder="例如：工程观察日报"
           />
         </FormField>
-        <FormField label="生成模型" required>
+        <FormField label="生成模型" required helper={modelConnectionHelper}>
           <NativeSelect
             value={agent.modelConnectionId}
             onChange={(event) =>
@@ -309,7 +328,7 @@ function SectionContent({
           <div className="mt-4 max-w-sm">
             <FormField
               label="最大 Agent 轮次"
-              helper="默认 24，范围 1–100；最后一轮只用于提交当前最佳结果"
+              helper="默认 24，范围 1–100；最后一轮只用于提交当前最佳结果。模型较慢或上下文较小时，过多轮次更容易超时"
             >
               <Input
                 type="number"

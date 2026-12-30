@@ -1059,3 +1059,100 @@ test("fetch_url exposes preview metadata and lets the agent request built-in ref
   expect(fetchObservation).toContain('"preview":"短导航"');
   expect(result.article.source.title).toBe("Agent 如何判断抓取内容");
 });
+
+test("all-miss locate_material_quotes exposes structured failure guidance and repeat guard", async () => {
+  let calls = 0;
+  let observations: string[] = [];
+  const model: ChatClient = {
+    async complete(input) {
+      calls += 1;
+      const toolMessages = input.messages.filter((message) => message.role === "tool");
+      if (toolMessages.length > 0) {
+        observations = toolMessages.map((message) => message.content);
+      }
+      if (toolMessages.length < 3) {
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: `locate-${calls}`,
+              name: "locate_material_quotes",
+              arguments: JSON.stringify({
+                requests: [{ key: "missing", materialId: "material-other", query: "清洁效果" }],
+              }),
+            },
+          ],
+        };
+      }
+      return {
+        content: "",
+        toolCalls: [
+          {
+            id: "submit-1",
+            name: "submit_master_content",
+            arguments: JSON.stringify({
+              topic: "天气",
+              angle: "记录",
+              synopsis: "记录天气",
+              thesis: "今天天气晴朗",
+              outline: ["天气"],
+              title: "今天的天气记录",
+              digest: "记录今天的天气情况",
+              bodyMarkdown: "今天天气晴朗。[来源](evidence://evidence-1)",
+              claims: [{ id: "claim-1", statement: "今天天气晴朗", evidenceIds: ["evidence-1"] }],
+              evidence: [
+                {
+                  id: "evidence-1",
+                  statement: "今天天气晴朗",
+                  materialId: "material-other",
+                  locator: { type: "text", excerpt: "今天天气晴朗" },
+                },
+              ],
+            }),
+          },
+        ],
+      };
+    },
+  };
+
+  const result = await new ContentReactAgent({
+    model,
+    modelConnectionId: "model-1",
+    strategyId: "brief",
+    strategyInstructions: "准确提交",
+    budget: { maxTurns: 6 },
+  }).produce(
+    {
+      identity: {
+        id: "identity-1",
+        name: "技术作者",
+        positioning: "工程解释",
+        audience: "开发者",
+        tone: "清晰",
+        revision: 1,
+      },
+      requestedTopic: "天气",
+      requestedAt: "2026-08-04T00:00:00.000Z",
+      materials: [
+        {
+          id: "material-other",
+          mediaType: "webpage",
+          title: "天气",
+          content: "今天天气晴朗，适合户外散步。",
+          retrievedAt: "2026-08-04T00:00:00.000Z",
+          contentHash: "hash-other",
+        },
+      ],
+    },
+    new TaskRunner(new MemoryTaskStore()).forJob("locate-all-miss-agent"),
+  );
+
+  expect(calls).toBe(4);
+  const first = JSON.parse(observations[0]!) as Record<string, unknown>;
+  expect(first).toMatchObject({ ok: false });
+  expect(String(first.error)).toContain("没有找到与查询足够相关的原文");
+  expect(String(first.hint)).toContain("不要重复相同的查询");
+  const last = JSON.parse(observations.at(-1)!) as Record<string, unknown>;
+  expect(last.repeated).toBe(true);
+  expect(result.brief.evidence[0]?.id).toBe("evidence-1");
+});

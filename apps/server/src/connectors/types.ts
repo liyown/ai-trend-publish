@@ -100,8 +100,16 @@ export interface ChatOutput {
   raw?: JsonValue;
 }
 
+/** Advisory model profile used by agent orchestration (context budgeting, diagnostics). */
+export interface ChatModelCapabilities {
+  /** Total context window (input + output tokens) configured or advertised for the model. */
+  contextWindowTokens?: number;
+}
+
 export interface ChatClient {
   complete(input: ChatInput, context?: CallContext): Promise<ChatOutput>;
+  /** Optional profile describing model limits; safe to omit for unknown/local models. */
+  capabilities?: ChatModelCapabilities;
 }
 
 export const ChatCapability = defineCapability<ChatClient>("chat");

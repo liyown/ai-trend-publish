@@ -16,6 +16,35 @@ export interface AgentToolContext {
   task: TaskContext;
 }
 
+export interface AgentToolFailure {
+  message: string;
+  hint?: string;
+  nextAction?: string;
+}
+
+/** Optional structured error tools can throw to give the model actionable recovery guidance. */
+export class AgentToolError extends Error {
+  readonly hint?: string;
+  readonly nextAction?: string;
+  readonly retryable?: boolean;
+
+  constructor(
+    message: string,
+    options: {
+      hint?: string;
+      nextAction?: string;
+      retryable?: boolean;
+      cause?: unknown;
+    } = {},
+  ) {
+    super(message, options.cause !== undefined ? { cause: options.cause } : undefined);
+    this.name = "AgentToolError";
+    this.hint = options.hint;
+    this.nextAction = options.nextAction;
+    this.retryable = options.retryable;
+  }
+}
+
 export interface AgentTool {
   name: string;
   description: string;
@@ -27,6 +56,8 @@ export interface AgentTool {
   observe?(result: JsonValue): void | Promise<void>;
   /** Keeps durable output rich while limiting what is sent back into the model context. */
   observation?(result: JsonValue): JsonValue;
+  /** Classifies a returned value as a recoverable tool failure with actionable guidance. */
+  failureOf?(result: JsonValue): AgentToolFailure | undefined;
 }
 
 export interface AgentTerminal<T> {
@@ -62,7 +93,9 @@ export class ReactAgentFinalizationError extends Error {
   }
 }
 
-const CONTEXT_WINDOW_TARGET_TOKENS = 64_000;
+const DEFAULT_CONTEXT_WINDOW_TARGET_TOKENS = 64_000;
+const MIN_CONTEXT_WINDOW_TARGET_TOKENS = 4_000;
+const CONTEXT_WINDOW_UTILIZATION = 0.75;
 
 /** A durable native-tool-calling loop. It stores public actions and observations, never hidden reasoning. */
 export class ReactAgent {
@@ -114,6 +147,10 @@ export class ReactAgent {
     let terminalCandidate: JsonObject | undefined;
     let finalizationFailure: string | undefined;
     let lastFailure: string | undefined;
+    const failedToolCalls = new Map<string, { count: number; payload: JsonObject }>();
+    const contextTargetTokens = contextWindowTargetTokens(
+      this.model.capabilities?.contextWindowTokens,
+    );
 
     for (let turn = 1; turn <= maxTurns; turn += 1) {
       const finalTurn = turn === maxTurns;
@@ -133,7 +170,7 @@ export class ReactAgent {
           content: `只剩最后 ${remainingTurns} 轮。停止扩展研究，先整理已有材料，尽快调用 ${finalToolName} 提交结构化结果；剩余轮次只用于修补校验错误。`,
         });
       }
-      const modelMessages = fitContext(messages, CONTEXT_WINDOW_TARGET_TOKENS);
+      const modelMessages = fitContext(messages, contextTargetTokens);
       const availableDefinitions = finalTurn
         ? definitions.filter((definition) => definition.name === finalToolName)
         : terminalCandidate && input.terminal.repair
@@ -228,7 +265,8 @@ export class ReactAgent {
         // Include the arguments digest in task IDs so a resumed run whose model repeats a
         // different call at the same turn/index executes it instead of colliding with the
         // previous checkpoint fingerprint.
-        const callKey = `${turn}/${index + 1}-${call.name}/${(await fingerprint(parsed)).slice(0, 12)}`;
+        const argsDigest = (await fingerprint(parsed)).slice(0, 12);
+        const callKey = `${turn}/${index + 1}-${call.name}/${argsDigest}`;
         if (call.name === input.terminal.name) {
           terminalCandidate = structuredClone(parsed);
           try {
@@ -288,6 +326,32 @@ export class ReactAgent {
           messages.push(toolObservation(call, { ok: false, error: `未知工具：${call.name}` }));
           continue;
         }
+        const failureSignature = `${call.name}:${argsDigest}`;
+        const previousFailure = failedToolCalls.get(failureSignature);
+        if (previousFailure && previousFailure.count >= 2) {
+          const repeatWarning = repeatedFailureWarning(tool.name, previousFailure.count);
+          messages.push(
+            toolObservation(call, {
+              ...previousFailure.payload,
+              repeated: true,
+              repeatWarning,
+            }),
+          );
+          continue;
+        }
+        const recordToolFailure = (payload: JsonObject) => {
+          const count = (previousFailure?.count ?? 0) + 1;
+          const nextPayload =
+            count > 1
+              ? { ...payload, repeatWarning: repeatedFailureWarning(tool.name, count) }
+              : payload;
+          failedToolCalls.set(failureSignature, { count, payload: nextPayload });
+          lastFailure =
+            typeof nextPayload.error === "string"
+              ? nextPayload.error
+              : describeUnknown(nextPayload);
+          messages.push(toolObservation(call, nextPayload));
+        };
         try {
           const result = await input.task.run(
             {
@@ -299,12 +363,22 @@ export class ReactAgent {
             (signal, task) => tool.execute(parsed, { signal, task }),
           );
           await tool.observe?.(structuredClone(result));
-          messages.push(
-            toolObservation(call, {
-              ok: true,
-              result: tool.observation ? tool.observation(structuredClone(result)) : result,
-            }),
-          );
+          const observedResult = tool.observation
+            ? tool.observation(structuredClone(result))
+            : result;
+          const failure = tool.failureOf?.(structuredClone(result));
+          if (failure) {
+            recordToolFailure({
+              ok: false,
+              error: failure.message,
+              ...(failure.hint ? { hint: failure.hint } : {}),
+              ...(failure.nextAction ? { nextAction: failure.nextAction } : {}),
+              result: observedResult,
+            });
+            continue;
+          }
+          failedToolCalls.delete(failureSignature);
+          messages.push(toolObservation(call, { ok: true, result: observedResult }));
         } catch (error) {
           // Task-level recovery signals must not be converted into tool observations: retrying the
           // tool call with a new task id could repeat an unsafe external side effect.
@@ -315,9 +389,7 @@ export class ReactAgent {
           ) {
             throw error;
           }
-          const message = describeUnknown(error);
-          lastFailure = message;
-          messages.push(toolObservation(call, { ok: false, error: message }));
+          recordToolFailure({ ok: false, ...toolFailureDetails(error) });
         }
       }
     }
@@ -387,6 +459,34 @@ function parseArguments(call: ChatToolCall): JsonObject {
     throw new Error(`工具 ${call.name} 参数必须是 JSON 对象`);
   }
   return value as JsonObject;
+}
+
+function toolFailureDetails(error: unknown): JsonObject {
+  const record =
+    error && typeof error === "object" ? (error as Record<string, unknown>) : undefined;
+  return {
+    error: describeUnknown(error),
+    ...(typeof record?.hint === "string" ? { hint: record.hint } : {}),
+    ...(typeof record?.nextAction === "string" ? { nextAction: record.nextAction } : {}),
+    ...(typeof record?.retryable === "boolean" ? { retryable: record.retryable } : {}),
+  } as JsonObject;
+}
+
+function repeatedFailureWarning(toolName: string, count: number): string {
+  return `相同参数的 ${toolName} 调用已连续失败 ${count} 次，结果不会改变；请停止重复该调用，改用其他参数或工具、换一个来源，或调用终止工具提交当前最佳结果。`;
+}
+
+function contextWindowTargetTokens(contextWindowTokens: number | undefined): number {
+  if (!contextWindowTokens || contextWindowTokens <= 0) {
+    return DEFAULT_CONTEXT_WINDOW_TARGET_TOKENS;
+  }
+  return Math.min(
+    DEFAULT_CONTEXT_WINDOW_TARGET_TOKENS,
+    Math.max(
+      MIN_CONTEXT_WINDOW_TARGET_TOKENS,
+      Math.floor(contextWindowTokens * CONTEXT_WINDOW_UTILIZATION),
+    ),
+  );
 }
 
 function toolObservation(call: ChatToolCall, value: JsonValue): ChatMessage {

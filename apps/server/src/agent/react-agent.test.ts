@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { ChatClient } from "#connectors";
 import { MemoryTaskStore, TaskRunner } from "#runtime";
-import { ReactAgent, ReactAgentFinalizationError } from "./react-agent.ts";
+import { AgentToolError, ReactAgent, ReactAgentFinalizationError } from "./react-agent.ts";
 
 test("native ReAct checkpoints model turns, tools and submission for fast resume", async () => {
   let modelCalls = 0;
@@ -348,4 +348,237 @@ test("final turn falls back to auto tool_choice when a provider rejects named to
 
   expect(result).toEqual({ title: "完成" });
   expect(observedChoices).toEqual([{ name: "submit_result" }, "auto"]);
+});
+
+test("repeated failing tool calls receive unified error hints and are short-circuited", async () => {
+  let modelCalls = 0;
+  let toolCalls = 0;
+  const toolObservations: string[] = [];
+  const model: ChatClient = {
+    async complete(input) {
+      modelCalls += 1;
+      if (modelCalls > 1) {
+        for (const message of input.messages) {
+          if (message.role === "tool") toolObservations.push(message.content);
+        }
+      }
+      const failureCount = input.messages.filter((message) => message.role === "tool").length;
+      return failureCount < 3
+        ? {
+            content: "",
+            toolCalls: [
+              {
+                id: `bad-${modelCalls}`,
+                name: "lookup",
+                arguments: JSON.stringify({ query: "same" }),
+              },
+            ],
+          }
+        : {
+            content: "",
+            toolCalls: [
+              {
+                id: "submit-1",
+                name: "submit_result",
+                arguments: JSON.stringify({ title: "完成" }),
+              },
+            ],
+          };
+    },
+  };
+  const result = await new ReactAgent(model).run({
+    system: "使用工具",
+    user: "生成内容",
+    tools: [
+      {
+        name: "lookup",
+        version: "1",
+        description: "查询资料",
+        inputSchema: { type: "object" },
+        async execute() {
+          toolCalls += 1;
+          throw new AgentToolError("没有找到相关资料", {
+            hint: "换一个关键词或来源",
+            retryable: true,
+          });
+        },
+      },
+    ],
+    terminal: {
+      name: "submit_result",
+      description: "提交结果",
+      inputSchema: { type: "object" },
+      parse(value) {
+        return { title: typeof value.title === "string" ? value.title : "" };
+      },
+    },
+    task: new TaskRunner(new MemoryTaskStore()).forJob("repeat-failure-job"),
+    budget: { maxTurns: 6 },
+  });
+
+  expect(result).toEqual({ title: "完成" });
+  expect(toolCalls).toBe(2);
+  const first = JSON.parse(toolObservations[0]!) as Record<string, unknown>;
+  expect(first).toMatchObject({
+    ok: false,
+    error: "没有找到相关资料",
+    hint: "换一个关键词或来源",
+    retryable: true,
+  });
+  const third = JSON.parse(toolObservations.at(-1)!) as Record<string, unknown>;
+  expect(third.repeated).toBe(true);
+  expect(String(third.repeatWarning)).toContain("请停止重复该调用");
+});
+
+test("soft tool failures classified by failureOf are guarded like thrown failures", async () => {
+  let modelCalls = 0;
+  let toolCalls = 0;
+  const toolObservations: string[] = [];
+  const model: ChatClient = {
+    async complete(input) {
+      modelCalls += 1;
+      if (modelCalls > 1) {
+        for (const message of input.messages) {
+          if (message.role === "tool") toolObservations.push(message.content);
+        }
+      }
+      const failureCount = input.messages.filter((message) => message.role === "tool").length;
+      return failureCount < 3
+        ? {
+            content: "",
+            toolCalls: [
+              {
+                id: `lookup-${modelCalls}`,
+                name: "lookup",
+                arguments: JSON.stringify({ query: "same" }),
+              },
+            ],
+          }
+        : {
+            content: "",
+            toolCalls: [
+              {
+                id: "submit-1",
+                name: "submit_result",
+                arguments: JSON.stringify({ title: "完成" }),
+              },
+            ],
+          };
+    },
+  };
+  const result = await new ReactAgent(model).run({
+    system: "使用工具",
+    user: "生成内容",
+    tools: [
+      {
+        name: "lookup",
+        version: "1",
+        description: "查询资料",
+        inputSchema: { type: "object" },
+        async execute() {
+          toolCalls += 1;
+          return { results: [{ key: "a", error: "未找到匹配原文", hint: "换个来源" }] };
+        },
+        failureOf(value) {
+          const first = (value as { results?: Array<{ error?: string; hint?: string }> })
+            .results?.[0];
+          return first?.error
+            ? { message: first.error, ...(first.hint ? { hint: first.hint } : {}) }
+            : undefined;
+        },
+      },
+    ],
+    terminal: {
+      name: "submit_result",
+      description: "提交结果",
+      inputSchema: { type: "object" },
+      parse(value) {
+        return { title: typeof value.title === "string" ? value.title : "" };
+      },
+    },
+    task: new TaskRunner(new MemoryTaskStore()).forJob("soft-failure-job"),
+    budget: { maxTurns: 6 },
+  });
+
+  expect(result).toEqual({ title: "完成" });
+  expect(toolCalls).toBe(2);
+  const first = JSON.parse(toolObservations[0]!) as Record<string, unknown>;
+  expect(first).toMatchObject({ ok: false, error: "未找到匹配原文", hint: "换个来源" });
+  const last = JSON.parse(toolObservations.at(-1)!) as Record<string, unknown>;
+  expect(last.repeated).toBe(true);
+});
+
+test("agent context budgeting follows the configured model context window", async () => {
+  const runProbe = async (contextWindowTokens: number | undefined) => {
+    let calls = 0;
+    let capturedMessages = "";
+    const model: ChatClient = {
+      ...(contextWindowTokens ? { capabilities: { contextWindowTokens } } : {}),
+      async complete(input) {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            content: "",
+            toolCalls: [
+              { id: "tool-a", name: "probe", arguments: JSON.stringify({ tag: "payload-a" }) },
+            ],
+          };
+        }
+        if (calls === 2) {
+          return {
+            content: "",
+            toolCalls: [
+              { id: "tool-b", name: "probe", arguments: JSON.stringify({ tag: "payload-b" }) },
+            ],
+          };
+        }
+        capturedMessages = JSON.stringify(input.messages);
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: "submit-1",
+              name: "submit_result",
+              arguments: JSON.stringify({ title: "完成" }),
+            },
+          ],
+        };
+      },
+    };
+    await new ReactAgent(model).run({
+      system: "系统提示",
+      user: "开始",
+      tools: [
+        {
+          name: "probe",
+          version: "1",
+          description: "返回长结果",
+          inputSchema: { type: "object" },
+          async execute(value) {
+            return { payload: `${String(value.tag)}-marker-${"x".repeat(30_000)}` };
+          },
+        },
+      ],
+      terminal: {
+        name: "submit_result",
+        description: "提交结果",
+        inputSchema: { type: "object" },
+        parse(value) {
+          return { title: typeof value.title === "string" ? value.title : "" };
+        },
+      },
+      task: new TaskRunner(new MemoryTaskStore()).forJob(
+        `context-${contextWindowTokens ?? "default"}`,
+      ),
+      budget: { maxTurns: 5 },
+    });
+    return capturedMessages;
+  };
+
+  const smallContextMessages = await runProbe(4096);
+  expect(smallContextMessages).toContain("较早的公开 Agent turn 已因上下文长度限制省略");
+  expect(smallContextMessages).not.toContain("payload-a-marker");
+  const defaultContextMessages = await runProbe(undefined);
+  expect(defaultContextMessages).not.toContain("较早的公开 Agent turn 已因上下文长度限制省略");
+  expect(defaultContextMessages).toContain("payload-a-marker");
 });

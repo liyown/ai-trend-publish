@@ -328,3 +328,202 @@ test("scheduler dispatches due approved schedules and records dispatch failures"
     runtime.close?.();
   }
 });
+
+test("editing an approved schedule requires fresh approval and pending schedules cannot self-approve", async () => {
+  const deps = buildTestDeps();
+  const runtime = await seedPublishingFixtures(deps);
+  const app = createHttpApp(deps);
+  const headers = { ...auth, "Content-Type": "application/json" };
+
+  const created = (await (
+    await app.request("/api/publication-schedules", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        packageId: "package-schedule",
+        destinations: [{ accountId: "account-schedule", publicationType: "article" }],
+        scheduledFor: futureIso(),
+        requireApproval: true,
+      }),
+    })
+  ).json()) as { schedule: { id: string; revision: number } };
+
+  const selfApprove = await app.request(`/api/publication-schedules/${created.schedule.id}`, {
+    method: "PATCH",
+    headers,
+    body: JSON.stringify({ revision: created.schedule.revision, requireApproval: false }),
+  });
+  expect(selfApprove.status).toBe(409);
+
+  const approved = await app.request(`/api/publication-schedules/${created.schedule.id}/approve`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ revision: created.schedule.revision }),
+  });
+  const approvedBody = (await approved.json()) as {
+    schedule: { revision: number; status: string; decision?: unknown };
+  };
+  expect(approvedBody.schedule.status).toBe(PublicationScheduleStatus.Scheduled);
+
+  const editedTime = futureIso(7_200_000);
+  const edited = await app.request(`/api/publication-schedules/${created.schedule.id}`, {
+    method: "PATCH",
+    headers,
+    body: JSON.stringify({
+      revision: approvedBody.schedule.revision,
+      scheduledFor: editedTime,
+    }),
+  });
+  expect(edited.status).toBe(200);
+  const editedBody = (await edited.json()) as {
+    schedule: { status: string; decision?: unknown; scheduledFor: string };
+  };
+  expect(editedBody.schedule.status).toBe(PublicationScheduleStatus.PendingApproval);
+  expect(editedBody.schedule.decision).toBeUndefined();
+  expect(editedBody.schedule.scheduledFor).toBe(editedTime);
+
+  const stored = await runtime.workspace.get(
+    WorkspaceKind.PublicationSchedule,
+    created.schedule.id,
+  );
+  expect(stored?.decision).toBeUndefined();
+});
+
+test("expired pending schedules cannot be approved and schedule payloads enforce locks and dedupe", async () => {
+  const deps = buildTestDeps();
+  const runtime = await seedPublishingFixtures(deps);
+  const app = createHttpApp(deps);
+  const headers = { ...auth, "Content-Type": "application/json" };
+
+  await runtime.workspace.save(
+    WorkspaceKind.PublicationSchedule,
+    createWorkspaceEntity({
+      id: "schedule-expired",
+      name: "过期未审批",
+      packageId: "package-schedule",
+      destinations: [{ accountId: "account-schedule", publicationType: "article" }],
+      scheduledFor: new Date(Date.now() - 60_000).toISOString(),
+      status: PublicationScheduleStatus.PendingApproval,
+      requireApproval: true,
+    }) as never,
+  );
+  const expiredApprove = await app.request("/api/publication-schedules/schedule-expired/approve", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ revision: 1 }),
+  });
+  expect(expiredApprove.status).toBe(409);
+
+  const missingRevision = await app.request("/api/publication-schedules/schedule-expired/reject", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({}),
+  });
+  expect(missingRevision.status).toBe(428);
+
+  const duplicate = await app.request("/api/publication-schedules", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      packageId: "package-schedule",
+      destinations: [
+        { accountId: "account-schedule", publicationType: "article" },
+        { accountId: "account-schedule", publicationType: "article" },
+      ],
+      scheduledFor: futureIso(),
+    }),
+  });
+  expect(duplicate.status).toBe(400);
+});
+
+test("schedule dispatch is idempotent across retries and crash-style dispatching states", async () => {
+  const runtime = await createLocalApplicationRuntime(":memory:", new MemoryObjectStorage());
+  try {
+    await runtime.workspace.save(
+      WorkspaceKind.ChannelAccount,
+      createWorkspaceEntity({
+        id: "account-idempotent",
+        name: "公众号",
+        enabled: true,
+        channel: ChannelId.WeixinOfficialAccount,
+        connectionId: "weixin-idempotent",
+        settings: {},
+      }),
+    );
+    await runtime.workspace.save(
+      WorkspaceKind.ContentPackage,
+      createWorkspaceEntity({
+        id: "package-idempotent",
+        jobId: "job-package-idempotent",
+        planId: "plan-idempotent",
+        contentPackage: {
+          schemaVersion: "content-package.v5",
+          document: { title: "幂等排期", digest: "摘要" },
+        } as never,
+      }) as never,
+    );
+    await runtime.workspace.save(
+      WorkspaceKind.PublicationSchedule,
+      createWorkspaceEntity({
+        id: "schedule-idempotent",
+        name: "幂等排期",
+        packageId: "package-idempotent",
+        destinations: [{ accountId: "account-idempotent", publicationType: "article" }],
+        scheduledFor: new Date(Date.now() - 60_000).toISOString(),
+        status: PublicationScheduleStatus.Scheduled,
+        requireApproval: false,
+      }) as never,
+    );
+
+    await runtime.scheduler.tick();
+    const first = await runtime.workspace.get(
+      WorkspaceKind.PublicationSchedule,
+      "schedule-idempotent",
+    );
+    expect(first?.status).toBe(PublicationScheduleStatus.Dispatched);
+    expect(first?.jobId).toBe("publish-schedule-schedule-idempotent");
+    expect(first?.runId).toBe("run-schedule-schedule-idempotent");
+    const jobsAfterFirst = (await runtime.jobs.list(undefined, 1000)).length;
+
+    await runtime.scheduler.tick();
+    expect((await runtime.jobs.list(undefined, 1000)).length).toBe(jobsAfterFirst);
+
+    // Simulate a crash between creating the job and persisting the dispatched state.
+    await runtime.workspace.save(WorkspaceKind.PublicationSchedule, {
+      ...first!,
+      status: PublicationScheduleStatus.Dispatching,
+      runId: undefined,
+      jobId: undefined,
+      dispatchedAt: undefined,
+      revision: first!.revision + 1,
+    });
+    await runtime.scheduler.tick();
+    const recovered = await runtime.workspace.get(
+      WorkspaceKind.PublicationSchedule,
+      "schedule-idempotent",
+    );
+    expect(recovered?.status).toBe(PublicationScheduleStatus.Dispatched);
+    expect(recovered?.jobId).toBe("publish-schedule-schedule-idempotent");
+    expect((await runtime.jobs.list(undefined, 1000)).length).toBe(jobsAfterFirst);
+  } finally {
+    runtime.close?.();
+  }
+});
+
+test("calendar returns runs beyond the newest 500 records", async () => {
+  const deps = buildTestDeps();
+  const runtime = await deps.getRuntime();
+  for (let index = 0; index < 520; index += 1) {
+    await runtime.runs.createRun({ kind: "publication", trigger: { kind: "manual" } });
+  }
+  const app = createHttpApp(deps);
+  const from = new Date(Date.now() - 60_000).toISOString();
+  const to = new Date(Date.now() + 60_000).toISOString();
+  const response = await app.request(
+    `/api/calendar?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+    { headers: auth },
+  );
+  expect(response.status).toBe(200);
+  const body = (await response.json()) as { runs: unknown[] };
+  expect(body.runs).toHaveLength(520);
+});

@@ -467,32 +467,55 @@ export const publishContentSchema = z
 export const objectIdParam = z.object({ id: idParam });
 export const jobIdParam = z.object({ jobId: idParam });
 
-export const savePublicationScheduleSchema = z.object({
-  revision: revision.optional(),
-  name: z.string().trim().min(1).max(120).optional(),
-  packageId: idParam,
-  destinations: z.array(destinationSelectionSchema).min(1).max(50),
-  scheduledFor: z.string().datetime({ offset: true }),
-  requireApproval: z.boolean().default(true),
-  note: z.string().trim().max(1000).optional(),
-});
+const uniqueScheduleDestinations = (
+  value: { destinations: Array<{ accountId: string; publicationType: string }> },
+  context: z.RefinementCtx,
+) => {
+  const keys = value.destinations.map(
+    (destination) => `${destination.accountId}:${destination.publicationType}`,
+  );
+  if (new Set(keys).size !== keys.length) {
+    context.addIssue({
+      code: "custom",
+      path: ["destinations"],
+      message: "同一账号的发布类型不能重复添加",
+    });
+  }
+};
 
-export const updatePublicationScheduleSchema = z.object({
-  revision,
-  name: z.string().trim().min(1).max(120).optional(),
-  destinations: z.array(destinationSelectionSchema).min(1).max(50).optional(),
-  scheduledFor: z.string().datetime({ offset: true }).optional(),
-  requireApproval: z.boolean().optional(),
-  note: z.string().trim().max(1000).optional(),
-});
+export const savePublicationScheduleSchema = z
+  .object({
+    revision: revision.optional(),
+    name: z.string().trim().min(1).max(120).optional(),
+    packageId: idParam,
+    destinations: z.array(destinationSelectionSchema).min(1).max(50),
+    scheduledFor: z.string().datetime({ offset: true }),
+    requireApproval: z.boolean().default(true),
+    note: z.string().trim().max(1000).optional(),
+  })
+  .superRefine(uniqueScheduleDestinations);
+
+export const updatePublicationScheduleSchema = z
+  .object({
+    revision: revision.optional(),
+    name: z.string().trim().min(1).max(120).optional(),
+    destinations: z.array(destinationSelectionSchema).min(1).max(50).optional(),
+    scheduledFor: z.string().datetime({ offset: true }).optional(),
+    requireApproval: z.boolean().optional(),
+    note: z.string().trim().max(1000).optional(),
+  })
+  .superRefine((value, context) => {
+    if (value.destinations)
+      uniqueScheduleDestinations({ destinations: value.destinations }, context);
+  });
 
 export const decidePublicationScheduleSchema = z.object({
-  revision,
+  revision: revision.optional(),
   comment: z.string().trim().max(1000).optional(),
 });
 
 export const cancelPublicationScheduleSchema = z.object({
-  revision,
+  revision: revision.optional(),
 });
 
 const queryPage = z

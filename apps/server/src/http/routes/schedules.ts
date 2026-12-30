@@ -68,11 +68,10 @@ const updateSchedule = factory.createHandlers(
     const runtime = await c.var.deps.getRuntime();
     const id = c.req.valid("param").id;
     const body = c.req.valid("json");
+    const revision = requireRevision(body.revision);
     const current = await runtime.workspace.get(WorkspaceKind.PublicationSchedule, id);
     if (!current) throw new HttpError("发布排期不存在", 404);
-    if (body.revision !== current.revision) {
-      throw new HttpError("发布排期已被其他操作更新，请刷新后重试", 409);
-    }
+    assertRevision(current, revision);
     if (
       current.status !== PublicationScheduleStatus.PendingApproval &&
       current.status !== PublicationScheduleStatus.Scheduled
@@ -83,16 +82,28 @@ const updateSchedule = factory.createHandlers(
     const scheduledFor = body.scheduledFor
       ? normalizeFutureTimestamp(body.scheduledFor, "scheduledFor")
       : current.scheduledFor;
+    if (
+      current.status === PublicationScheduleStatus.PendingApproval &&
+      body.requireApproval === false
+    ) {
+      throw new HttpError("待审批排期不能直接关闭审批，请驳回后重新创建", 409);
+    }
     const requireApproval = body.requireApproval ?? current.requireApproval;
+    const destinationsChanged =
+      body.destinations !== undefined &&
+      JSON.stringify(body.destinations) !== JSON.stringify(current.destinations);
+    const timeChanged = scheduledFor !== current.scheduledFor;
     let status = current.status;
-    if (requireApproval !== current.requireApproval) {
-      if (!requireApproval && current.status === PublicationScheduleStatus.PendingApproval) {
-        status = PublicationScheduleStatus.Scheduled;
-      } else if (requireApproval && current.status === PublicationScheduleStatus.Scheduled) {
+    let decision = current.decision;
+    if (requireApproval && current.status === PublicationScheduleStatus.Scheduled) {
+      // Editing an approved schedule's destinations/time (or enabling approval) requires a fresh
+      // approval so sensitive fields can never bypass the previously approved snapshot.
+      if (destinationsChanged || timeChanged || !current.requireApproval) {
         status = PublicationScheduleStatus.PendingApproval;
+        decision = undefined;
       }
     }
-    const { revision: _revision, ...patch } = body;
+    const { revision: _revision, note, ...patch } = body;
     const saved = await runtime.workspace.save(
       WorkspaceKind.PublicationSchedule,
       reviseSchedule(current, {
@@ -100,6 +111,8 @@ const updateSchedule = factory.createHandlers(
         scheduledFor,
         requireApproval,
         status,
+        decision,
+        ...(body.note !== undefined ? { note } : {}),
       }),
     );
     return c.json({ schedule: saved });
@@ -114,9 +127,12 @@ const approveSchedule = factory.createHandlers(
     const id = c.req.valid("param").id;
     const body = c.req.valid("json");
     const current = await loadSchedule(runtime, id);
-    assertRevision(current, body.revision);
+    assertRevision(current, requireRevision(body.revision));
     if (current.status !== PublicationScheduleStatus.PendingApproval) {
       throw new HttpError("只有待审批的发布排期才能通过", 409);
+    }
+    if (Date.parse(current.scheduledFor) <= Date.now()) {
+      throw new HttpError("排期时间已过，请先修改排期时间后再审批", 409);
     }
     await validateDestinations(runtime, current.destinations);
     const saved = await runtime.workspace.save(
@@ -142,7 +158,7 @@ const rejectSchedule = factory.createHandlers(
     const id = c.req.valid("param").id;
     const body = c.req.valid("json");
     const current = await loadSchedule(runtime, id);
-    assertRevision(current, body.revision);
+    assertRevision(current, requireRevision(body.revision));
     if (current.status !== PublicationScheduleStatus.PendingApproval) {
       throw new HttpError("只有待审批的发布排期才能驳回", 409);
     }
@@ -169,7 +185,7 @@ const cancelSchedule = factory.createHandlers(
     const id = c.req.valid("param").id;
     const body = c.req.valid("json");
     const current = await loadSchedule(runtime, id);
-    assertRevision(current, body.revision);
+    assertRevision(current, requireRevision(body.revision));
     if (
       current.status !== PublicationScheduleStatus.PendingApproval &&
       current.status !== PublicationScheduleStatus.Scheduled &&
@@ -195,7 +211,7 @@ const calendar = factory.createHandlers(async (c) => {
   const [schedules, automations, runs] = await Promise.all([
     runtime.workspace.list(WorkspaceKind.PublicationSchedule),
     runtime.workspace.list(WorkspaceKind.Automation),
-    runtime.runs.store.listRuns({}, 500),
+    listRunsInRange(runtime, from, to),
   ]);
   return c.json({
     from: new Date(from).toISOString(),
@@ -203,9 +219,7 @@ const calendar = factory.createHandlers(async (c) => {
     schedules: schedules
       .filter((schedule) => inRange(schedule.scheduledFor, from, to))
       .sort((left, right) => left.scheduledFor.localeCompare(right.scheduledFor)),
-    runs: runs
-      .filter((run) => inRange(run.createdAt, from, to))
-      .sort((left, right) => right.createdAt.localeCompare(left.createdAt)),
+    runs: runs.sort((left, right) => right.createdAt.localeCompare(left.createdAt)),
     automations: automations
       .filter((automation) => automation.enabled && automation.trigger.type === "schedule")
       .map((automation) => {
@@ -258,10 +272,37 @@ function reviseSchedule(
   };
 }
 
+function requireRevision(revision: number | undefined): number {
+  if (revision === undefined) {
+    throw new HttpError("更新必须携带当前 revision 以启用乐观锁", 428);
+  }
+  return revision;
+}
+
 function assertRevision(schedule: PublicationSchedule, revision: number): void {
   if (schedule.revision !== revision) {
     throw new HttpError("发布排期已被其他操作更新，请刷新后重试", 409);
   }
+}
+
+async function listRunsInRange(
+  runtime: Runtime,
+  from: number,
+  to: number,
+): Promise<Awaited<ReturnType<Runtime["runs"]["store"]["listRuns"]>>> {
+  const pageSize = 500;
+  const maxScanned = 10_000;
+  const matches: Awaited<ReturnType<Runtime["runs"]["store"]["listRuns"]>> = [];
+  for (let offset = 0; offset < maxScanned; offset += pageSize) {
+    const page = await runtime.runs.store.listRuns({}, pageSize, offset);
+    for (const run of page) {
+      const createdAt = Date.parse(run.createdAt);
+      if (inRange(run.createdAt, from, to)) matches.push(run);
+      if (Number.isFinite(createdAt) && createdAt < from) return matches;
+    }
+    if (page.length < pageSize) break;
+  }
+  return matches;
 }
 
 async function validateDestinations(

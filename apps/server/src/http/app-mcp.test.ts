@@ -215,3 +215,43 @@ test("MCP generate_article starts a content run through the shared action helper
   assertEquals(started.run.requestedTopic, "AI 编程助手");
   assertEquals(scheduled.length, 1);
 });
+
+test("MCP JSON-RPC notifications and client responses are ignored without responses", async () => {
+  const app = createHttpApp(buildTestDeps());
+  for (const body of [
+    { jsonrpc: "2.0", method: "ping" },
+    { jsonrpc: "2.0", method: "tools/call", params: { name: "list_runs", arguments: {} } },
+    { jsonrpc: "2.0", id: 99, result: {} },
+    { jsonrpc: "2.0", id: 100, error: { code: -1, message: "x" } },
+  ]) {
+    const response = await rpc(app, body);
+    assertEquals(response.status, 202);
+    assertEquals(await response.text(), "");
+  }
+  const invalidId = await rpc(app, {
+    jsonrpc: "2.0",
+    id: { bad: true },
+    method: "ping",
+  });
+  const invalidBody = (await invalidId.json()) as { error: { code: number } };
+  assertEquals(invalidBody.error.code, -32600);
+});
+
+test("MCP rejects non-object tool arguments and non-POST methods", async () => {
+  const app = createHttpApp(buildTestDeps());
+  const call = await rpc(app, {
+    jsonrpc: "2.0",
+    id: 7,
+    method: "tools/call",
+    params: { name: "list_runs", arguments: ["bad"] },
+  });
+  const callBody = (await call.json()) as {
+    result: { isError: boolean; content: Array<{ text: string }> };
+  };
+  assertEquals(callBody.result.isError, true);
+  assert(callBody.result.content[0]!.text.includes("arguments 必须是 JSON 对象"));
+
+  const get = await app.request("/api/mcp", { headers: auth });
+  assertEquals(get.status, 405);
+  assertEquals(get.headers.get("Allow"), "POST");
+});

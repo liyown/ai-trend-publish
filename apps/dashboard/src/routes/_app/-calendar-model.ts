@@ -79,6 +79,8 @@ export function scheduleStatusLabel(status: PublicationSchedule["status"]): stri
       return "待审批";
     case "scheduled":
       return "已排期";
+    case "dispatching":
+      return "派发中";
     case "dispatched":
       return "已触发";
     case "rejected":
@@ -100,6 +102,8 @@ export function scheduleStatusTone(
       return "warning";
     case "scheduled":
       return "info";
+    case "dispatching":
+      return "accent";
     case "dispatched":
       return "success";
     case "failed":

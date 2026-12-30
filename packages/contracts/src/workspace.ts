@@ -485,6 +485,7 @@ export interface StoredPublication extends WorkspaceEntity {
 export const PublicationScheduleStatus = {
   PendingApproval: "pending_approval",
   Scheduled: "scheduled",
+  Dispatching: "dispatching",
   Dispatched: "dispatched",
   Rejected: "rejected",
   Cancelled: "cancelled",

@@ -129,10 +129,13 @@ function PublishDialog({
       if (!value) throw new Error("未选择内容包");
       if (scheduleMode) {
         if (!scheduledFor) throw new Error("请选择预约发布时间");
+        const scheduledDate = new Date(scheduledFor);
+        if (!Number.isFinite(scheduledDate.getTime())) throw new Error("预约时间格式无效");
+        if (scheduledDate.getTime() <= Date.now()) throw new Error("预约时间必须晚于当前时间");
         return await createPublicationSchedule({
           packageId: value.id,
           destinations,
-          scheduledFor: new Date(scheduledFor).toISOString(),
+          scheduledFor: scheduledDate.toISOString(),
           requireApproval,
         });
       }
@@ -195,6 +198,7 @@ function PublishDialog({
                 <Input
                   type="datetime-local"
                   value={scheduledFor}
+                  min={formatScheduleInputValue(new Date())}
                   onChange={(event) => setScheduledFor(event.target.value)}
                 />
               </label>
@@ -227,9 +231,13 @@ function defaultScheduleInputValue(): string {
   const next = new Date(Date.now() + 60 * 60_000);
   next.setMinutes(0, 0, 0);
   next.setHours(next.getHours() + 1);
-  const months = String(next.getMonth() + 1).padStart(2, "0");
-  const days = String(next.getDate()).padStart(2, "0");
-  const hours = String(next.getHours()).padStart(2, "0");
-  const minutes = String(next.getMinutes()).padStart(2, "0");
-  return `${next.getFullYear()}-${months}-${days}T${hours}:${minutes}`;
+  return formatScheduleInputValue(next);
+}
+
+function formatScheduleInputValue(date: Date): string {
+  const months = String(date.getMonth() + 1).padStart(2, "0");
+  const days = String(date.getDate()).padStart(2, "0");
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${date.getFullYear()}-${months}-${days}T${hours}:${minutes}`;
 }

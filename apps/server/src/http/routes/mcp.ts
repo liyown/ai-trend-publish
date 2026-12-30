@@ -10,10 +10,10 @@ import {
 } from "@trendpublish/contracts";
 import type { ZodType } from "zod";
 import { SERVER_VERSION } from "../../shared/utils/server-version.ts";
+import { redactSensitiveText } from "#shared/utilities";
 import { buildRunDiagnostics } from "../../ops/run-diagnostics.ts";
 import type { ApplicationRuntime } from "../../application/runtime.ts";
 import { type AppVariables, factory } from "../deps.ts";
-import { HttpError } from "../middleware/errors.ts";
 import { startArticleForPlan, startPublicationForPackage } from "../../application/actions.ts";
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const;
@@ -271,11 +271,19 @@ async function handleMessage(
   runtime: ApplicationRuntime,
   message: unknown,
 ): Promise<JsonValue | undefined> {
-  if (!isRecord(message) || message.jsonrpc !== "2.0" || typeof message.method !== "string") {
+  if (!isRecord(message)) return rpcErrorPayload(null, -32600, "Invalid Request");
+  // Responses sent by a client ({result} or {error} without method) must be ignored per JSON-RPC.
+  if (!("method" in message) && ("result" in message || "error" in message)) return undefined;
+  if (message.jsonrpc !== "2.0" || typeof message.method !== "string") {
     return rpcErrorPayload(null, -32600, "Invalid Request");
   }
+  const hasId = Object.prototype.hasOwnProperty.call(message, "id");
   const id = message.id;
-  const isNotification = id === undefined;
+  if (hasId && id !== null && typeof id !== "string" && typeof id !== "number") {
+    return rpcErrorPayload(null, -32600, "Invalid Request: id 必须是字符串、数字或 null");
+  }
+  // Notifications never receive a response; do not execute tools from notifications.
+  if (!hasId) return undefined;
   const requestId = typeof id === "string" || typeof id === "number" ? id : null;
   const params = isRecord(message.params) ? message.params : {};
   try {
@@ -299,16 +307,21 @@ async function handleMessage(
         const name = typeof params.name === "string" ? params.name : "";
         const tool = toolByName.get(name);
         if (!tool) return rpcErrorPayload(requestId, -32602, `未知工具：${name || "(empty)"}`);
+        if (params.arguments !== undefined && !isRecord(params.arguments)) {
+          return rpcResult(requestId, {
+            content: [{ type: "text", text: "arguments 必须是 JSON 对象" }],
+            isError: true,
+          });
+        }
         const args = isRecord(params.arguments) ? (params.arguments as JsonObject) : {};
         try {
           const result = await tool.execute(runtime, args);
           return rpcResult(requestId, {
-            content: [{ type: "text", text: JSON.stringify(result) }],
+            content: [{ type: "text", text: serializeToolResult(result) }],
           });
         } catch (error) {
-          const messageText = error instanceof Error ? error.message : String(error);
           return rpcResult(requestId, {
-            content: [{ type: "text", text: messageText }],
+            content: [{ type: "text", text: safeErrorMessage(error) }],
             isError: true,
           });
         }
@@ -317,10 +330,22 @@ async function handleMessage(
         return rpcErrorPayload(requestId, -32601, `Method not found: ${message.method}`);
     }
   } catch (error) {
-    if (isNotification) return undefined;
-    const messageText = error instanceof HttpError ? error.message : String(error);
-    return rpcErrorPayload(requestId, -32603, messageText);
+    return rpcErrorPayload(requestId, -32603, safeErrorMessage(error));
   }
+}
+
+const MAX_TOOL_RESULT_CHARS = 500_000;
+const MAX_ERROR_CHARS = 4_000;
+
+function serializeToolResult(result: JsonValue): string {
+  const text = JSON.stringify(result) ?? "null";
+  if (text.length <= MAX_TOOL_RESULT_CHARS) return text;
+  return `${text.slice(0, MAX_TOOL_RESULT_CHARS)}\n…[结果过大已截断，原始长度 ${text.length} 字符]`;
+}
+
+function safeErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return redactSensitiveText(message).slice(0, MAX_ERROR_CHARS);
 }
 
 function negotiateProtocolVersion(value: unknown): string {
@@ -375,4 +400,19 @@ function jsonRpcError(
   return c.json(rpcErrorPayload(id, code, message), 400);
 }
 
-export const mcpRoutes = new Hono<{ Variables: AppVariables }>().post("/api/mcp", ...handleMcp);
+const methodNotAllowed = factory.createHandlers(async (c) => {
+  c.header("Allow", "POST");
+  return c.json(
+    {
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32600, message: "Method Not Allowed: 仅支持 POST" },
+    },
+    405,
+  );
+});
+
+export const mcpRoutes = new Hono<{ Variables: AppVariables }>()
+  .post("/api/mcp", ...handleMcp)
+  .get("/api/mcp", ...methodNotAllowed)
+  .delete("/api/mcp", ...methodNotAllowed);

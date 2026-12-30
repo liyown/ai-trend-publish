@@ -23,6 +23,7 @@ import {
   scheduleStatusLabel,
   scheduleStatusTone,
 } from "./-calendar-model.ts";
+import { runStatusLabel } from "./jobs/-run-presentation.ts";
 
 const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"] as const;
 const calendarKey = (from: string, to: string) => ["calendar", from, to] as const;
@@ -54,31 +55,41 @@ export function CalendarPage() {
       approvePublicationSchedule(schedule.id, { revision: schedule.revision }),
     onSuccess: () => {
       notifications.success("已通过审批", "排期将在预定时间自动触发发布。");
+    },
+    onError: (error) => notifications.error("审批失败", error),
+    onSettled: () => {
       void refresh();
       void refreshSchedules();
     },
-    onError: (error) => notifications.error("审批失败", error),
   });
   const reject = useMutation({
     mutationFn: (schedule: PublicationSchedule) =>
       rejectPublicationSchedule(schedule.id, { revision: schedule.revision }),
     onSuccess: () => {
       notifications.success("已驳回排期");
+    },
+    onError: (error) => notifications.error("驳回失败", error),
+    onSettled: () => {
       void refresh();
       void refreshSchedules();
     },
-    onError: (error) => notifications.error("驳回失败", error),
   });
   const cancel = useMutation({
     mutationFn: (schedule: PublicationSchedule) =>
       cancelPublicationSchedule(schedule.id, { revision: schedule.revision }),
     onSuccess: () => {
       notifications.success("已取消排期");
+    },
+    onError: (error) => notifications.error("取消失败", error),
+    onSettled: () => {
       void refresh();
       void refreshSchedules();
     },
-    onError: (error) => notifications.error("取消失败", error),
   });
+  const pendingMutationId =
+    (approve.isPending ? approve.variables?.id : undefined) ??
+    (reject.isPending ? reject.variables?.id : undefined) ??
+    (cancel.isPending ? cancel.variables?.id : undefined);
 
   const cells = useMemo(() => monthGrid(anchor), [anchor]);
   const grouped = useMemo(
@@ -86,9 +97,16 @@ export function CalendarPage() {
     [calendar.data],
   );
   const pendingItems = pending.data?.items ?? [];
+  const pendingLoadFailed = Boolean(pending.error);
 
   return (
     <PageGrid>
+      {calendar.error ? (
+        <p className="rounded-[var(--radius-sm)] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger)]">
+          内容日历加载失败：
+          {calendar.error instanceof Error ? calendar.error.message : "请稍后重试"}
+        </p>
+      ) : null}
       <section className="min-w-0 overflow-hidden rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)]">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3.5 sm:px-5">
           <div>
@@ -180,7 +198,7 @@ export function CalendarPage() {
                       title={`查看运行 ${run.id}`}
                       className="truncate rounded-[4px] border border-[var(--border)] bg-transparent px-1.5 py-0.5 text-left text-[11px] text-[var(--muted-strong)] hover:border-[rgba(17,24,39,0.28)] hover:text-[var(--ink)]"
                     >
-                      {run.kind === "publication" ? "发布" : "内容"} · {run.status}
+                      {run.kind === "publication" ? "发布" : "内容"} · {runStatusLabel(run.status)}
                     </button>
                   ))}
                   {(items?.runs.length ?? 0) > 4 ? (
@@ -201,7 +219,12 @@ export function CalendarPage() {
         summary={`待审批 ${pendingItems.length} 条`}
         compact={pendingItems.length === 0}
       >
-        {pendingItems.length === 0 ? (
+        {pendingLoadFailed ? (
+          <div className="px-4 py-3.5 text-xs text-[var(--danger)] sm:px-5">
+            待审批排期加载失败：
+            {pending.error instanceof Error ? pending.error.message : "请稍后重试"}
+          </div>
+        ) : pendingItems.length === 0 ? (
           <div className="px-4 py-3.5 text-xs text-[var(--muted-strong)] sm:px-5">
             当前没有待审批的发布排期。可在「内容包」页点击「发布」并勾选「预约发布」创建排期。
           </div>
@@ -230,6 +253,7 @@ export function CalendarPage() {
               <div className="flex flex-wrap items-center gap-1.5">
                 <Button
                   variant="primary"
+                  disabled={pendingMutationId === schedule.id && !approve.isPending}
                   loading={approve.isPending && approve.variables?.id === schedule.id}
                   onClick={() => approve.mutate(schedule)}
                 >
@@ -237,6 +261,7 @@ export function CalendarPage() {
                 </Button>
                 <Button
                   variant="outline"
+                  disabled={pendingMutationId === schedule.id && !reject.isPending}
                   loading={reject.isPending && reject.variables?.id === schedule.id}
                   onClick={() => reject.mutate(schedule)}
                 >
@@ -244,6 +269,7 @@ export function CalendarPage() {
                 </Button>
                 <Button
                   variant="ghost"
+                  disabled={pendingMutationId === schedule.id && !cancel.isPending}
                   loading={cancel.isPending && cancel.variables?.id === schedule.id}
                   onClick={() => cancel.mutate(schedule)}
                 >
@@ -259,11 +285,13 @@ export function CalendarPage() {
         schedules={(calendar.data?.schedules ?? []).filter(
           (schedule) =>
             schedule.status === "scheduled" ||
+            schedule.status === "dispatching" ||
             schedule.status === "dispatched" ||
             schedule.status === "failed",
         )}
-        pendingCancelId={cancel.isPending ? cancel.variables?.id : undefined}
+        pendingCancelId={pendingMutationId}
         onCancel={(schedule) => cancel.mutate(schedule)}
+        onOpenRun={(runId) => navigate({ to: "/jobs/$runId", params: { runId } })}
       />
     </PageGrid>
   );
@@ -273,10 +301,12 @@ function UpcomingSchedules({
   schedules,
   pendingCancelId,
   onCancel,
+  onOpenRun,
 }: {
   schedules: PublicationSchedule[];
   pendingCancelId?: string;
   onCancel(schedule: PublicationSchedule): void;
+  onOpenRun(runId: string): void;
 }) {
   return (
     <SetupObjectList
@@ -310,15 +340,23 @@ function UpcomingSchedules({
                 {schedule.error ? ` · ${schedule.error}` : ""}
               </p>
             </div>
-            {schedule.status === "scheduled" ? (
-              <Button
-                variant="outline"
-                loading={pendingCancelId === schedule.id}
-                onClick={() => onCancel(schedule)}
-              >
-                取消排期
-              </Button>
-            ) : null}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {schedule.runId ? (
+                <Button variant="primary" onClick={() => onOpenRun(schedule.runId!)}>
+                  查看运行
+                </Button>
+              ) : null}
+              {schedule.status === "scheduled" || schedule.status === "failed" ? (
+                <Button
+                  variant="outline"
+                  disabled={pendingCancelId === schedule.id}
+                  loading={pendingCancelId === schedule.id}
+                  onClick={() => onCancel(schedule)}
+                >
+                  取消排期
+                </Button>
+              ) : null}
+            </div>
           </div>
         ))
       )}

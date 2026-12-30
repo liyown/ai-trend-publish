@@ -702,6 +702,155 @@ test("context budgeting truncates an oversized latest observation instead of ove
   expect(secondTurnMessages.length).toBeLessThan(25_000);
 });
 
+test("tool observations with many short strings still respect the character budget", async () => {
+  let toolObservationContent = "";
+  let calls = 0;
+  const model: ChatClient = {
+    async complete(input) {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          content: "",
+          toolCalls: [{ id: "many", name: "probe", arguments: "{}" }],
+        };
+      }
+      const observation = input.messages.find((message) => message.role === "tool");
+      toolObservationContent = observation?.content ?? "";
+      return {
+        content: "",
+        toolCalls: [
+          { id: "submit-1", name: "submit_result", arguments: JSON.stringify({ title: "完成" }) },
+        ],
+      };
+    },
+  };
+  await new ReactAgent(model).run({
+    system: "系统",
+    user: "开始",
+    tools: [
+      {
+        name: "probe",
+        version: "1",
+        description: "返回大量短字符串",
+        inputSchema: { type: "object" },
+        async execute() {
+          return {
+            items: Array.from({ length: 2000 }, (_, index) => `item-${index}-${"x".repeat(60)}`),
+          };
+        },
+      },
+    ],
+    terminal: {
+      name: "submit_result",
+      description: "提交",
+      inputSchema: { type: "object" },
+      parse(value) {
+        return { title: typeof value.title === "string" ? value.title : "" };
+      },
+    },
+    task: new TaskRunner(new MemoryTaskStore()).forJob("observation-many-strings"),
+    budget: { maxTurns: 3 },
+  });
+  expect(calls).toBe(2);
+  expect(toolObservationContent.length).toBeLessThanOrEqual(25_000);
+  const parsed = JSON.parse(toolObservationContent) as {
+    ok: boolean;
+    result: { items?: unknown[]; truncated?: boolean; preview?: string };
+  };
+  expect(parsed.ok).toBe(true);
+});
+
+test("huge assistant tool-call arguments are trimmed from the model context", async () => {
+  let captured = "";
+  let calls = 0;
+  const largeQuery = "q".repeat(20_000);
+  const model: ChatClient = {
+    capabilities: { contextWindowTokens: 4096 },
+    async complete(input) {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: "big-args",
+              name: "probe",
+              arguments: JSON.stringify({ query: largeQuery }),
+            },
+          ],
+        };
+      }
+      captured = JSON.stringify(input.messages);
+      return {
+        content: "",
+        toolCalls: [
+          { id: "submit-1", name: "submit_result", arguments: JSON.stringify({ title: "完成" }) },
+        ],
+      };
+    },
+  };
+  await new ReactAgent(model).run({
+    system: "系统",
+    user: "开始",
+    tools: [
+      {
+        name: "probe",
+        version: "1",
+        description: "大参数工具",
+        inputSchema: { type: "object" },
+        async execute() {
+          return { ok: true };
+        },
+      },
+    ],
+    terminal: {
+      name: "submit_result",
+      description: "提交",
+      inputSchema: { type: "object" },
+      parse(value) {
+        return { title: typeof value.title === "string" ? value.title : "" };
+      },
+    },
+    task: new TaskRunner(new MemoryTaskStore()).forJob("assistant-large-args"),
+    budget: { maxTurns: 3 },
+  });
+  expect(captured).toContain("已截断");
+  expect(captured.length).toBeLessThan(30_000);
+});
+
+test("oversized initial user context is trimmed to the model window", async () => {
+  let captured = "";
+  const model: ChatClient = {
+    capabilities: { contextWindowTokens: 4096 },
+    async complete(input) {
+      captured = JSON.stringify(input.messages);
+      return {
+        content: "",
+        toolCalls: [
+          { id: "submit-1", name: "submit_result", arguments: JSON.stringify({ title: "完成" }) },
+        ],
+      };
+    },
+  };
+  await new ReactAgent(model).run({
+    system: "系统提示",
+    user: "u".repeat(20_000),
+    tools: [],
+    terminal: {
+      name: "submit_result",
+      description: "提交",
+      inputSchema: { type: "object" },
+      parse(value) {
+        return { title: typeof value.title === "string" ? value.title : "" };
+      },
+    },
+    task: new TaskRunner(new MemoryTaskStore()).forJob("huge-initial-user"),
+    budget: { maxTurns: 2 },
+  });
+  expect(captured).toContain("已截断");
+  expect(captured.length).toBeLessThan(15_000);
+});
+
 test("retryable tool failures are not permanently blocked by the duplicate guard", async () => {
   let modelCalls = 0;
   let toolCalls = 0;

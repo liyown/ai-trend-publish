@@ -3,7 +3,7 @@ import {
   PublicationTargetStatus,
   type WritingStyle,
 } from "@trendpublish/contracts";
-import { verifyContentPackageChecksum } from "#article";
+import { complianceDiagnostics, verifyContentPackageChecksum } from "#article";
 import type { ChatClient, ImageClient } from "#connectors";
 import { describeUnknown, fingerprint, TaskNeedsAttentionError, type TaskContext } from "#runtime";
 import type { ChannelAdapter } from "./adapter.ts";
@@ -285,6 +285,7 @@ export class PublicationRunner {
               now: this.now,
             }),
         );
+        assertPreparedCompliance(request.contentPackage.identity, input);
         prepared = await freezePreparedPublication({
           input: adaptation ? { ...input, adaptation } : input,
           preparationKey,
@@ -525,6 +526,29 @@ function aggregateStatus(results: DestinationPublicationResult[]): PublicationBa
 
 function errorMessage(error: unknown): string {
   return describeUnknown(error);
+}
+
+/** Channel preparation can rewrite title/digest/body; re-check forbidden identity topics before freezing. */
+function assertPreparedCompliance(
+  identity: PublicationRequest["contentPackage"]["identity"],
+  prepared: PreparedPublicationInput,
+): void {
+  const bodyText =
+    prepared.body.format === "html"
+      ? prepared.body.content
+          .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+          .replace(/<[^>]+>/g, " ")
+      : prepared.body.content;
+  const blockers = complianceDiagnostics({
+    sourceHash: "prepared",
+    title: prepared.title,
+    digest: prepared.digest,
+    bodyMarkdown: bodyText,
+    identity,
+  }).filter((diagnostic) => diagnostic.severity === "blocker");
+  if (blockers.length) {
+    throw new Error(blockers.map((diagnostic) => diagnostic.message).join("；"));
+  }
 }
 
 async function mapWithConcurrency<T, R>(

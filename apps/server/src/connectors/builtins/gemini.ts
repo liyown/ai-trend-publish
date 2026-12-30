@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ConnectorError } from "../errors.ts";
+import { ConnectorError, ConnectorOutcome } from "../errors.ts";
 import { ConnectorCategory, defineConnector, type ConnectorCreateContext } from "../definition.ts";
 import type {
   CallContext,
@@ -176,17 +176,24 @@ class GeminiChatClient implements ChatClient {
     body: JsonObject,
     callContext: CallContext,
   ): Promise<ChatOutput> {
-    const response = await this.context.executeStream(
-      chatOperation,
-      {
-        url: `${geminiBaseUrl(this.context.settings.apiHost)}/${modelResource}:streamGenerateContent?alt=sse`,
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-        body: JSON.stringify(body),
-      },
-      callContext,
-      authorization(this.context.credentials.apiKey),
-    );
+    const watchdog = createGeminiStreamWatchdog(callContext.signal);
+    let response: Awaited<ReturnType<typeof this.context.executeStream>>;
+    try {
+      response = await this.context.executeStream(
+        chatOperation,
+        {
+          url: `${geminiBaseUrl(this.context.settings.apiHost)}/${modelResource}:streamGenerateContent?alt=sse`,
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+          body: JSON.stringify(body),
+        },
+        { ...callContext, signal: watchdog.signal },
+        authorization(this.context.credentials.apiKey),
+      );
+    } catch (error) {
+      watchdog.dispose();
+      throw error;
+    }
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -312,6 +319,7 @@ class GeminiChatClient implements ChatClient {
           flushEvent();
           break;
         }
+        watchdog.touch();
         pending += decoder.decode(value, { stream: true });
         consumePendingLines();
       }
@@ -345,14 +353,26 @@ class GeminiChatClient implements ChatClient {
       response.finalize();
       await reader.cancel();
     } catch (error) {
+      const timedOut =
+        watchdog.signal.aborted &&
+        watchdog.signal.reason instanceof DOMException &&
+        watchdog.signal.reason.name === "TimeoutError";
       const streamError =
         error instanceof ConnectorError
           ? error
-          : new ConnectorError({
-              kind: "invalid_response",
-              message: "读取 Gemini 响应流失败",
-              cause: error,
-            });
+          : timedOut
+            ? new ConnectorError({
+                kind: "timeout",
+                message: "Gemini 响应流长时间无响应",
+                retryable: true,
+                outcome: ConnectorOutcome.Unknown,
+                cause: error,
+              })
+            : new ConnectorError({
+                kind: "invalid_response",
+                message: "读取 Gemini 响应流失败",
+                cause: error,
+              });
       const normalized = response.fail(streamError);
       try {
         await reader.cancel(normalized);
@@ -361,6 +381,7 @@ class GeminiChatClient implements ChatClient {
       }
       throw normalized;
     } finally {
+      watchdog.dispose();
       reader.releaseLock();
     }
 
@@ -684,6 +705,39 @@ function normalizeUsage(metadata: GeminiUsageMetadata | undefined): ChatOutput["
     cachedInputTokens > 0
       ? { cachedInputTokens }
       : {}),
+  };
+}
+
+const GEMINI_STREAM_IDLE_TIMEOUT_MS = 180_000;
+
+function createGeminiStreamWatchdog(parentSignal?: AbortSignal): {
+  signal: AbortSignal;
+  touch(): void;
+  dispose(): void;
+} {
+  const controller = new AbortController();
+  const forwardAbort = () => controller.abort(parentSignal?.reason);
+  if (parentSignal) {
+    if (parentSignal.aborted) forwardAbort();
+    else parentSignal.addEventListener("abort", forwardAbort, { once: true });
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const touch = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      controller.abort(new DOMException("Gemini 响应流长时间无响应", "TimeoutError"));
+    }, GEMINI_STREAM_IDLE_TIMEOUT_MS);
+    timer.unref?.();
+  };
+  touch();
+  return {
+    signal: controller.signal,
+    touch,
+    dispose() {
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+      parentSignal?.removeEventListener("abort", forwardAbort);
+    },
   };
 }
 

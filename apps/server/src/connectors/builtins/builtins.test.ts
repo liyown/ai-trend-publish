@@ -422,6 +422,89 @@ test("OpenAI-compatible chat accepts an explicit finish reason without DONE", as
   );
 });
 
+test("OpenAI-compatible streaming keeps usage chunks sent after finish_reason", async () => {
+  const transport = new StreamingTransport([
+    'data: {"model":"stream-model","choices":[{"delta":{"content":"hi"}}]}\n\n',
+    'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+    'data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12,"prompt_tokens_details":{"cached_tokens":4}}}\n\n',
+    "data: [DONE]\n\n",
+  ]);
+  const clients = createStandaloneConnectorClients(openAICompatibleConnector, {
+    id: "ai-stream-usage",
+    settings: { baseUrl: "https://models.example/v1", model: "default-model" },
+    credentials: { apiKey: "secret" },
+    transport,
+  });
+  const output = await clients.chat!.complete(
+    { messages: [{ role: "user", content: "hello" }] },
+    { onEvent() {} },
+  );
+  equal(output.content, "hi");
+  equal(output.finishReason, "stop");
+  deepStrictEqual(output.usage, {
+    inputTokens: 10,
+    outputTokens: 2,
+    totalTokens: 12,
+    cachedInputTokens: 4,
+  });
+  const body = JSON.parse(transport.requests[0]!.body as string);
+  deepStrictEqual(body.stream_options, { include_usage: true });
+});
+
+test("OpenAI-compatible streaming retries without stream_options when a provider rejects it", async () => {
+  const requests: HttpRequest[] = [];
+  let attempts = 0;
+  const transport: HttpTransport = {
+    async send() {
+      throw new Error("buffered not expected");
+    },
+    stream(request) {
+      requests.push(request);
+      attempts += 1;
+      if (attempts === 1) {
+        return Promise.reject(
+          new ConnectorError({
+            kind: "invalid_request",
+            statusCode: 400,
+            message: "unknown parameter: stream_options",
+          }),
+        );
+      }
+      const payload = [
+        'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+        "data: [DONE]\n\n",
+      ].join("");
+      return Promise.resolve(
+        new HttpStreamResponse(
+          200,
+          new Headers({ "content-type": "text/event-stream" }),
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode(payload));
+              controller.close();
+            },
+          }),
+        ),
+      );
+    },
+  };
+  const clients = createStandaloneConnectorClients(openAICompatibleConnector, {
+    id: "ai-stream-no-options",
+    settings: { baseUrl: "https://models.example/v1", model: "default-model" },
+    credentials: { apiKey: "secret" },
+    transport,
+  });
+  const output = await clients.chat!.complete(
+    { messages: [{ role: "user", content: "hello" }] },
+    { onEvent() {} },
+  );
+  equal(output.content, "ok");
+  equal(attempts, 2);
+  equal("stream_options" in JSON.parse(requests[0]!.body as string), true);
+  equal("stream_options" in JSON.parse(requests[1]!.body as string), false);
+});
+
 test("OpenAI-compatible chat exposes a streaming length finish reason", async () => {
   const transport = new StreamingTransport([
     'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n',

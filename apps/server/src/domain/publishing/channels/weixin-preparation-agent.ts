@@ -280,6 +280,7 @@ export class WeixinArticlePreparationAgent {
     const payload = await new ReactAgent(this.options.model).run({
       system: buildSystemPrompt(layout, Boolean(this.options.image)),
       user: JSON.stringify({
+        identity: contentPackage.identity,
         article: {
           title: contentPackage.document.title,
           digest: contentPackage.document.digest,

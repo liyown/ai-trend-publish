@@ -589,9 +589,18 @@ function fitContext(
   if (estimateTokens(JSON.stringify(messages)) + toolTokens <= maxTokens) {
     return structuredClone(messages);
   }
-  const fixed = messages.slice(0, 2);
-  const fixedTokens = estimateTokens(JSON.stringify(fixed)) + 200;
-  const availableTokens = Math.max(256, maxTokens - toolTokens - fixedTokens);
+  const noticeReserveTokens = 220;
+  let fixed = structuredClone(messages.slice(0, 2));
+  const fixedBudget = Math.max(128, maxTokens - toolTokens - noticeReserveTokens);
+  if (estimateTokens(JSON.stringify(fixed)) > fixedBudget) {
+    fixed = shrinkMessageGroup(fixed, fixedBudget);
+  }
+  if (estimateTokens(JSON.stringify(fixed)) > fixedBudget) {
+    // Only when the system prompt itself overflows a tiny context window do we trim it.
+    fixed = shrinkMessageGroup(fixed, fixedBudget, { allowSystem: true });
+  }
+  const fixedTokens = estimateTokens(JSON.stringify(fixed));
+  const availableTokens = Math.max(256, maxTokens - toolTokens - fixedTokens - noticeReserveTokens);
   const groups: ChatMessage[][] = [];
   for (const message of messages.slice(2)) {
     if (message.role === "assistant" || !groups.length) groups.push([message]);
@@ -613,18 +622,35 @@ function fitContext(
       const shrunk = shrinkMessageGroup(group, availableTokens);
       selected.unshift(shrunk);
       selectedStart = index;
+      usedTokens += estimateTokens(JSON.stringify(shrunk));
     }
     break;
   }
   const omittedGroups = groups.slice(0, selectedStart);
-  return [
-    ...structuredClone(fixed),
-    {
-      role: "user",
-      content: omittedContextNotice(omittedGroups),
-    },
+  const remainingForNotice = Math.max(80, maxTokens - toolTokens - fixedTokens - usedTokens - 20);
+  const notice = fitNotice(omittedContextNotice(omittedGroups), remainingForNotice);
+  const combined: ChatMessage[] = [
+    ...fixed,
+    { role: "user", content: notice },
     ...structuredClone(selected.flat()),
   ];
+  if (estimateTokens(JSON.stringify(combined)) + toolTokens > maxTokens) {
+    return shrinkMessageGroup(combined, Math.max(128, maxTokens - toolTokens), {
+      allowSystem: true,
+    });
+  }
+  return combined;
+}
+
+function fitNotice(text: string, maxTokens: number): string {
+  if (estimateTokens(text) <= maxTokens) return text;
+  let current = text;
+  for (let iteration = 0; iteration < 8 && estimateTokens(current) > maxTokens; iteration += 1) {
+    if (current.length <= 80) break;
+    const keep = Math.max(60, Math.floor(current.length * 0.7));
+    current = `${current.slice(0, keep)}…`;
+  }
+  return current;
 }
 
 /**
@@ -660,10 +686,34 @@ function omittedContextNotice(omittedGroups: ChatMessage[][]): string {
 function limitObservationValue(value: JsonValue, maxChars: number): JsonValue {
   const root = structuredClone(value);
   if (JSON.stringify(root).length <= maxChars) return root;
-  for (let iteration = 0; iteration < 12; iteration += 1) {
+  if (typeof root === "string") {
+    return truncateText(root, Math.max(60, maxChars));
+  }
+  shrinkLongestObservationStrings(root, maxChars);
+  if (JSON.stringify(root).length <= maxChars) return root;
+  trimObservationArrays(root, maxChars);
+  if (JSON.stringify(root).length <= maxChars) return root;
+  const serialized = JSON.stringify(root) ?? "";
+  const wrapper: JsonObject = {
+    truncated: true,
+    originalChars: serialized.length,
+    preview: "",
+  };
+  const overhead = JSON.stringify(wrapper).length;
+  let previewBudget = Math.max(0, maxChars - overhead - 10);
+  wrapper.preview = serialized.slice(0, previewBudget);
+  while (JSON.stringify(wrapper).length > maxChars && previewBudget > 0) {
+    previewBudget = Math.floor(previewBudget * 0.8);
+    wrapper.preview = serialized.slice(0, previewBudget);
+  }
+  return wrapper;
+}
+
+function shrinkLongestObservationStrings(root: JsonValue, maxChars: number): void {
+  for (let iteration = 0; iteration < 24; iteration += 1) {
     const serialized = JSON.stringify(root);
     if (serialized.length <= maxChars) break;
-    const slots = stringSlots(root).filter((slot) => slot.value.length >= 120);
+    const slots = stringSlots(root).filter((slot) => slot.value.length >= 60);
     if (!slots.length) break;
     slots.sort((left, right) => right.value.length - left.value.length);
     const largest = slots[0]!;
@@ -678,18 +728,60 @@ function limitObservationValue(value: JsonValue, maxChars: number): JsonValue {
       }`,
     );
   }
-  return root;
+}
+
+function trimObservationArrays(root: JsonValue, maxChars: number): void {
+  for (let iteration = 0; iteration < 40; iteration += 1) {
+    if (JSON.stringify(root).length <= maxChars) break;
+    const arrays = collectArrays(root)
+      .filter((entry) => entry.array.length > 1 && entry.size > 80)
+      .sort((left, right) => right.size - left.size);
+    const largest = arrays[0];
+    if (!largest) break;
+    const keep = Math.max(0, Math.floor(largest.array.length * 0.7));
+    const removed = largest.array.length - keep;
+    const nextItems = largest.array.slice(0, keep);
+    nextItems.push("…[已省略 " + removed + " 项]");
+    largest.array.splice(0, largest.array.length, ...nextItems);
+  }
+}
+
+function collectArrays(value: JsonValue): Array<{ array: JsonValue[]; size: number }> {
+  const arrays: Array<{ array: JsonValue[]; size: number }> = [];
+  const visit = (current: JsonValue): void => {
+    if (Array.isArray(current)) {
+      arrays.push({ array: current, size: JSON.stringify(current).length });
+      for (const item of current) visit(item);
+      return;
+    }
+    if (current && typeof current === "object") {
+      for (const item of Object.values(current as JsonObject)) visit(item);
+    }
+  };
+  visit(value);
+  return arrays;
+}
+
+function truncateText(value: string, keep: number): string {
+  if (value.length <= keep) return value;
+  const marker = `…[已截断，原长 ${value.length} 字符；请缩小参数或分段读取]…`;
+  const target = Math.max(marker.length + 20, keep - marker.length);
+  const head = Math.floor(target * 0.65);
+  const tail = Math.max(0, target - head);
+  return `${value.slice(0, head)}${marker}${tail ? value.slice(-tail) : ""}`;
 }
 
 function stringSlots(value: JsonValue): Array<{ value: string; set(next: string): void }> {
   const slots: Array<{ value: string; set(next: string): void }> = [];
   const visit = (current: JsonValue, assign: (next: JsonValue) => void): void => {
     if (typeof current === "string") {
+      let stored = current;
       slots.push({
         get value() {
-          return current as string;
+          return stored;
         },
         set(next: string) {
+          stored = next;
           assign(next);
         },
       });
@@ -716,29 +808,54 @@ function stringSlots(value: JsonValue): Array<{ value: string; set(next: string)
   return slots;
 }
 
-function shrinkMessageGroup(group: ChatMessage[], maxTokens: number): ChatMessage[] {
+function shrinkMessageGroup(
+  group: ChatMessage[],
+  maxTokens: number,
+  options: { allowSystem?: boolean } = {},
+): ChatMessage[] {
   const cloned = structuredClone(group);
-  for (let iteration = 0; iteration < 8; iteration += 1) {
+  for (let iteration = 0; iteration < 32; iteration += 1) {
     const tokens = estimateTokens(JSON.stringify(cloned));
     if (tokens <= maxTokens) break;
-    let longest: ChatMessage | undefined;
+    const fields: Array<{ length: number; shrink(ratio: number): void }> = [];
     for (const message of cloned) {
-      if (message.role === "system") continue;
-      if (
-        typeof message.content === "string" &&
-        (!longest || message.content.length > (longest.content?.length ?? 0))
-      ) {
-        longest = message;
+      if (message.role === "system" && !options.allowSystem) continue;
+      if (typeof message.content === "string" && message.content.length >= 60) {
+        fields.push({
+          length: message.content.length,
+          shrink(ratio) {
+            const original = message.content as string;
+            const keep = Math.max(50, Math.floor(original.length * ratio));
+            const head = Math.floor(keep * 0.6);
+            const tail = Math.max(0, keep - head);
+            message.content = `${original.slice(0, head)}\n…[已截断，共 ${original.length} 字符]…\n${
+              tail ? original.slice(-tail) : ""
+            }`;
+          },
+        });
+      }
+      if (message.role === "assistant") {
+        for (const call of message.toolCalls ?? []) {
+          if (call.arguments.length < 60) continue;
+          fields.push({
+            length: call.arguments.length,
+            shrink(ratio) {
+              const original = call.arguments;
+              const keep = Math.max(50, Math.floor(original.length * ratio));
+              const head = Math.floor(keep * 0.6);
+              const tail = Math.max(0, keep - head);
+              call.arguments = `${original.slice(0, head)}…[已截断，共 ${original.length} 字符]…${
+                tail ? original.slice(-tail) : ""
+              }`;
+            },
+          });
+        }
       }
     }
-    if (!longest || typeof longest.content !== "string" || longest.content.length < 120) break;
-    const ratio = Math.max(0.08, Math.min(0.8, maxTokens / Math.max(1, tokens)));
-    const keep = Math.max(100, Math.floor(longest.content.length * ratio));
-    const head = Math.floor(keep * 0.6);
-    const tail = Math.max(0, keep - head);
-    longest.content = `${longest.content.slice(0, head)}\n…[已截断，共 ${longest.content.length} 字符]…\n${
-      tail ? longest.content.slice(-tail) : ""
-    }`;
+    if (!fields.length) break;
+    fields.sort((left, right) => right.length - left.length);
+    const ratio = Math.max(0.08, Math.min(0.75, maxTokens / Math.max(1, tokens)));
+    fields[0]!.shrink(ratio);
   }
   return cloned;
 }

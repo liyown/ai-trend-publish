@@ -211,3 +211,84 @@ test("content plan resolver disables search_web tooling and prompt guidance when
   expect(systemPrompt).not.toContain("search_web");
   expect(systemPrompt).toContain("Agent");
 });
+
+test("content plan resolver uses recommendedMaxTurns only when the plan has no turn budget", async () => {
+  const workspace = new MemoryWorkspaceRepository();
+  const basePlan = createWorkspaceEntity<Omit<ContentPlan, "revision" | "createdAt" | "updatedAt">>(
+    {
+      id: "plan-turns",
+      name: "轮次预算",
+      enabled: true,
+      identityId: "identity-1",
+      knowledgeBaseIds: [],
+      sourceIds: [],
+      sourceTags: [],
+      connections: { chat: "chat-main" },
+      agent: {
+        modelConnectionId: "chat-main",
+        strategyId: "daily-brief",
+        toolConnectionIds: [],
+      },
+      publishing: { destinations: [] },
+    },
+  );
+  const input = {
+    identity: {
+      id: "identity-1",
+      name: "技术作者",
+      positioning: "工程解释",
+      audience: "开发者",
+      tone: "清晰",
+      revision: 1,
+    },
+    requestedTopic: "Agent",
+    requestedAt: "2026-12-30T00:00:00.000Z",
+    materials: [],
+  };
+  const run = async (plan: ContentPlan, recommendedMaxTurns: number | undefined) => {
+    let calls = 0;
+    const chat: ChatClient = {
+      ...(recommendedMaxTurns === undefined ? {} : { capabilities: { recommendedMaxTurns } }),
+      async complete() {
+        calls += 1;
+        return { content: "still thinking" };
+      },
+    };
+    const connectors = {
+      async get(id: string, capability: { key: string }) {
+        if (id === "chat-main" && capability.key === "chat") return chat;
+        throw new Error(`unexpected connector ${id}/${capability.key}`);
+      },
+    } as unknown as ConnectorClientResolver;
+    const connectionManager = {
+      async listByCapability() {
+        return [];
+      },
+      async list() {
+        return [];
+      },
+    } as unknown as ConnectorManager;
+    const resolver = new WorkspaceContentPlanResolver({
+      workspace,
+      connectors,
+      connectionManager,
+    });
+    const prepared = await resolver.resolve(plan);
+    await expect(
+      prepared.agent.produce(input, new TaskRunner(new MemoryTaskStore()).forJob("resolver-turns")),
+    ).rejects.toThrow(/最后一轮/);
+    return calls;
+  };
+
+  expect(await run(basePlan, 2)).toBe(2);
+  expect(
+    await run(
+      {
+        ...basePlan,
+        agent: { ...basePlan.agent!, budget: { maxTurns: 3 } },
+      },
+      5,
+    ),
+  ).toBe(3);
+  expect(await run(basePlan, undefined)).toBe(24);
+});

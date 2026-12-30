@@ -63,6 +63,13 @@ export class WorkspaceContentPlanResolver implements ContentPlanResolver {
       annotateCandidates,
     });
 
+    const recommendedMaxTurns = chat.capabilities?.recommendedMaxTurns;
+    const maxTurns =
+      plan.agent?.budget?.maxTurns ??
+      (typeof recommendedMaxTurns === "number" ? recommendedMaxTurns : undefined);
+    const budget =
+      maxTurns === undefined ? plan.agent?.budget : { ...plan.agent?.budget, maxTurns };
+
     return {
       id: plan.id,
       revision: plan.revision,
@@ -77,7 +84,7 @@ export class WorkspaceContentPlanResolver implements ContentPlanResolver {
         ].join("；"),
         titleRange: strategy.definition.titleRange,
         tools,
-        budget: plan.agent?.budget,
+        budget,
       }),
     };
   }

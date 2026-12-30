@@ -71,6 +71,7 @@ import {
   ChatbotProfileRegistry,
   createWeixinTemplateChatbotProfile,
 } from "#chatbot";
+import { defaultMetrics, METRIC_NAMES, type MetricsRegistry } from "#shared/observability";
 
 export interface ApplicationRuntime {
   workspace: WorkspaceRepository;
@@ -94,6 +95,7 @@ export interface ApplicationRuntime {
   sourceSignals: SourceSignalStore;
   researchRouter: ResearchRouter;
   sourceGatherer: SourceGatherer;
+  metrics: MetricsRegistry;
   close?: () => void;
 }
 
@@ -118,19 +120,20 @@ export async function createLocalApplicationRuntime(
   const registry = createBuiltInConnectorRegistry();
   const events = new RuntimeEventHub();
   const cancellations = new JobCancellationRegistry();
+  const metrics = defaultMetrics;
   let runsRef: RunManager | undefined;
   const jobs = new EventedJobStore(storedJobs, events, {
     onJobChanged: async (job) => {
       await runsRef?.onJobChanged(job);
     },
   });
-  const runs = new RunManager(runStore, jobs, events);
+  const runs = new RunManager(runStore, jobs, events, undefined, metrics);
   runsRef = runs;
   const connectors = new ConnectorClientResolver({
     registry,
     connections,
     credentials,
-    observer: connectorEventObserver(events),
+    observer: connectorEventObserver(events, metrics),
   });
   const connectionManager = new ConnectorManager(connectors, registry, connections, credentials);
   const chatbots = new ChatbotApplication(
@@ -373,6 +376,7 @@ export async function createLocalApplicationRuntime(
     sourceSignals,
     researchRouter,
     sourceGatherer,
+    metrics,
     close() {
       scheduler.stop();
       database.close();
@@ -392,7 +396,10 @@ export async function createLocalApplicationRuntime(
   return runtime;
 }
 
-export function connectorEventObserver(events: RuntimeEventSource) {
+export function connectorEventObserver(
+  events: RuntimeEventSource,
+  metrics: MetricsRegistry = defaultMetrics,
+) {
   return {
     onOperationStart(
       event: Parameters<
@@ -409,6 +416,20 @@ export function connectorEventObserver(events: RuntimeEventSource) {
     onOperationEnd(
       event: Parameters<NonNullable<import("#connectors").ConnectorObserver["onOperationEnd"]>>[0],
     ) {
+      const connector = event.connectorId;
+      const capability = event.operation.capability;
+      metrics.increment(METRIC_NAMES.ConnectorRequests, {
+        connector,
+        capability,
+        outcome: event.success ? "success" : "failure",
+      });
+      metrics.observe(METRIC_NAMES.ConnectorDuration, event.durationMs, { connector });
+      if (!event.success) {
+        metrics.increment(METRIC_NAMES.ConnectorFailures, {
+          connector,
+          kind: event.errorKind ?? "unknown",
+        });
+      }
       events.publish({
         type: "connector.operation.completed",
         jobId: event.traceId,

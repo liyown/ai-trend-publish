@@ -650,6 +650,9 @@ async function validateContentPlan(
   if (!modelCapabilities.includes("chat")) {
     throw new HttpError(`连接 ${modelConnection.name} 不支持 chat 能力`, 400);
   }
+  if (modelConnection.settings.nativeToolCalling === false) {
+    throw new HttpError("该模型连接未启用原生 Tool Calling，不能用于内容 Agent", 400);
+  }
   if (body.agent && !modelCapabilities.includes("tool-calling")) {
     throw new HttpError(`连接 ${modelConnection.name} 不支持原生 Tool Calling`, 400);
   }

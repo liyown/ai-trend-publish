@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 import type { ChatClient } from "#connectors";
 import { MemoryTaskStore, TaskRunner } from "#runtime";
-import { ContentReactAgent } from "./react-content-agent.ts";
+import { ContentReactAgent, locateQuoteCandidates } from "./react-content-agent.ts";
+import type { MaterialSnapshot } from "./domain.ts";
 
 test("shared ReAct researches and submits channel-neutral MasterContent", async () => {
   let terminalSchema = "";
@@ -1532,4 +1533,74 @@ test("read_material_content reads content or transcript and falls back when cont
     type: "text",
     excerpt: "正文内容ABC",
   });
+});
+
+function quoteMaterial(content: string, transcript?: string): MaterialSnapshot {
+  return {
+    id: "material-quote",
+    mediaType: "webpage",
+    title: "检索测试",
+    content,
+    ...(transcript ? { transcript } : {}),
+    retrievedAt: "2026-08-04T00:00:00.000Z",
+    contentHash: "hash-quote",
+  };
+}
+
+test("locateQuoteCandidates finds the relevant sentence in a long document with exact offsets", () => {
+  const irrelevant = Array.from(
+    { length: 80 },
+    (_, index) =>
+      `第${index + 1}段内容讨论的是完全不同的主题，例如城市交通、园林设计与海洋生态观察。`,
+  ).join("\n");
+  const target = "在新能源汽车的电池回收体系中，梯次利用可以显著降低储能系统的全生命周期成本。";
+  const content = `${irrelevant}\n${target}\n${irrelevant}`;
+  const candidates = locateQuoteCandidates(quoteMaterial(content), "梯次利用 全生命周期成本");
+  expect(candidates[0]?.excerpt).toBe(target);
+  expect(candidates[0]?.source).toBe("content");
+  expect(content.slice(candidates[0]!.start, candidates[0]!.end)).toBe(target);
+});
+
+test("locateQuoteCandidates favors repeated query terms and length-normalizes long segments", () => {
+  // Query terms appear as separate bigrams (not the contiguous phrase "向量检索"), so BM25
+  // scoring — not the exact-substring shortcut — decides the ranking.
+  const repeated = "全文检索与全文检索结合，让语义向量上的全文检索可以提升召回率。";
+  const focused = "全文检索需要语义向量来提升结果相关性。";
+  const diluted = `全文检索${"以及多种无关的说明文字和额外背景描述".repeat(8)}，语义向量。`;
+  const content = `${repeated}\n${focused}\n${diluted}`;
+  const candidates = locateQuoteCandidates(quoteMaterial(content), "向量检索");
+  expect(candidates[0]?.excerpt).toBe(repeated);
+  expect(candidates.some((candidate) => candidate.excerpt === focused)).toBe(true);
+  expect(candidates.some((candidate) => candidate.excerpt === diluted)).toBe(false);
+  for (const candidate of candidates) {
+    expect(content.slice(candidate.start, candidate.end)).toBe(candidate.excerpt);
+  }
+});
+
+test("locateQuoteCandidates matches short CJK keywords in long sentences", () => {
+  const sentence =
+    "日常护理里，很多人只关注擦得干不干净，却忽略了过度摩擦带来的刺激，其实温水轻柔清洁配合及时擦干，往往比反复用力擦拭更能维持局部皮肤的舒适状态，长期坚持对保持清爽和整体效果也有帮助。";
+  const candidates = locateQuoteCandidates(quoteMaterial(sentence), "清洁效果");
+  expect(candidates[0]?.excerpt).toBe(sentence);
+  expect(candidates[0]?.start).toBe(0);
+  expect(candidates[0]?.end).toBe(sentence.length);
+});
+
+test("locateQuoteCandidates keeps exact substring matching across transcript offsets", () => {
+  const content = "无关内容：本文讲的是园艺修剪技巧与季节安排。";
+  const transcript = "大家好，今天我们讨论如何通过缓存分层降低尾延迟。";
+  const candidates = locateQuoteCandidates(
+    quoteMaterial(content, transcript),
+    "缓存分层降低尾延迟",
+  );
+  expect(candidates[0]?.source).toBe("transcript");
+  expect(candidates[0]?.excerpt).toBe(transcript);
+  expect(transcript.slice(candidates[0]!.start, candidates[0]!.end)).toBe(candidates[0]!.excerpt);
+});
+
+test("locateQuoteCandidates avoids false positives for unrelated queries", () => {
+  const content = "今天天气晴朗，适合户外散步。\n傍晚可以去公园看看夕阳。";
+  expect(locateQuoteCandidates(quoteMaterial(content), "清洁效果")).toEqual([]);
+  expect(locateQuoteCandidates(quoteMaterial(content), "quantum entanglement")).toEqual([]);
+  expect(locateQuoteCandidates(quoteMaterial(content), "清")).toEqual([]);
 });

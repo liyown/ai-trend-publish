@@ -35,6 +35,21 @@ export function configPath(): string {
   return path.join(stateDir(), "config.json");
 }
 
+/** Default SQLite state database path inside the CLI state directory. */
+export function sqlitePath(): string {
+  return path.join(stateDir(), "trendpublish.sqlite3");
+}
+
+/** Default local object storage directory inside the CLI state directory. */
+export function objectsPath(): string {
+  return path.join(stateDir(), "objects");
+}
+
+/** Default directory for `trendpublish backup` output. */
+export function backupsDir(): string {
+  return path.join(stateDir(), "backups");
+}
+
 export function readConfig(): CliConfig | null {
   const file = configPath();
   if (!existsSync(file)) return null;
@@ -57,7 +72,7 @@ export function initConfig(): CliConfig {
   if (existing) return existing;
   const dir = stateDir();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  mkdirSync(path.join(dir, "objects"), { recursive: true, mode: 0o700 });
+  mkdirSync(objectsPath(), { recursive: true, mode: 0o700 });
   try {
     chmodSync(dir, 0o700);
   } catch {
@@ -150,15 +165,14 @@ function quarantineCorruptConfig(file: string): string | null {
 
 /** Loads CLI config into process.env so the existing env-based app config picks it up. */
 export function applyConfigToEnv(config: CliConfig): void {
-  const dir = stateDir();
   process.env.TRENDPUBLISH_API_KEY = config.apiKey;
   process.env.TRENDPUBLISH_PORT = String(config.port);
   process.env.TRENDPUBLISH_HOST ||= "127.0.0.1";
-  process.env.TRENDPUBLISH_SQLITE_PATH = path.join(dir, "trendpublish.sqlite3");
+  process.env.TRENDPUBLISH_SQLITE_PATH = sqlitePath();
   // Object storage defaults to the state-dir local bucket, but an explicit env/.env choice
   // (e.g. TRENDPUBLISH_OBJECT_STORAGE=s3 with S3_* settings) must be able to win.
   process.env.TRENDPUBLISH_OBJECT_STORAGE ||= "local";
-  process.env.TRENDPUBLISH_OBJECT_STORAGE_PATH ||= path.join(dir, "objects");
+  process.env.TRENDPUBLISH_OBJECT_STORAGE_PATH ||= objectsPath();
 }
 
 /** Optional user-managed env file for foreground `trendpublish start` (proxy/OTel/S3/etc.). */

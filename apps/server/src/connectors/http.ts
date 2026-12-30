@@ -11,7 +11,13 @@ import type {
   JsonValue,
   RequestOverrides,
 } from "./types.ts";
-import { assertPublicHttpUrlWithDns, isPublicHttpUrl, type HostLookup } from "./url-policy.ts";
+import {
+  createPinnedLookup,
+  isPublicHttpUrl,
+  resolvePublicHttpUrl,
+  type HostLookup,
+  type ResolvedPublicHttpUrl,
+} from "./url-policy.ts";
 import { redactUrlPathSecrets } from "../shared/utils/security/redact.ts";
 
 /** Default buffered response limit for source, PDF and audio fetch operations. */
@@ -212,8 +218,17 @@ interface HttpStreamSemanticOutcome {
 
 type HttpFetcher = (input: string, init?: RequestInit) => Promise<Response>;
 
+type ReleaseFetcher = () => Promise<void>;
+
+const noopRelease: ReleaseFetcher = async () => {};
+
+interface FetchResult {
+  response: Response;
+  release: ReleaseFetcher;
+}
+
 export class FetchHttpTransport implements HttpTransport {
-  private defaultFetcher?: Promise<HttpFetcher>;
+  private defaultFetcher?: Promise<EnvironmentAwareFetcher>;
 
   constructor(
     private readonly fetcher?: HttpFetcher,
@@ -223,51 +238,59 @@ export class FetchHttpTransport implements HttpTransport {
     private readonly publicUrlLookup?: HostLookup,
   ) {}
 
-  private resolveFetcher(): Promise<HttpFetcher> {
-    if (this.fetcher) return Promise.resolve(this.fetcher);
+  private resolveFetcher(): Promise<EnvironmentAwareFetcher> {
     return (this.defaultFetcher ??= createEnvironmentAwareFetcher());
   }
 
   async send(request: HttpRequest, context: TransportContext): Promise<HttpResponse> {
-    const response = await this.fetch(request, {
+    const { response, release } = await this.fetch(request, {
       signal: this.withTimeout(context.signal),
       traceId: context.traceId,
     });
 
-    const result = new HttpResponse(
-      response.status,
-      response.headers,
-      await readBoundedResponseBytes(response, context.maxResponseBytes),
-      response.statusText,
-    );
-    if (!result.ok) {
-      const detail = redactHttpDetail(result.text().trim()).slice(0, 4_000);
-      const requestId = responseRequestId(result.headers);
-      const statusLabel = [result.status, result.statusText].filter(Boolean).join(" ");
-      const error = connectorErrorFromStatus(
-        result.status,
-        [
-          `外部服务返回 HTTP ${statusLabel}`,
-          `请求：${(request.method ?? "GET").toUpperCase()} ${safeRequestUrl(request.url)}`,
-          ...(requestId ? [`请求 ID：${requestId}`] : []),
-          ...(detail ? [`响应：${detail}`] : []),
-        ].join("\n"),
+    try {
+      const result = new HttpResponse(
+        response.status,
+        response.headers,
+        await readBoundedResponseBytes(response, context.maxResponseBytes),
+        response.statusText,
       );
-      throw error.withContext({ requestId });
+      if (!result.ok) {
+        const detail = redactHttpDetail(result.text().trim()).slice(0, 4_000);
+        const requestId = responseRequestId(result.headers);
+        const statusLabel = [result.status, result.statusText].filter(Boolean).join(" ");
+        const error = connectorErrorFromStatus(
+          result.status,
+          [
+            `外部服务返回 HTTP ${statusLabel}`,
+            `请求：${(request.method ?? "GET").toUpperCase()} ${safeRequestUrl(request.url)}`,
+            ...(requestId ? [`请求 ID：${requestId}`] : []),
+            ...(detail ? [`响应：${detail}`] : []),
+          ].join("\n"),
+        );
+        throw error.withContext({ requestId });
+      }
+      return result;
+    } finally {
+      await release();
     }
-    return result;
   }
 
   async stream(request: HttpRequest, context: TransportContext): Promise<HttpStreamResponse> {
-    const response = await this.fetch(request, context);
+    const { response, release } = await this.fetch(request, context);
     if (!response.ok) {
-      const bytes = await readBoundedResponseBytes(response, 1 * 1024 * 1024);
-      throw httpStatusError(
-        request,
-        new HttpResponse(response.status, response.headers, bytes, response.statusText),
-      );
+      try {
+        const bytes = await readBoundedResponseBytes(response, 1 * 1024 * 1024);
+        throw httpStatusError(
+          request,
+          new HttpResponse(response.status, response.headers, bytes, response.statusText),
+        );
+      } finally {
+        await release();
+      }
     }
     if (!response.body) {
+      await release();
       throw new ConnectorError({
         kind: "invalid_response",
         message: "外部服务没有返回可读取的响应流",
@@ -276,12 +299,12 @@ export class FetchHttpTransport implements HttpTransport {
     return new HttpStreamResponse(
       response.status,
       response.headers,
-      response.body,
+      release === noopRelease ? response.body : releaseBodyOnClose(response.body, release),
       response.statusText,
     );
   }
 
-  private async fetch(request: HttpRequest, context: TransportContext): Promise<Response> {
+  private async fetch(request: HttpRequest, context: TransportContext): Promise<FetchResult> {
     const enforcePublicRedirects = isPublicHttpUrl(request.url);
     const maxRedirects = 5;
     let currentUrl = request.url;
@@ -290,27 +313,44 @@ export class FetchHttpTransport implements HttpTransport {
     let body = request.body;
 
     try {
-      const fetcher = await this.resolveFetcher();
+      const injectedFetcher = this.fetcher;
+      const outbound = injectedFetcher ? undefined : await this.resolveFetcher();
+      const fetcher = injectedFetcher ?? outbound!.fetch;
+      // Direct (non-proxy) default fetches pin public hosts to the validated DNS answers so a
+      // second lookup cannot rebind the socket to a private address. Proxy or injected fetchers
+      // still resolve and validate every hop, and the proxy path performs its own connection.
+      const usePinnedDirect = !injectedFetcher && outbound?.kind === "direct";
+      let target: ResolvedPublicHttpUrl | undefined;
       // Literal-private hosts stay allowed for explicitly configured local connectors, but any
       // public-looking URL must also resolve only to public addresses (blocks DNS rebinding and
       // nip.io-style metadata access) on the initial request and every redirect hop.
       if (enforcePublicRedirects) {
-        await assertPublicHttpUrlWithDns(currentUrl, this.publicUrlLookup);
+        target = await resolvePublicHttpUrl(currentUrl, this.publicUrlLookup);
       }
       for (let hop = 0; hop <= maxRedirects; hop += 1) {
-        const response = await fetcher(currentUrl, {
+        const init: RequestInit = {
           method,
           headers,
           body,
           signal: context.signal,
           ...(enforcePublicRedirects ? { redirect: "manual" as const } : {}),
-        });
+        };
+        let response: Response;
+        let release: ReleaseFetcher = noopRelease;
+        if (usePinnedDirect && target) {
+          const fetched = await fetchValidatedPublicUrl(target, init);
+          response = fetched.response;
+          release = fetched.release;
+        } else {
+          response = await fetcher(currentUrl, init);
+        }
         if (!enforcePublicRedirects || response.status < 300 || response.status >= 400) {
-          return response;
+          return { response, release };
         }
         const location = response.headers.get("location");
-        if (!location) return response;
+        if (!location) return { response, release };
         await response.body?.cancel().catch(() => undefined);
+        await release();
         if (hop === maxRedirects) {
           throw new ConnectorError({
             kind: "invalid_response",
@@ -318,7 +358,7 @@ export class FetchHttpTransport implements HttpTransport {
           });
         }
         const nextUrl = new URL(location, currentUrl).toString();
-        await assertPublicHttpUrlWithDns(nextUrl, this.publicUrlLookup);
+        const nextTarget = await resolvePublicHttpUrl(nextUrl, this.publicUrlLookup);
         if (new URL(nextUrl).origin !== new URL(currentUrl).origin && headers) {
           const nextHeaders = { ...headers };
           for (const key of Object.keys(nextHeaders)) {
@@ -336,6 +376,7 @@ export class FetchHttpTransport implements HttpTransport {
           body = undefined;
         }
         currentUrl = nextUrl;
+        target = nextTarget;
       }
       throw new ConnectorError({
         kind: "invalid_response",
@@ -369,6 +410,45 @@ export class FetchHttpTransport implements HttpTransport {
   }
 }
 
+function releaseBodyOnClose(
+  body: ReadableStream<Uint8Array>,
+  release: ReleaseFetcher,
+): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  let released = false;
+  const releaseOnce = async () => {
+    if (released) return;
+    released = true;
+    await release().catch(() => undefined);
+  };
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        try {
+          const chunk = await reader.read();
+          if (chunk.done) {
+            await releaseOnce();
+            controller.close();
+            return;
+          }
+          controller.enqueue(chunk.value);
+        } catch (error) {
+          await releaseOnce();
+          controller.error(error);
+        }
+      },
+      async cancel(reason) {
+        try {
+          await reader.cancel(reason);
+        } finally {
+          await releaseOnce();
+        }
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
 const undiciModuleName = "undici";
 
 interface UndiciProxyModule {
@@ -394,7 +474,23 @@ interface UndiciProxyModule {
   }>;
 }
 
-let sharedEnvironmentAwareFetcher: Promise<HttpFetcher> | undefined;
+interface UndiciAgent {
+  close(): Promise<void>;
+  destroy(): Promise<void>;
+}
+
+interface UndiciModule extends UndiciProxyModule {
+  Agent: new (options?: { connect?: { lookup?: unknown } }) => UndiciAgent;
+}
+
+interface EnvironmentAwareFetcher {
+  kind: "proxy" | "direct";
+  fetch: HttpFetcher;
+}
+
+let sharedEnvironmentAwareFetcher:
+  | { key: string; promise: Promise<EnvironmentAwareFetcher> }
+  | undefined;
 
 /**
  * When the deployment sits behind an outbound HTTP proxy (common for China-hosted servers reaching
@@ -402,21 +498,98 @@ let sharedEnvironmentAwareFetcher: Promise<HttpFetcher> | undefined;
  * was started with NODE_USE_ENV_PROXY. Resolve standard proxy env vars explicitly so every
  * connector (buffered and streaming) routes through the configured proxy.
  */
-function createEnvironmentAwareFetcher(): Promise<HttpFetcher> {
-  return (sharedEnvironmentAwareFetcher ??= buildEnvironmentAwareFetcher());
+function createEnvironmentAwareFetcher(): Promise<EnvironmentAwareFetcher> {
+  const proxy = resolveProxyEnvironment();
+  const key = JSON.stringify(proxy);
+  if (sharedEnvironmentAwareFetcher?.key !== key) {
+    sharedEnvironmentAwareFetcher = { key, promise: buildEnvironmentAwareFetcher(proxy) };
+  }
+  return sharedEnvironmentAwareFetcher.promise;
 }
 
-async function buildEnvironmentAwareFetcher(): Promise<HttpFetcher> {
-  const proxy = resolveProxyEnvironment();
-  if (!proxy) return (input, init) => fetch(input, init);
+async function buildEnvironmentAwareFetcher(
+  proxy: ProxyEnvironmentOptions | null,
+): Promise<EnvironmentAwareFetcher> {
+  if (!proxy) return { kind: "direct", fetch: (input, init) => fetch(input, init) };
   try {
     const module = (await import(undiciModuleName)) as unknown as UndiciProxyModule;
     const dispatcher = new module.EnvHttpProxyAgent(proxy);
-    return (input, init) =>
-      module.fetch(input, { ...init, dispatcher }) as unknown as Promise<Response>;
+    return {
+      kind: "proxy",
+      fetch: (input, init) =>
+        module.fetch(input, { ...init, dispatcher }) as unknown as Promise<Response>,
+    };
   } catch {
-    return (input, init) => fetch(input, init);
+    return { kind: "direct", fetch: (input, init) => fetch(input, init) };
   }
+}
+
+export interface PublicFetchResult {
+  response: Response;
+  /** Releases the request-scoped pinned dispatcher. Call after the response body is consumed. */
+  release: ReleaseFetcher;
+}
+
+/**
+ * Executes a request whose URL and DNS answers were already validated by
+ * `resolvePublicHttpUrl`. In proxy mode the proxy fetch is used (still validated); in direct mode
+ * an undici Agent pins the TCP/TLS connection to the validated IPs via a fixed lookup while
+ * keeping the original hostname for Host and SNI.
+ */
+export async function fetchValidatedPublicUrl(
+  target: ResolvedPublicHttpUrl,
+  init: RequestInit = {},
+): Promise<PublicFetchResult> {
+  const outbound = await createEnvironmentAwareFetcher();
+  if (outbound.kind === "proxy") {
+    const response = await outbound.fetch(target.url.toString(), init);
+    return { response, release: noopRelease };
+  }
+  const dispatcher = await createPinnedDispatcher(target.hostname, target.addresses);
+  try {
+    const response = await dispatcher.fetch(target.url.toString(), init);
+    let released = false;
+    const release: ReleaseFetcher = async () => {
+      if (released) return;
+      released = true;
+      await dispatcher.destroy();
+    };
+    return { response, release };
+  } catch (error) {
+    await dispatcher.destroy().catch(() => undefined);
+    throw error;
+  }
+}
+
+interface PinnedDispatcher {
+  fetch(input: string, init?: RequestInit): Promise<Response>;
+  destroy(): Promise<void>;
+}
+
+async function createPinnedDispatcher(
+  hostname: string,
+  addresses: readonly string[],
+): Promise<PinnedDispatcher> {
+  let module: UndiciModule;
+  try {
+    module = (await import(undiciModuleName)) as unknown as UndiciModule;
+  } catch (cause) {
+    throw new ConnectorError({
+      kind: "configuration",
+      message: "当前运行环境不支持固定 DNS 的安全直连请求",
+      cause,
+    });
+  }
+  const dispatcher = new module.Agent({
+    connect: { lookup: createPinnedLookup(hostname, addresses) },
+  });
+  return {
+    fetch: (input, init) =>
+      module.fetch(input, { ...init, dispatcher }) as unknown as Promise<Response>,
+    destroy: async () => {
+      await dispatcher.destroy().catch(() => undefined);
+    },
+  };
 }
 
 /**
@@ -428,8 +601,8 @@ export async function environmentAwareFetch(
   init?: RequestInit,
 ): Promise<Response> {
   if (typeof input !== "string" && !(input instanceof URL)) return await fetch(input, init);
-  const fetcher = await createEnvironmentAwareFetcher();
-  return await fetcher(typeof input === "string" ? input : input.href, init);
+  const outbound = await createEnvironmentAwareFetcher();
+  return await outbound.fetch(typeof input === "string" ? input : input.href, init);
 }
 
 export interface ProxyEnvironmentOptions {

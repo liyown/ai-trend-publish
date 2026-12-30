@@ -262,7 +262,7 @@ function AutomationDialog({
           <FormField
             label="内容方案"
             required
-            helper="内容方案决定 ReAct 策略、身份、知识库、授权工具、模型和发布配置。"
+            helper="内容方案决定内容策略、身份、知识库、授权工具、模型和发布配置。"
           >
             <NativeSelect
               value={form.contentPlanId}

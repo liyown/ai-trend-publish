@@ -63,7 +63,7 @@ export function PlanRunHistoryView({
       <section className="flex min-h-0 flex-col overflow-hidden rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)]">
         <div className="border-b border-[var(--border)] px-4 py-3.5">
           <h2 className="text-sm font-semibold">运行记录</h2>
-          <p className="mt-1 text-xs text-[var(--muted-strong)]">主会话与发布会话统一归档。</p>
+          <p className="mt-1 text-xs text-[var(--muted-strong)]">内容生成与发布记录统一归档。</p>
         </div>
         {runs.length ? (
           <>

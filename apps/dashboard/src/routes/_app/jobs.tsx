@@ -47,7 +47,7 @@ function RunsPage() {
     <PageGrid>
       <EntityList
         title="运行记录"
-        description="每条记录包含一个动态主会话和独立的多渠道发布会话。"
+        description="每条记录包含一个内容生成主流程和独立的多渠道发布流程。"
         compact
         summary={`共 ${data?.total ?? 0} 次运行`}
         empty={!runs.length}

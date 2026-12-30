@@ -49,10 +49,13 @@ permissions:
   packages: write
 
 jobs:
-  docker:
-    name: Build and Push Docker Image
+  prepare:
+    name: Resolve Build Ref and Tags
     if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && (github.event_name != 'workflow_dispatch' || inputs.retag_source == '') }}
     runs-on: ubuntu-latest
+    outputs:
+      ref: ${{ steps.resolve.outputs.ref }}
+      tags: ${{ steps.resolve.outputs.tags_flat }}
 
     steps:
       - name: Resolve build ref & tags
@@ -119,16 +122,30 @@ jobs:
             printf '%s\n' "${full_tags[@]}"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
+          echo "tags_flat=${full_tags[*]}" >> "$GITHUB_OUTPUT"
           echo "Resolved ref=${ref}"
           printf '  tag: %s\n' "${full_tags[@]}"
 
+  build:
+    name: Build ${{ matrix.platform }}
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+            cache_scope: linux-amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            cache_scope: linux-arm64
+
+    steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ steps.resolve.outputs.ref }}
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+          ref: ${{ needs.prepare.outputs.ref }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -147,15 +164,102 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push
+      - name: Build and push platform digest
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.resolve.outputs.tags }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=ghcr.io/liyown/ai-trend-publish,push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.cache_scope }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.cache_scope }}
+
+      - name: Export digest
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/digests"
+          digest="${{ steps.build.outputs.digest }}"
+          if [ -z "$digest" ]; then
+            echo "Build did not produce an image digest" >&2
+            exit 1
+          fi
+          touch "$RUNNER_TEMP/digests/${digest#sha256:}"
+
+      - name: Upload digest artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.cache_scope }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: Merge Multi-Arch Manifests
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Download digests
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: digest-*
+          merge-multiple: true
+
+      - name: Create multi-arch manifests
+        env:
+          TAGS: ${{ needs.prepare.outputs.tags }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          digest_files=(/tmp/digests/*)
+          if [ "${#digest_files[@]}" -lt 2 ]; then
+            echo "Expected a digest for each platform, found ${#digest_files[@]}" >&2
+            exit 1
+          fi
+          sources=()
+          for file in "${digest_files[@]}"; do
+            digest="$(basename "$file")"
+            sources+=("ghcr.io/liyown/ai-trend-publish@sha256:${digest}")
+          done
+          read -r -a all_tags <<< "$TAGS"
+          for img in ghcr.io/liyown/ai-trend-publish docker.io/liuyaowen0925/ai-trend-publish; do
+            args=()
+            selected_tags=()
+            for full_tag in "${all_tags[@]}"; do
+              [ -z "$full_tag" ] && continue
+              if [[ "$full_tag" == "${img}:"* ]]; then
+                args+=(-t "$full_tag")
+                selected_tags+=("$full_tag")
+              fi
+            done
+            if [ "${#selected_tags[@]}" -eq 0 ]; then
+              echo "No tags resolved for ${img}" >&2
+              exit 1
+            fi
+            echo "Applying ${#selected_tags[@]} tag(s) to ${img}"
+            docker buildx imagetools create "${args[@]}" "${sources[@]}"
+            for tag in "${selected_tags[@]}"; do
+              docker buildx imagetools inspect "$tag" | head -n 5
+            done
+          done
 
   retag:
     name: Retag Existing Multi-Arch Docker Image

@@ -1059,25 +1059,106 @@ function parseMaterialSnapshots(value: JsonValue): MaterialSnapshot[] {
   });
 }
 
-function locateQuoteCandidates(
+const QUOTE_BM25_K1 = 1.2;
+const QUOTE_BM25_B = 0.75;
+const QUOTE_MIN_RELEVANCE = 0.08;
+const QUOTE_MAX_CANDIDATES = 5;
+const CJK_RUN_PATTERN =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu;
+const WORD_TOKEN_PATTERN = /[a-z0-9]+(?:[._/-][a-z0-9]+)*/g;
+
+interface QuoteSegment {
+  source: "content" | "transcript";
+  start: number;
+  end: number;
+  excerpt: string;
+  normalized: string;
+  termFrequency: Map<string, number>;
+  length: number;
+}
+
+export function locateQuoteCandidates(
   material: MaterialSnapshot,
   query: string,
 ): Array<{ source: "content" | "transcript"; start: number; end: number; excerpt: string }> {
-  const scored = (["content", "transcript"] as const).flatMap((source) => {
+  const normalizedQuery = normalizeQuoteText(query);
+  const queryTerms = [...quoteTermFrequency(query).keys()];
+  if (!queryTerms.length && normalizedQuery.length < 4) return [];
+
+  const segments: QuoteSegment[] = (["content", "transcript"] as const).flatMap((source) => {
     const text = material[source];
     if (!text) return [];
-    return quoteSegments(text).map((segment) => ({
-      source,
-      ...segment,
-      score: quoteSimilarity(query, segment.excerpt),
-    }));
+    return quoteSegments(text).map((segment) => {
+      const termFrequency = quoteTermFrequency(segment.excerpt);
+      let length = 0;
+      for (const count of termFrequency.values()) length += count;
+      return {
+        source,
+        ...segment,
+        normalized: normalizeQuoteText(segment.excerpt),
+        termFrequency,
+        length,
+      };
+    });
   });
-  const best = Math.max(0, ...scored.map((item) => item.score));
-  if (best < 0.08) return [];
+  if (!segments.length) return [];
+
+  // BM25-like lexical retrieval: query-weighted term saturation with document length
+  // normalization, using IDF across sentence segments. Query terms absent from the whole
+  // material are ignored so CJK bigram noise (e.g. the cross-boundary bigram in "清洁效果")
+  // does not make the normalized score unstable.
+  const queryTermSet = new Set(queryTerms);
+  const documentFrequency = new Map<string, number>();
+  let totalLength = 0;
+  for (const segment of segments) {
+    totalLength += segment.length;
+    for (const term of segment.termFrequency.keys()) {
+      if (!queryTermSet.has(term)) continue;
+      documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
+    }
+  }
+  const averageLength = totalLength / segments.length || 1;
+  const idf = new Map<string, number>();
+  let totalIdf = 0;
+  for (const [term, frequency] of documentFrequency) {
+    const weight = Math.log(1 + (segments.length - frequency + 0.5) / (frequency + 0.5));
+    idf.set(term, weight);
+    totalIdf += weight;
+  }
+
+  const scored = segments.map((segment) => {
+    let score = 0;
+    if (totalIdf > 0) {
+      const normalization =
+        QUOTE_BM25_K1 * (1 - QUOTE_BM25_B + QUOTE_BM25_B * (segment.length / averageLength));
+      let weighted = 0;
+      for (const [term, weight] of idf) {
+        const frequency = segment.termFrequency.get(term) ?? 0;
+        if (!frequency) continue;
+        weighted += weight * (frequency / (frequency + normalization));
+      }
+      score = weighted / totalIdf;
+    }
+    // Exact substring quick path: keeps verbatim quote location deterministic when the model
+    // supplies a phrase (or the whole sentence) verbatim.
+    if (
+      normalizedQuery.length >= 4 &&
+      segment.normalized.length > 0 &&
+      (segment.normalized.includes(normalizedQuery) || normalizedQuery.includes(segment.normalized))
+    ) {
+      score = Math.max(score, 1);
+    }
+    return { ...segment, score };
+  });
+
+  let best = 0;
+  for (const segment of scored) if (segment.score > best) best = segment.score;
+  if (best < QUOTE_MIN_RELEVANCE) return [];
+  const minimum = Math.max(QUOTE_MIN_RELEVANCE, best * 0.55);
   return scored
-    .filter((item) => item.score >= Math.max(0.08, best * 0.55))
+    .filter((segment) => segment.score >= minimum)
     .sort((left, right) => right.score - left.score || left.start - right.start)
-    .slice(0, 5)
+    .slice(0, QUOTE_MAX_CANDIDATES)
     .map(({ source, start, end, excerpt }) => ({ source, start, end, excerpt }));
 }
 
@@ -1095,45 +1176,28 @@ function quoteSegments(text: string): Array<{ start: number; end: number; excerp
   return result;
 }
 
-function quoteSimilarity(query: string, excerpt: string): number {
-  const normalizedQuery = normalizeQuoteText(query);
-  const normalizedExcerpt = normalizeQuoteText(excerpt);
-  if (!normalizedQuery || !normalizedExcerpt) return 0;
-  if (
-    normalizedQuery.length >= 4 &&
-    (normalizedExcerpt.includes(normalizedQuery) || normalizedQuery.includes(normalizedExcerpt))
-  ) {
-    return 1;
+/**
+ * Tokenizes a query or sentence into lexical terms: lowercased ASCII word tokens plus overlapping
+ * character bigrams for CJK runs (which have no whitespace word boundaries). Returns term counts.
+ */
+function quoteTermFrequency(value: string): Map<string, number> {
+  const normalized = value.normalize("NFKC").toLocaleLowerCase();
+  const counts = new Map<string, number>();
+  const add = (term: string) => {
+    counts.set(term, (counts.get(term) ?? 0) + 1);
+  };
+  for (const match of normalized.matchAll(CJK_RUN_PATTERN)) {
+    const run = match[0];
+    if (run.length < 2) continue;
+    for (let index = 0; index < run.length - 1; index += 1) {
+      add(run.slice(index, index + 2));
+    }
   }
-  const leftBigrams = characterBigrams(normalizedQuery);
-  const rightBigrams = characterBigrams(normalizedExcerpt);
-  let bigramScore = 0;
-  let bigramCoverage = 0;
-  if (leftBigrams.size && rightBigrams.size) {
-    let overlap = 0;
-    for (const value of leftBigrams) if (rightBigrams.has(value)) overlap += 1;
-    bigramScore = (2 * overlap) / (leftBigrams.size + rightBigrams.size);
-    // Short CJK keyword queries (for example "清洁效果") are easily diluted by a long
-    // sentence under symmetric Dice scoring; query-side coverage keeps them findable.
-    bigramCoverage = overlap / leftBigrams.size;
+  for (const match of normalized.matchAll(WORD_TOKEN_PATTERN)) {
+    const token = match[0];
+    if (token.length >= 2 || /\d/.test(token)) add(token);
   }
-  const leftTokens = wordTokens(query);
-  const rightTokens = wordTokens(excerpt);
-  let tokenScore = 0;
-  if (leftTokens.size && rightTokens.size) {
-    let overlap = 0;
-    for (const value of leftTokens) if (rightTokens.has(value)) overlap += 1;
-    tokenScore = overlap / leftTokens.size;
-  }
-  return Math.max(bigramScore, bigramCoverage * 0.85, tokenScore * 0.9);
-}
-
-function wordTokens(value: string): Set<string> {
-  const matches = value
-    .normalize("NFKC")
-    .toLocaleLowerCase()
-    .match(/[a-z0-9]+(?:[._/-][a-z0-9]+)*/g);
-  return new Set((matches ?? []).filter((token) => token.length >= 2 || /\d/.test(token)));
+  return counts;
 }
 
 function normalizeQuoteText(value: string): string {
@@ -1141,15 +1205,6 @@ function normalizeQuoteText(value: string): string {
     .normalize("NFKC")
     .toLocaleLowerCase()
     .replace(/[\s\p{P}\p{S}]+/gu, "");
-}
-
-function characterBigrams(value: string): Set<string> {
-  if (value.length < 2) return new Set(value ? [value] : []);
-  const result = new Set<string>();
-  for (let index = 0; index < value.length - 1; index += 1) {
-    result.add(value.slice(index, index + 2));
-  }
-  return result;
 }
 
 function deduplicateMaterials(materials: MaterialSnapshot[]): MaterialSnapshot[] {

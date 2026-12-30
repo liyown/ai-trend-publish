@@ -51,18 +51,16 @@
     "drizzle-orm": "^0.45.4",
     "hono": "catalog:",
     "jose": "^6.2.19",
-    "marked": "^4.2.3",
+    "marked": "^18.4.5",
     "parse5": "^8.0.1",
     "pm2": "^7.1.2",
     "sharp": "^0.35.6",
     "undici": "^7.24.8",
     "unpdf": "^2.2.3",
-    "zod": "catalog:",
-    "zod-to-json-schema": "^3.25.2"
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
-    "@types/marked": "^4.3.2",
     "@types/node": "^24.13.2",
     "drizzle-kit": "^0.31.11"
   }

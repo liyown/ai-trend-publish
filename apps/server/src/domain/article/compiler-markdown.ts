@@ -1,7 +1,5 @@
-import type { marked } from "marked";
+import type { Token, Tokens } from "marked";
 import type { ArticleAssetRequestNode, ArticleBlockNode, ArticleInlineNode } from "./domain.ts";
-
-type Token = marked.Token;
 
 export function blockNodes(
   tokens: Token[],
@@ -40,19 +38,21 @@ export function blockNodes(
           children: blockNodes(token.tokens ?? [], `${id}:quote`),
         });
         break;
-      case "list":
+      case "list": {
+        const list = token as Tokens.List;
         result.push({
           id,
           type: "list",
-          ordered: Boolean(token.ordered),
-          ...(typeof token.start === "number" ? { start: token.start } : {}),
-          items: (token.items ?? []).map((item, itemIndex) => ({
+          ordered: Boolean(list.ordered),
+          ...(typeof list.start === "number" ? { start: list.start } : {}),
+          items: (list.items ?? []).map((item, itemIndex) => ({
             id: `${id}:item:${itemIndex}`,
             ...(typeof item.checked === "boolean" ? { checked: item.checked } : {}),
             children: blockNodes(item.tokens ?? [], `${id}:item:${itemIndex}`),
           })),
         });
         break;
+      }
       case "code":
         result.push({
           id,
@@ -61,14 +61,15 @@ export function blockNodes(
           text: token.text ?? "",
         });
         break;
-      case "table":
+      case "table": {
+        const table = token as Tokens.Table;
         result.push({
           id,
           type: "table",
-          header: (token.header ?? []).map((cell, cellIndex) =>
+          header: (table.header ?? []).map((cell, cellIndex) =>
             inlineNodes(cell.tokens ?? textToken(cell.text), `${id}:header:${cellIndex}`),
           ),
-          rows: (token.rows ?? []).map((row, rowIndex) =>
+          rows: (table.rows ?? []).map((row, rowIndex) =>
             row.map((cell, cellIndex) =>
               inlineNodes(
                 cell.tokens ?? textToken(cell.text),
@@ -76,9 +77,10 @@ export function blockNodes(
               ),
             ),
           ),
-          align: token.align ?? [],
+          align: table.align ?? [],
         });
         break;
+      }
       case "hr":
         result.push({ id, type: "thematic-break" });
         break;

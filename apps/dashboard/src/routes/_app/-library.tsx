@@ -137,7 +137,7 @@ function PublishDialog({
       open
       onOpenChange={onOpenChange}
       title="发布内容包"
-      description="每个账号独立执行渠道 ReAct、上传和发布，失败会留下可恢复记录。"
+      description="每个账号独立执行渠道内容准备、上传和发布，失败会留下可恢复记录。"
       size="medium"
     >
       <div className="grid gap-3">

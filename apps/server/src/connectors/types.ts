@@ -104,6 +104,14 @@ export interface ChatOutput {
 export interface ChatModelCapabilities {
   /** Total context window (input + output tokens) configured or advertised for the model. */
   contextWindowTokens?: number;
+  /** Whether the connection supports native tool/function calling. */
+  toolCalling?: boolean;
+  /** Whether SSE streaming is available/used for this connection. */
+  streaming?: boolean;
+  /** Advisory recommended maximum Agent turns for this model. */
+  recommendedMaxTurns?: number;
+  /** Whether the model is suitable for the multi-turn agent/tool loop. */
+  agentic?: boolean;
 }
 
 export interface ChatClient {

@@ -27,12 +27,21 @@ export class HttpError extends Error {
  * zValidator 的标准失败 hook:把 ZodError 翻译成 dashboard 友好的
  * `{ error, issues }` 信封。所有路由共用,确保校验失败消息一致。
  */
+interface ValidationIssue {
+  path: ReadonlyArray<PropertyKey>;
+  message: string;
+}
+
+interface ValidationFailure {
+  issues: ReadonlyArray<ValidationIssue>;
+}
+
 export function jsonValidator<T>(
-  result: { success: true; data: T } | { success: false; error: ZodError },
+  result: { success: true; data: T } | { success: false; error: ValidationFailure },
   c: Context,
 ): Response | undefined {
   if (result.success) return undefined;
-  const failure = result as { success: false; error: ZodError };
+  const failure = result as { success: false; error: ValidationFailure };
   return c.json(
     {
       error: "请求体校验失败",

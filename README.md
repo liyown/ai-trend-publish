@@ -86,7 +86,7 @@ TrendPublish 采用 **「官方 API 优先 + 官方浏览器插件补齐」** �
 
 ### 第一步：启动 TrendPublish 工作台
 
-#### 方式一：一行命令安装（主推，自动处理 Node 22 与国内镜像）
+#### 方式一：一行命令安装（主推，自动处理 Node 24 与国内镜像）
 
 无需手动安装 Node.js 或配置镜像，自动安装到隔离目录 `~/.trendpublish/app`（无需 `sudo`），自动避开 `better-sqlite3` 编译坑、配置开机自启并打开工作台：
 
@@ -110,9 +110,9 @@ trendpublish init && trendpublish daemon start
 trendpublish open
 ```
 
-#### 方式三：npm CLI（补充，已有 Node.js 22+ 环境）
+#### 方式三：npm CLI（补充，已有 Node.js 24+ 环境）
 
-仅需 **Node.js 22+**，无需克隆仓库或手写 `.env`：
+仅需 **Node.js 24+**，无需克隆仓库或手写 `.env`：
 
 ```bash
 npm install -g @becomeopc/trendpublish
@@ -150,6 +150,30 @@ pnpm run doctor && pnpm run dev
 2. **内容准备**：填写**内容身份**（定位与禁忌），在**数据源**页粘贴任意链接智能识别、导入行业预设包或 OPML（可随时一键试拉预览、查看已收信号与去重记忆），在**内容方案**中按 `#标签` 或具体源绑定；
 3. **生成母稿**：在 **工作台 → 任务** 点「立即运行」、配定时 Cron 或开启「热点触发」（命中多源共振/高热信号自动成文，无新信号静默跳过不耗写稿 Token），产出带原文出处的冻结母稿；
 4. **一键多渠道发布**：在 **发布 → 写作风格 / 发布账号** 配好目标平台，在 **记录 → 内容包** 勾选多个渠道一键分发并在草稿箱验收。
+
+---
+
+## 升级已有安装
+
+升级前先备份数据库和本地对象存储：
+
+```bash
+trendpublish backup                      # 默认输出到 ~/.trendpublish/backups
+trendpublish backup --output ~/backups   # 指定备份目录
+```
+
+Docker 部署请先备份挂载的 `data/` 目录（SQLite 数据库与 `data/objects`）。
+
+- **npm / Homebrew CLI**：升级 `@becomeopc/trendpublish` 或执行 `brew upgrade becomeopc/tap/trendpublish`，然后运行 `trendpublish daemon restart`
+- **Docker**：`docker compose pull && docker compose up -d`（生产环境建议锁定 `ghcr.io/liyown/ai-trend-publish:vX.Y.Z`）
+- **源码**：`git fetch --tags && git checkout ai-trend-publish-vX.Y.Z && pnpm install --frozen-lockfile && pnpm run verify && pnpm run build`
+
+升级后建议检查：
+
+1. 打开 Dashboard **设置** 页的 **「运行体检」**（对应 `GET /api/health/report`），查看数据库、存储、连接、数据源与近期失败运行的可操作建议；
+2. 在模型连接中按实际能力填写 **上下文窗口**、**原生 Tool Calling**、**流式模式** 和 **推荐最大轮次**；关闭原生 Tool Calling 的连接不能用于内容 Agent 生成；
+3. 国内服务器走代理时，在 `.env`（npm CLI 为 `~/.trendpublish/.env`）设置 `HTTPS_PROXY` / `HTTP_PROXY`，并把局域网模型/图片地址与 `localhost` 加入 `NO_PROXY`；
+4. 浏览器伴侣扩展更新后如提示权限变更，请按引导重新配对；旧版本失败的运行建议直接新建；旧版本诊断日志中可能出现过的密钥建议轮换。
 
 ---
 

@@ -3,32 +3,42 @@ import { ConnectorError } from "../errors.ts";
 import { ConnectorCategory, defineConnector, type ConnectorCreateContext } from "../definition.ts";
 import type { HttpStreamResponse } from "../http.ts";
 import type {
+  CallContext,
   ChatClient,
   ChatFinishReason,
   ChatInput,
+  ChatModelCapabilities,
   ChatOutput,
   ChatToolCall,
-  CallContext,
   EmbeddingClient,
   EmbeddingInput,
   EmbeddingOutput,
   JsonObject,
 } from "../types.ts";
 
-const optionalContextWindowTokens = z.preprocess(
-  (value) =>
-    value === "" || value === undefined || value === null || value === 0
-      ? undefined
-      : typeof value === "string"
-        ? Number(value)
-        : value,
-  z.number().int().min(1024).max(2_000_000).optional(),
-);
+function optionalInteger(min: number, max: number) {
+  return z.preprocess(
+    (value) =>
+      value === "" || value === undefined || value === null || value === 0
+        ? undefined
+        : typeof value === "string"
+          ? Number(value)
+          : value,
+    z.number().int().min(min).max(max).optional(),
+  );
+}
+
+const optionalContextWindowTokens = optionalInteger(1024, 2_000_000);
+const optionalRecommendedMaxTurns = optionalInteger(1, 100);
+const streamingModeSchema = z.enum(["auto", "buffered"]);
 
 const settingsSchema = z.object({
   baseUrl: z.string().url(),
   model: z.string().min(1),
   contextWindowTokens: optionalContextWindowTokens,
+  nativeToolCalling: z.boolean().default(true),
+  streamingMode: streamingModeSchema.default("auto"),
+  recommendedMaxTurns: optionalRecommendedMaxTurns,
 });
 
 const credentialsSchema = z.object({
@@ -91,6 +101,42 @@ export const openAICompatibleConnector = defineConnector({
       order: 25,
     },
     {
+      key: "nativeToolCalling",
+      location: "settings",
+      label: "原生 Tool Calling",
+      input: "boolean",
+      required: false,
+      defaultValue: true,
+      description:
+        "默认启用。模型不支持原生 Tool Calling 时请关闭；关闭后不能用于 Agent 内容生成或发布工具。",
+      order: 26,
+    },
+    {
+      key: "streamingMode",
+      location: "settings",
+      label: "流式响应模式",
+      input: "select",
+      required: false,
+      defaultValue: "auto",
+      options: [
+        { value: "auto", label: "自动（提供事件回调时使用 SSE 流式）" },
+        { value: "buffered", label: "缓冲（始终使用非流式响应）" },
+      ],
+      description:
+        "auto 在需要实时事件时使用 SSE 流式 /chat/completions；buffered 强制使用缓冲的非流式请求，适合不支持 SSE 的中转站或本地模型。",
+      order: 27,
+    },
+    {
+      key: "recommendedMaxTurns",
+      location: "settings",
+      label: "推荐 Agent 轮次（可选）",
+      input: "number",
+      required: false,
+      placeholder: "例如 12；范围 1–100",
+      description: "用于内容方案中的 Agent 最大轮次提示，不会覆盖方案里已保存的预算。",
+      order: 28,
+    },
+    {
       key: "apiKey",
       location: "credentials",
       label: "API Key",
@@ -108,25 +154,30 @@ export const openAICompatibleConnector = defineConnector({
   },
   async check(context, signal) {
     const model = context.settings.model.trim();
+    const nativeToolCalling = context.settings.nativeToolCalling !== false;
     const probeBody: JsonObject = {
       model,
       messages: [{ role: "user", content: "Reply with OK." }],
       max_tokens: 16,
       temperature: 0,
-      tools: [
-        {
-          type: "function",
-          function: {
-            name: "trendpublish_probe",
-            description: "Minimal connectivity and tool-calling capability probe.",
-            parameters: {
-              type: "object",
-              properties: {},
-            },
-          },
-        },
-      ],
-      tool_choice: "auto",
+      ...(nativeToolCalling
+        ? {
+            tools: [
+              {
+                type: "function",
+                function: {
+                  name: "trendpublish_probe",
+                  description: "Minimal connectivity and tool-calling capability probe.",
+                  parameters: {
+                    type: "object",
+                    properties: {},
+                  },
+                },
+              },
+            ],
+            tool_choice: "auto",
+          }
+        : {}),
     };
 
     const probe = async (body: JsonObject) => {
@@ -164,14 +215,14 @@ export const openAICompatibleConnector = defineConnector({
           message: `模型「${model}」未返回有效响应，请确认模型名称正确`,
         });
       }
-      const contextWindowTokens = context.settings.contextWindowTokens;
-      const contextNote = contextWindowTokens
-        ? `；已配置上下文窗口 ${contextWindowTokens} tokens`
-        : "";
-      return `连接成功，模型「${data.model || model}」对话与 Tool Calling 协议均可用${contextNote}`;
+      const capabilityNote = describeCapabilities(context.settings);
+      if (!nativeToolCalling) {
+        return `连接成功，模型「${data.model || model}」对话可用但未启用原生 Tool Calling；该连接不能用于内容 Agent 的内容生成与发布工具；${capabilityNote}`;
+      }
+      return `连接成功，模型「${data.model || model}」对话与 Tool Calling 协议均可用；${capabilityNote}`;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (/tool|function|unsupported|not support/i.test(message)) {
+      if (nativeToolCalling && /tool|function|unsupported|not support/i.test(message)) {
         throw new ConnectorError({
           kind: "configuration",
           message: `当前模型「${model}」或中转站不支持原生 Tool Calling（${message}）。TrendPublish 查证写作依赖工具调用，推荐改用 DeepSeek V3、Google Gemini 2.5 Flash 或通义千问 Qwen Plus。`,
@@ -184,11 +235,22 @@ export const openAICompatibleConnector = defineConnector({
 });
 
 class OpenAICompatibleChatClient implements ChatClient {
-  readonly capabilities: { contextWindowTokens?: number };
+  readonly capabilities: ChatModelCapabilities;
 
   constructor(private readonly context: ConnectorCreateContext<Settings, Credentials>) {
-    const contextWindowTokens = context.settings.contextWindowTokens;
-    this.capabilities = contextWindowTokens ? { contextWindowTokens } : {};
+    const settings = context.settings;
+    const toolCalling = settings.nativeToolCalling !== false;
+    const streamingMode = settings.streamingMode ?? "auto";
+    const contextWindowTokens = settings.contextWindowTokens;
+    this.capabilities = {
+      ...(contextWindowTokens ? { contextWindowTokens } : {}),
+      toolCalling,
+      streaming: streamingMode !== "buffered",
+      agentic: toolCalling,
+      ...(typeof settings.recommendedMaxTurns === "number"
+        ? { recommendedMaxTurns: settings.recommendedMaxTurns }
+        : {}),
+    };
   }
 
   async complete(input: ChatInput, callContext: CallContext = {}): Promise<ChatOutput> {
@@ -216,7 +278,17 @@ class OpenAICompatibleChatClient implements ChatClient {
           ? { type: "function", function: { name: input.toolChoice.name } }
           : (input.toolChoice ?? "auto");
     }
-    if (callContext.onEvent) return await this.completeStreaming(body, callContext);
+    if (callContext.onEvent && this.context.settings.streamingMode !== "buffered") {
+      return await this.completeStreaming(body, callContext);
+    }
+    return await this.completeBuffered(body, callContext, Boolean(callContext.onEvent));
+  }
+
+  private async completeBuffered(
+    body: JsonObject,
+    callContext: CallContext,
+    emitEvents: boolean,
+  ): Promise<ChatOutput> {
     const response = await this.context.execute(
       chatOperation,
       {
@@ -229,7 +301,18 @@ class OpenAICompatibleChatClient implements ChatClient {
       authorization(this.context.credentials.apiKey),
     );
     const data = response.json<OpenAIChatResponse>();
-    return chatOutputFromResponse(data, true);
+    const output = chatOutputFromResponse(data, true);
+    if (emitEvents) {
+      callContext.onEvent?.({ type: "response.started", model: output.model });
+      callContext.onEvent?.({
+        type: "response.completed",
+        model: output.model,
+        usage: output.usage,
+        finishReason: output.finishReason,
+        accumulatedCharacters: output.content.length,
+      });
+    }
+    return output;
   }
 
   private async completeStreaming(body: JsonObject, callContext: CallContext): Promise<ChatOutput> {
@@ -629,6 +712,22 @@ function normalizeToolCalls(value: OpenAIToolCall[] | undefined): ChatToolCall[]
     const id = call.id?.trim() || `tool_call_${index + 1}_${crypto.randomUUID().slice(0, 8)}`;
     return { id, name, arguments: call.function?.arguments ?? "{}" };
   });
+}
+
+function describeCapabilities(settings: Settings): string {
+  const parts: string[] = [];
+  if (settings.contextWindowTokens) {
+    parts.push(`已配置上下文窗口 ${settings.contextWindowTokens} tokens`);
+  }
+  parts.push(
+    (settings.streamingMode ?? "auto") === "buffered"
+      ? "流式模式 buffered（非流式缓冲请求）"
+      : "流式模式 auto（SSE 流式）",
+  );
+  if (typeof settings.recommendedMaxTurns === "number") {
+    parts.push(`推荐 Agent 最大轮次 ${settings.recommendedMaxTurns}`);
+  }
+  return parts.join("，");
 }
 
 function chatOutputFromResponse(data: OpenAIChatResponse, includeRaw = false): ChatOutput {

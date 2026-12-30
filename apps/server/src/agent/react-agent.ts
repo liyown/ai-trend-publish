@@ -10,6 +10,7 @@ import {
   type TaskContext,
 } from "#runtime";
 import { completeWithRetry, type ModelRetryOptions } from "./model-retry.ts";
+import { defaultMetrics, METRIC_NAMES } from "#shared/observability";
 
 export interface AgentToolContext {
   signal: AbortSignal;
@@ -357,6 +358,7 @@ export class ReactAgent {
           continue;
         }
         const recordToolFailure = (payload: JsonObject) => {
+          defaultMetrics.increment(METRIC_NAMES.ToolFailures, { tool: tool.name });
           const count = (previousFailure?.count ?? 0) + 1;
           const nextPayload =
             count > 1

@@ -57,7 +57,7 @@ export function SessionDetail({
               <p className="mt-1 text-xs text-[var(--muted)]">
                 {session.kind === RunSessionKind.Publication
                   ? "渠道内容准备 · 发布执行"
-                  : "动态 ReAct 主会话"}
+                  : "内容生成主流程"}
               </p>
             </div>
             <div className="flex items-center gap-2">

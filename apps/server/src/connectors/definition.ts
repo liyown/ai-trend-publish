@@ -1,5 +1,4 @@
 import { z, type ZodType } from "zod";
-import { zodToJsonSchema } from "zod-to-json-schema";
 import {
   ConnectorCategory,
   type ConnectorField,
@@ -68,8 +67,8 @@ export interface ConnectorDefinition<
   group?: string;
   builtIn?: boolean;
   capabilities: ConnectorCapability[];
-  settingsSchema: ZodType<TSettings, z.ZodTypeDef, unknown>;
-  credentialsSchema: ZodType<TCredentials, z.ZodTypeDef, unknown>;
+  settingsSchema: ZodType<TSettings>;
+  credentialsSchema: ZodType<TCredentials>;
   fields: ConnectorField[];
   requestOverrides: boolean;
   create(context: ConnectorCreateContext<TSettings, TCredentials>): TClients;
@@ -98,11 +97,15 @@ export function publicDefinition(definition: ConnectorDefinition): PublicConnect
     capabilities: [...definition.capabilities],
     fields: definition.fields.map((field) => ({ ...field })),
     requestOverrides: definition.requestOverrides,
-    settingsSchema: zodToJsonSchema(definition.settingsSchema, {
-      $refStrategy: "none",
+    settingsSchema: z.toJSONSchema(definition.settingsSchema, {
+      target: "draft-7",
+      reused: "inline",
+      unrepresentable: "any",
     }) as JsonObject,
-    credentialsSchema: zodToJsonSchema(definition.credentialsSchema, {
-      $refStrategy: "none",
+    credentialsSchema: z.toJSONSchema(definition.credentialsSchema, {
+      target: "draft-7",
+      reused: "inline",
+      unrepresentable: "any",
     }) as JsonObject,
   };
 }

@@ -67,9 +67,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Verify workspace
-        run: pnpm run verify
-
+      # release-platform has already verified this exact tag before npm-publish is allowed to run.
       - name: Build CLI bundle
         run: pnpm --filter @becomeopc/trendpublish build
 

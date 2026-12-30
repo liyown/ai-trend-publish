@@ -70,8 +70,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # The same commit was verified by CI on the release PR/main; keep release gating lean and
+      # only build the artifacts that are actually published (dashboard/extension builds run in
+      # the CLI bundle and extension zip steps below; docs deploy separately).
       - name: Verify workspace
-        run: pnpm run verify
+        run: pnpm run check && pnpm run test
 
       - name: Build CLI bundle
         run: pnpm --filter @becomeopc/trendpublish build

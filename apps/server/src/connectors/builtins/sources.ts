@@ -51,6 +51,7 @@ type ProviderId =
   | "jina"
   | "jina-search"
   | "brave-search"
+  | "keenable-search"
   | "tavily-search"
   | "exa-search"
   | "serper-search"
@@ -91,6 +92,13 @@ const providers: ProviderDefinition[] = [
     id: "brave-search",
     name: "Brave Search",
     description: "Brave 网页搜索（支持时间范围过滤）。",
+    credential: "apiKey",
+  },
+  {
+    id: "keenable-search",
+    name: "Keenable",
+    description:
+      "面向研究任务的网页搜索（支持时间窗口与域名过滤）。Keenable 默认会记录带密钥和无密钥的请求，仅企业版零数据保留（ZDR）例外。",
     credential: "apiKey",
   },
   {
@@ -491,6 +499,47 @@ class BuiltInSourceClient implements SourceSearchClient, SourceFetchClient, Sour
         },
         signal,
       );
+    }
+    if (this.provider === "keenable-search") {
+      const maxResults = Math.min(Math.max(Math.floor(limit), 1), 50);
+      const raw = await executeJson(
+        this.context,
+        operation,
+        {
+          url: "https://api.keenable.ai/v1/search",
+          method: "POST",
+          headers: { "X-API-Key": credentials.apiKey ?? "", "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query: value,
+            max_results: maxResults,
+            mode: "realtime",
+            snippet_max_length: Math.min(10000, Math.max(180, Math.floor(12000 / maxResults))),
+            disable_cards: true,
+          }),
+        },
+        signal,
+      );
+      if (
+        typeof raw !== "object" ||
+        raw === null ||
+        !("results" in raw) ||
+        !Array.isArray(raw.results)
+      ) {
+        throw new Error("Keenable 搜索响应缺少 results 数组");
+      }
+      return {
+        results: raw.results
+          .filter(
+            (item: unknown): item is Record<string, unknown> =>
+              typeof item === "object" && item !== null && !Array.isArray(item),
+          )
+          .map((item: Record<string, unknown>) => ({
+            title: typeof item.title === "string" && item.title ? item.title : value,
+            url: typeof item.url === "string" ? item.url : "",
+            snippet: typeof item.snippet === "string" ? item.snippet : "",
+            publishedAt: typeof item.published_at === "string" ? item.published_at : undefined,
+          })),
+      };
     }
     if (this.provider === "tavily-search") {
       const days = timeRangeToDays(input.timeRange);

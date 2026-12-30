@@ -23,7 +23,7 @@ import {
 } from "./index.ts";
 
 test("built-in connector registry exposes supported service definitions", () => {
-  equal(builtInConnectors.length, 72);
+  equal(builtInConnectors.length, 73);
   deepStrictEqual(
     createBuiltInConnectorRegistry()
       .list()
@@ -78,6 +78,7 @@ test("built-in connector registry exposes supported service definitions", () => 
       "jina",
       "jina-search",
       "brave-search",
+      "keenable-search",
       "tavily-search",
       "exa-search",
       "serper-search",

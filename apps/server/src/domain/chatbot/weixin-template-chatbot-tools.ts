@@ -363,6 +363,7 @@ export function searchReferenceArticlesTool(
       const accounts = stringArray(value.accounts, "公众号", 5);
       const connection = await connectionFor("source-search", [
         "exa-search",
+        "keenable-search",
         "tavily-search",
         "serper-search",
         "jina-search",

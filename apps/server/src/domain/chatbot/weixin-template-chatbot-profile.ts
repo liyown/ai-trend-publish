@@ -72,6 +72,7 @@ export function createWeixinTemplateChatbotProfile(input: {
       connectionFor("chat", ["openai-compatible", "gemini"]),
       connectionFor("source-search", [
         "exa-search",
+        "keenable-search",
         "tavily-search",
         "serper-search",
         "jina-search",

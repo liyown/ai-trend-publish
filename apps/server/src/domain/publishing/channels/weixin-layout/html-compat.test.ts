@@ -22,3 +22,21 @@ test("normalization serializes invalid paragraph nesting the same way browsers d
   const html = normalizeWeixinHtml("<p>段落<section>块</section></p>");
   expect(html.indexOf("</p>")).toBeLessThan(html.indexOf("<section"));
 });
+
+test("normalization preserves data-URI styles containing semicolons", () => {
+  const html = normalizeWeixinHtml(
+    '<section style="background-image:url(data:image/svg+xml;base64,PHN2Zy8+);padding:8px">正文</section>',
+  );
+  expect(html).toContain("url(data:image/svg+xml;base64,PHN2Zy8+)");
+  expect(html).toContain("box-sizing:border-box");
+  expect(html).toContain("max-width:100%");
+});
+
+test("normalization keeps a single space between inline siblings and full-width indentation", () => {
+  const html = normalizeWeixinHtml(
+    "<div>\n  <p>\n　　<span>关键词</span>\n<span>解释</span>\n  </p>\n</div>",
+  );
+  expect(html).toContain("<span>关键词</span> <span>解释</span>");
+  expect(html).toContain("　　<span>关键词</span>");
+  expect(html).not.toContain("\n  <p>");
+});

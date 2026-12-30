@@ -4,6 +4,7 @@ import { ConnectorError, ConnectorOutcome } from "../errors.ts";
 import {
   HttpResponse,
   HttpStreamResponse,
+  httpStatusError,
   type HttpRequest,
   type HttpTransport,
   type OperationEndEvent,
@@ -859,6 +860,75 @@ test("Weixin direct connector reads back drafts and sends newspic image-message 
   );
 });
 
+test("Weixin direct connector treats malformed side-effect responses as unknown", async () => {
+  const encoder = new TextEncoder();
+  const json = (value: unknown) => encoder.encode(JSON.stringify(value));
+  const rawTransport = (responses: Uint8Array[]): HttpTransport => ({
+    async send() {
+      const bytes = responses.shift() ?? new Uint8Array();
+      return new HttpResponse(200, new Headers({ "content-type": "application/json" }), bytes);
+    },
+  });
+  const token = json({ access_token: "token", expires_in: 7200 });
+  const assets = {
+    bytes: encoder.encode("cover"),
+    mimeType: "image/jpeg",
+    filename: "cover.jpg",
+  };
+
+  const emptyCover = createStandaloneConnectorClients(weixinOfficialAccountConnector, {
+    id: "weixin-empty-cover",
+    settings: {},
+    credentials: { appId: "wx-app", appSecret: "wx-secret" },
+    transport: rawTransport([token, encoder.encode("")]),
+  });
+  await rejects(
+    () => emptyCover.weixin!.uploadCover(assets),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      equal((error as ConnectorError).outcome, ConnectorOutcome.Unknown);
+      equal((error as ConnectorError).kind, "invalid_response");
+      return true;
+    },
+  );
+
+  const htmlDraft = createStandaloneConnectorClients(weixinOfficialAccountConnector, {
+    id: "weixin-html-draft",
+    settings: {},
+    credentials: { appId: "wx-app", appSecret: "wx-secret" },
+    transport: rawTransport([token, encoder.encode("<html>bad gateway</html>")]),
+  });
+  await rejects(
+    () =>
+      htmlDraft.weixin!.createNewspicDraft!({
+        title: "短标题",
+        content: "正文",
+        imageMediaIds: ["media-1"],
+      }),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      equal((error as ConnectorError).outcome, ConnectorOutcome.Unknown);
+      return true;
+    },
+  );
+
+  const readOnly = createStandaloneConnectorClients(weixinOfficialAccountConnector, {
+    id: "weixin-bad-readback",
+    settings: {},
+    credentials: { appId: "wx-app", appSecret: "wx-secret" },
+    transport: rawTransport([token, encoder.encode("<html>bad gateway</html>")]),
+  });
+  await rejects(
+    () => readOnly.weixin!.getDraft!("draft-1"),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      equal((error as ConnectorError).outcome, ConnectorOutcome.Known);
+      equal((error as ConnectorError).kind, "invalid_response");
+      return true;
+    },
+  );
+});
+
 test("Weixin Relay confirms the exact cover bytes before accepting an upload", async () => {
   const bytes = new TextEncoder().encode("generated-cover");
   const checksum = await sha256(bytes);
@@ -880,6 +950,93 @@ test("Weixin Relay confirms the exact cover bytes before accepting an upload", a
   const body = JSON.parse(transport.requests[0]!.body as string);
   equal(body.payload.checksum, checksum);
   equal(body.payload.imageBufferBase64, btoa("generated-cover"));
+});
+
+test("Weixin Relay preserves known and unknown outcomes across structured HTTP errors", async () => {
+  const encoder = new TextEncoder();
+  const failing = (status: number, body: unknown): HttpTransport => ({
+    async send(request) {
+      const response = new HttpResponse(
+        status,
+        new Headers({ "content-type": "application/json" }),
+        encoder.encode(JSON.stringify(body)),
+      );
+      throw httpStatusError({ url: request.url, method: request.method }, response);
+    },
+  });
+  const draft = {
+    title: "标题",
+    digest: "摘要",
+    contentHtml: "<p>正文</p>",
+    coverMediaId: "cover",
+  };
+
+  const known = createStandaloneConnectorClients(weixinRelayConnector, {
+    id: "weixin-relay-known",
+    settings: { relayUrl: "https://relay.example.com" },
+    credentials: { relayToken: "relay-secret", appId: "wx-app", appSecret: "wx-secret" },
+    transport: failing(422, {
+      success: false,
+      error: "微信 API 错误 48001: api unauthorized",
+      kind: "permission",
+      providerCode: "48001",
+      outcome: "known",
+    }),
+  });
+  await rejects(
+    () => known.weixin!.createDraft(draft),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      const connectorError = error as ConnectorError;
+      equal(connectorError.outcome, ConnectorOutcome.Known);
+      equal(connectorError.kind, "permission");
+      equal(connectorError.providerCode, "48001");
+      equal(connectorError.message, "微信 API 错误 48001: api unauthorized");
+      return true;
+    },
+  );
+
+  const unknown = createStandaloneConnectorClients(weixinRelayConnector, {
+    id: "weixin-relay-unknown",
+    settings: { relayUrl: "https://relay.example.com" },
+    credentials: { relayToken: "relay-secret", appId: "wx-app", appSecret: "wx-secret" },
+    transport: failing(502, {
+      success: false,
+      error: "微信 API 错误 -1: system busy",
+      kind: "provider",
+      providerCode: "-1",
+      outcome: "unknown",
+    }),
+  });
+  await rejects(
+    () => unknown.weixin!.createDraft(draft),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      const connectorError = error as ConnectorError;
+      equal(connectorError.outcome, ConnectorOutcome.Unknown);
+      equal(connectorError.providerCode, "-1");
+      equal(connectorError.message, "微信 API 错误 -1: system busy");
+      return true;
+    },
+  );
+
+  // Old relays answered provider errors with unstructured HTTP 500; keep them Unknown.
+  const legacy = createStandaloneConnectorClients(weixinRelayConnector, {
+    id: "weixin-relay-legacy-500",
+    settings: { relayUrl: "https://relay.example.com" },
+    credentials: { relayToken: "relay-secret", appId: "wx-app", appSecret: "wx-secret" },
+    transport: failing(500, { success: false, error: "boom" }),
+  });
+  await rejects(
+    () => legacy.weixin!.createDraft(draft),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      const connectorError = error as ConnectorError;
+      equal(connectorError.outcome, ConnectorOutcome.Unknown);
+      equal(connectorError.message, "boom");
+      return true;
+    },
+  );
 });
 
 test("Weixin Relay accepts protocol v2/v3 and rejects older relays", async () => {

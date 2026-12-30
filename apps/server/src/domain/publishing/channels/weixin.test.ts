@@ -696,7 +696,7 @@ test("weixin publishes with built-in default cover fallback when no image connec
 });
 
 test("weixin newspic adapter prepares plain-text image messages and uploads all images", async () => {
-  const calls = { uploads: 0, drafts: 0 };
+  const calls = { uploads: 0, drafts: 0, loaded: [] as string[] };
   const client: WeixinClient = {
     async check() {
       return "ok";
@@ -725,7 +725,8 @@ test("weixin newspic adapter prepares plain-text image messages and uploads all 
   const adapter = new WeixinNewspicAdapter({
     resolveClient: async () => client,
     assetLoader: {
-      async load() {
+      async load(asset) {
+        calls.loaded.push(asset.id);
         return { bytes: sampleImage, mimeType: "image/jpeg", filename: "sample.jpg" };
       },
     },
@@ -740,6 +741,8 @@ test("weixin newspic adapter prepares plain-text image messages and uploads all 
   expect(input.metadata?.imageAssetIds).toEqual(["cover", "body-image"]);
 
   const prepared = preparedPublication(input as never);
+  // Publication must follow imageAssetIds order (cover first), not the package asset order.
+  prepared.assets = [...prepared.assets].reverse();
   const receipt = await adapter.publish(prepared, channelAccount(), {
     task: new TaskRunner(new MemoryTaskStore()).forJob("publish-newspic"),
     idempotencyKey: "newspic-key",
@@ -754,7 +757,7 @@ test("weixin newspic adapter prepares plain-text image messages and uploads all 
     aiDisclosureRequired: true,
     draftVerified: true,
   });
-  expect(calls).toEqual({ uploads: 2, drafts: 1 });
+  expect(calls).toEqual({ uploads: 2, drafts: 1, loaded: ["cover", "body-image"] });
 });
 
 test("weixin newspic adapter falls back to a generated cover and shortens long titles", async () => {

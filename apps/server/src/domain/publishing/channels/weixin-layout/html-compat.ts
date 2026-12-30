@@ -52,21 +52,97 @@ const INLINE_TEXT_TAGS = new Set([
 ]);
 const VOID_TAGS = new Set(["br", "hr", "img", "col", "source", "wbr"]);
 
+const BLOCK_TAGS = new Set([
+  "article",
+  "aside",
+  "blockquote",
+  "caption",
+  "dd",
+  "div",
+  "dl",
+  "dt",
+  "figcaption",
+  "figure",
+  "footer",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "header",
+  "li",
+  "main",
+  "nav",
+  "ol",
+  "p",
+  "pre",
+  "section",
+  "table",
+  "tbody",
+  "td",
+  "tfoot",
+  "th",
+  "thead",
+  "tr",
+  "ul",
+]);
+
 function normalizeNode(node: HtmlNode, preserveWhitespace: boolean): void {
-  if (node.nodeName === "#text") {
-    if (!preserveWhitespace && node.value && !node.value.trim() && /[\r\n]/.test(node.value)) {
-      // Indentation/newlines between tags are invisible on mobile (and can become &nbsp; or
-      // inline-block gaps on some readers); strip them so every platform sees the same DOM.
-      node.value = "";
+  if (node.nodeName === "#text" || !node.childNodes?.length) {
+    if (node.tagName && node.attrs) {
+      normalizeAttributes(node.tagName.toLowerCase(), node.attrs);
     }
     return;
   }
   const tag = (node.tagName ?? node.nodeName ?? "").toLowerCase();
   const preserve = preserveWhitespace || PRESERVE_WHITESPACE_TAGS.has(tag);
-  if (tag && node.attrs) {
-    normalizeAttributes(tag, node.attrs);
+  if (tag && node.attrs) normalizeAttributes(tag, node.attrs);
+  const children = node.childNodes;
+  for (let index = 0; index < children.length; index += 1) {
+    const child = children[index]!;
+    if (
+      !preserve &&
+      child.nodeName === "#text" &&
+      child.value &&
+      /^[\t\n\r ]+$/.test(child.value) &&
+      /[\r\n]/.test(child.value)
+    ) {
+      // Strip indentation between block elements, but collapse to a single space between inline
+      // siblings so words/links separated by a newline don't visually glue together. Full-width
+      // spaces (U+3000) and NBSP are meaningful content and are never matched above.
+      const previous = previousMeaningfulSibling(children, index);
+      const next = nextMeaningfulSibling(children, index);
+      child.value = isInlineSibling(previous) && isInlineSibling(next) ? " " : "";
+      continue;
+    }
+    normalizeNode(child, preserve);
   }
-  for (const child of node.childNodes ?? []) normalizeNode(child, preserve);
+}
+
+function previousMeaningfulSibling(children: HtmlNode[], index: number): HtmlNode | undefined {
+  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+    const sibling = children[cursor]!;
+    if (sibling.nodeName === "#text" && !sibling.value) continue;
+    return sibling;
+  }
+  return undefined;
+}
+
+function nextMeaningfulSibling(children: HtmlNode[], index: number): HtmlNode | undefined {
+  for (let cursor = index + 1; cursor < children.length; cursor += 1) {
+    const sibling = children[cursor]!;
+    if (sibling.nodeName === "#text" && !sibling.value) continue;
+    return sibling;
+  }
+  return undefined;
+}
+
+function isInlineSibling(node: HtmlNode | undefined): boolean {
+  if (!node) return false;
+  if (node.nodeName === "#text") return Boolean(node.value?.trim());
+  const tag = (node.tagName ?? "").toLowerCase();
+  return Boolean(tag) && !BLOCK_TAGS.has(tag);
 }
 
 function normalizeAttributes(tag: string, attrs: Array<{ name: string; value: string }>): void {
@@ -100,28 +176,48 @@ function normalizeAttributes(tag: string, attrs: Array<{ name: string; value: st
 }
 
 function ensureStyleDefaults(style: string, defaults: Record<string, string>): string {
-  const declarations = parseDeclarations(style);
-  const present = new Set(declarations.map(([property]) => property));
-  let changed = false;
-  for (const [property, value] of Object.entries(defaults)) {
-    if (present.has(property)) continue;
-    declarations.push([property, value]);
-    changed = true;
-  }
-  if (!changed) return style;
-  return declarations.map(([property, value]) => `${property}:${value}`).join(";");
+  const present = scanStyleProperties(style);
+  const missing = Object.entries(defaults).filter(([property]) => !present.has(property));
+  if (!missing.length) return style;
+  // Preserve the original style text verbatim (values such as url(data:...;base64,...) contain
+  // semicolons) and only append the missing declarations.
+  const trimmed = style.trim().replace(/;+$/, "");
+  const suffix = missing.map(([property, value]) => `${property}:${value}`).join(";");
+  return trimmed ? `${trimmed};${suffix}` : suffix;
 }
 
-function parseDeclarations(style: string): Array<[string, string]> {
-  const declarations: Array<[string, string]> = [];
-  for (const raw of style.split(";")) {
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-    const separator = trimmed.indexOf(":");
-    if (separator <= 0) continue;
-    const property = trimmed.slice(0, separator).trim().toLowerCase();
-    const value = trimmed.slice(separator + 1).trim();
-    if (property && value) declarations.push([property, value]);
+function scanStyleProperties(style: string): Set<string> {
+  const properties = new Set<string>();
+  let current = "";
+  let depth = 0;
+  let quote: string | undefined;
+  const flush = () => {
+    const separator = current.indexOf(":");
+    if (separator > 0) {
+      const property = current.slice(0, separator).trim().toLowerCase();
+      if (property) properties.add(property);
+    }
+    current = "";
+  };
+  for (const character of style) {
+    if (quote) {
+      current += character;
+      if (character === quote) quote = undefined;
+      continue;
+    }
+    if (character === '"' || character === "'") {
+      quote = character;
+      current += character;
+      continue;
+    }
+    if (character === "(") depth += 1;
+    if (character === ")") depth = Math.max(0, depth - 1);
+    if (character === ";" && depth === 0) {
+      flush();
+      continue;
+    }
+    current += character;
   }
-  return declarations;
+  flush();
+  return properties;
 }

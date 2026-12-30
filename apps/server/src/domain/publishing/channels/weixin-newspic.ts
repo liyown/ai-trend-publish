@@ -198,8 +198,13 @@ export class WeixinNewspicAdapter implements ChannelAdapter {
       );
     }
     const imageAssetIds = stringArrayMetadata(prepared.metadata, "imageAssetIds");
-    const images = prepared.assets.filter((asset) => imageAssetIds.includes(asset.id));
-    if (!images.length) throw new Error("图片消息准备稿缺少图片资源");
+    const assetById = new Map(prepared.assets.map((asset) => [asset.id, asset]));
+    const images = imageAssetIds
+      .map((assetId) => assetById.get(assetId))
+      .filter((asset): asset is ContentAsset => Boolean(asset));
+    if (!images.length || images.length !== imageAssetIds.length) {
+      throw new Error("图片消息准备稿缺少图片资源");
+    }
     const mediaIds: string[] = [];
     for (const asset of images) {
       const mediaId = await context.task.run(

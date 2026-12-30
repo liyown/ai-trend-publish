@@ -299,9 +299,10 @@ class DirectWeixinClient implements WeixinClient {
         },
         callContext,
       );
-      const data = assertWeixinResponse<{ media_id?: string }>(response.json(), {
-        sideEffect: true,
-      });
+      const data = assertWeixinResponse<{ media_id?: string }>(
+        readWeixinJson(response, { sideEffect: true }),
+        { sideEffect: true },
+      );
       if (!data.media_id)
         throw missingSideEffectId("微信未返回封面素材 ID，无法确认素材是否已上传");
       return data.media_id;
@@ -323,7 +324,12 @@ class DirectWeixinClient implements WeixinClient {
         },
         callContext,
       );
-      const data = assertWeixinResponse<{ url?: string }>(response.json(), { sideEffect: true });
+      const data = assertWeixinResponse<{ url?: string }>(
+        readWeixinJson(response, { sideEffect: true }),
+        {
+          sideEffect: true,
+        },
+      );
       if (!data.url) throw missingSideEffectId("微信未返回正文图片 URL，无法确认图片是否已上传");
       return data.url;
     });
@@ -360,10 +366,8 @@ class DirectWeixinClient implements WeixinClient {
         callContext,
       );
       const data = assertWeixinResponse<{ media_id?: string; article_id?: string }>(
-        response.json(),
-        {
-          sideEffect: true,
-        },
+        readWeixinJson(response, { sideEffect: true }),
+        { sideEffect: true },
       );
       if (!data.media_id) throw missingSideEffectId("微信未返回草稿 ID，无法确认草稿是否已创建");
       // 草稿 media_id 不是已发布文章的短链；不伪造 https://mp.weixin.qq.com/s/ URL。
@@ -414,9 +418,10 @@ class DirectWeixinClient implements WeixinClient {
         },
         callContext,
       );
-      const data = assertWeixinResponse<{ media_id?: string }>(response.json(), {
-        sideEffect: true,
-      });
+      const data = assertWeixinResponse<{ media_id?: string }>(
+        readWeixinJson(response, { sideEffect: true }),
+        { sideEffect: true },
+      );
       if (!data.media_id) throw missingSideEffectId("微信未返回草稿 ID，无法确认草稿是否已创建");
       return { mediaId: data.media_id, raw: data as JsonObject };
     });
@@ -437,7 +442,7 @@ class DirectWeixinClient implements WeixinClient {
       const data = assertWeixinResponse<{
         media_id?: string;
         news_item?: Array<{ title?: string }>;
-      }>(response.json());
+      }>(readWeixinJson(response));
       const items = Array.isArray(data.news_item) ? data.news_item : [];
       if (!items.length) throw invalidResponse("微信未返回草稿内容，无法确认草稿已创建");
       return {
@@ -482,7 +487,7 @@ class DirectWeixinClient implements WeixinClient {
     url.searchParams.set("appid", this.context.credentials.appId);
     url.searchParams.set("secret", this.context.credentials.appSecret);
     const response = await this.request(tokenOperation, { url: url.href }, callContext);
-    const data = assertWeixinResponse<Partial<TokenResponse>>(response.json());
+    const data = assertWeixinResponse<Partial<TokenResponse>>(readWeixinJson(response));
     if (!data.access_token || typeof data.expires_in !== "number") {
       throw invalidResponse("微信未返回有效 access_token");
     }
@@ -534,6 +539,7 @@ class RelayWeixinClient implements WeixinClient {
       "/api/weixin/upload-image",
       payload,
       callContext,
+      { sideEffect: true },
     );
     assertRelayAssetReceipt(result.receivedChecksum, payload.checksum);
     if (!result.mediaId) throw invalidResponse("微信 Relay 未返回素材 ID");
@@ -549,6 +555,7 @@ class RelayWeixinClient implements WeixinClient {
       "/api/weixin/upload-content-image",
       payload,
       callContext,
+      { sideEffect: true },
     );
     assertRelayAssetReceipt(result.receivedChecksum, payload.checksum);
     return result.url;
@@ -572,6 +579,7 @@ class RelayWeixinClient implements WeixinClient {
         coverMediaId: input.coverMediaId,
       },
       callContext,
+      { sideEffect: true },
     );
     if (result.coverMediaId !== input.coverMediaId) {
       throw relayReceiptMismatch("微信 Relay 未确认草稿使用了本次上传的封面素材，请升级 Relay");
@@ -599,6 +607,7 @@ class RelayWeixinClient implements WeixinClient {
           imageMediaIds: input.imageMediaIds,
         },
         callContext,
+        { sideEffect: true },
       );
     } catch (error) {
       if (isRelayRouteMissing(error)) {
@@ -645,24 +654,48 @@ class RelayWeixinClient implements WeixinClient {
     }
   }
 
-  private async request<T>(path: string, payload: unknown, callContext: CallContext): Promise<T> {
-    const response = await this.context.execute(
-      relayOperation,
-      {
-        url: `${this.context.settings.relayUrl.replace(/\/+$/, "")}${path}`,
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ account: this.account(), payload }),
-      },
-      callContext,
-      { Authorization: `Bearer ${this.context.credentials.relayToken}` },
-    );
-    const result = response.json<{ success?: boolean; data?: T; error?: string }>();
-    if (!result.success || result.data === undefined) {
+  private async request<T>(
+    path: string,
+    payload: unknown,
+    callContext: CallContext,
+    options: { sideEffect?: boolean } = {},
+  ): Promise<T> {
+    let response: HttpResponse;
+    try {
+      response = await this.context.execute(
+        relayOperation,
+        {
+          url: `${this.context.settings.relayUrl.replace(/\/+$/, "")}${path}`,
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ account: this.account(), payload }),
+        },
+        callContext,
+        { Authorization: `Bearer ${this.context.credentials.relayToken}` },
+      );
+    } catch (error) {
+      throw reconstructRelayHttpError(error) ?? error;
+    }
+    let result: RelayEnvelope<T>;
+    try {
+      result = response.json<RelayEnvelope<T>>();
+    } catch (cause) {
       throw new ConnectorError({
-        kind: "provider",
-        message: result.error ?? "微信 Relay 返回失败",
+        kind: "invalid_response",
+        message: "微信 Relay 返回了无法解析的响应内容",
+        outcome: options.sideEffect ? ConnectorOutcome.Unknown : ConnectorOutcome.Known,
+        cause,
       });
+    }
+    if (!result || typeof result !== "object" || Array.isArray(result)) {
+      throw new ConnectorError({
+        kind: "invalid_response",
+        message: "微信 Relay 返回了空响应或非对象响应",
+        outcome: options.sideEffect ? ConnectorOutcome.Unknown : ConnectorOutcome.Known,
+      });
+    }
+    if (!result.success || result.data === undefined) {
+      throw relayEnvelopeError(result);
     }
     return result.data;
   }
@@ -676,6 +709,31 @@ class RelayWeixinClient implements WeixinClient {
       onlyFansCanComment: this.context.settings.onlyFansCanComment,
     };
   }
+}
+
+function readWeixinJson<T extends { errcode?: number; errmsg?: string }>(
+  response: HttpResponse,
+  options: { sideEffect?: boolean } = {},
+): T {
+  let value: unknown;
+  try {
+    value = response.json();
+  } catch (cause) {
+    throw new ConnectorError({
+      kind: "invalid_response",
+      message: "微信返回了无法解析的响应内容",
+      outcome: options.sideEffect ? ConnectorOutcome.Unknown : ConnectorOutcome.Known,
+      cause,
+    });
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new ConnectorError({
+      kind: "invalid_response",
+      message: "微信返回了空响应或非对象响应内容",
+      outcome: options.sideEffect ? ConnectorOutcome.Unknown : ConnectorOutcome.Known,
+    });
+  }
+  return value as T;
 }
 
 function assertWeixinResponse<T>(
@@ -758,6 +816,123 @@ function assertRelayAssetReceipt(received: string | undefined, expected: string)
   if (received !== expected) {
     throw relayReceiptMismatch("微信 Relay 未确认收到本次上传的图片，请升级 Relay 后重试");
   }
+}
+
+interface RelayEnvelope<T> {
+  success?: boolean;
+  data?: T;
+  error?: string;
+  message?: string;
+  kind?: string;
+  providerCode?: string;
+  retryable?: boolean;
+  outcome?: string;
+}
+
+const CONNECTOR_ERROR_KINDS = new Set([
+  "configuration",
+  "authentication",
+  "permission",
+  "rate_limit",
+  "quota",
+  "timeout",
+  "network",
+  "invalid_request",
+  "invalid_response",
+  "provider",
+]);
+
+function reconstructRelayHttpError(error: unknown): ConnectorError | undefined {
+  if (!(error instanceof ConnectorError)) return undefined;
+  const marker = "响应：";
+  const index = error.message.lastIndexOf(marker);
+  if (index >= 0) {
+    const raw = error.message.slice(index + marker.length).trim();
+    try {
+      const parsed = parseLeadingJsonObject(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const envelope = parsed as RelayEnvelope<unknown>;
+        if (
+          typeof envelope.error === "string" ||
+          typeof envelope.message === "string" ||
+          envelope.outcome !== undefined
+        ) {
+          return relayEnvelopeError(envelope, error.statusCode);
+        }
+      }
+    } catch {
+      // Fall through to the original transport error when the relay body is not JSON.
+    }
+  }
+  return undefined;
+}
+
+/** Parses the first JSON object from a message that may have connector context appended. */
+function parseLeadingJsonObject(value: string): unknown {
+  const start = value.indexOf("{");
+  if (start < 0) return undefined;
+  let depth = 0;
+  let quote: string | undefined;
+  let escaped = false;
+  for (let index = start; index < value.length; index += 1) {
+    const character = value[index]!;
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (character === "\\") escaped = true;
+      else if (character === quote) quote = undefined;
+      continue;
+    }
+    if (character === '"') {
+      quote = character;
+      continue;
+    }
+    if (character === "{") depth += 1;
+    if (character === "}") {
+      depth -= 1;
+      if (depth === 0) return JSON.parse(value.slice(start, index + 1)) as unknown;
+    }
+  }
+  return undefined;
+}
+
+function relayEnvelopeError(envelope: RelayEnvelope<unknown>, statusCode?: number): ConnectorError {
+  const outcome =
+    envelope.outcome === "unknown"
+      ? ConnectorOutcome.Unknown
+      : envelope.outcome === "known"
+        ? ConnectorOutcome.Known
+        : statusCode !== undefined && statusCode >= 500
+          ? ConnectorOutcome.Unknown
+          : ConnectorOutcome.Known;
+  const kind =
+    typeof envelope.kind === "string" && CONNECTOR_ERROR_KINDS.has(envelope.kind)
+      ? (envelope.kind as ConnectorError["kind"])
+      : relayKindFromStatus(statusCode);
+  const message =
+    typeof envelope.error === "string" && typeof envelope.message === "string"
+      ? `${envelope.error}: ${envelope.message}`
+      : typeof envelope.error === "string"
+        ? envelope.error
+        : typeof envelope.message === "string"
+          ? envelope.message
+          : "微信 Relay 返回失败";
+  return new ConnectorError({
+    kind,
+    message,
+    ...(statusCode !== undefined ? { statusCode } : {}),
+    ...(typeof envelope.providerCode === "string" ? { providerCode: envelope.providerCode } : {}),
+    ...(typeof envelope.retryable === "boolean" ? { retryable: envelope.retryable } : {}),
+    outcome,
+  });
+}
+
+function relayKindFromStatus(statusCode: number | undefined): ConnectorError["kind"] {
+  if (statusCode === 401) return "authentication";
+  if (statusCode === 403) return "permission";
+  if (statusCode === 402) return "quota";
+  if (statusCode === 429) return "rate_limit";
+  if (statusCode !== undefined && statusCode >= 500) return "provider";
+  return "invalid_request";
 }
 
 function isRelayRouteMissing(error: unknown): boolean {

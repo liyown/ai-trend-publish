@@ -156,7 +156,9 @@ export class PublishingApplication {
           timestamp,
         );
       } else {
-        const output = task.taskId.endsWith("create-draft")
+        const isDraftTask =
+          task.taskId.endsWith("create-draft") || task.taskId.endsWith("create-newspic-draft");
+        const output = isDraftTask
           ? { mediaId: input.resolution.externalId, url: input.resolution.url }
           : null;
         await this.options.tasks.resolve(

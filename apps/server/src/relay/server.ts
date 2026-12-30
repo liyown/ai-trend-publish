@@ -12,9 +12,11 @@ import { createEntitlementVerifier, type RelayEntitlement } from "./entitlement.
 import { readBoundedBytes, resolveRelayAssetInput } from "./asset.ts";
 import { createQuotaStore } from "./quota.ts";
 import { draftInput, newspicDraftInput, RelayRequestError } from "./payloads.ts";
+import { relayErrorResponse } from "./errors.ts";
 
 const logger = new Logger("weixin-relay");
-const WEIXIN_RELAY_PROTOCOL_VERSION = 3;
+// Wire protocol stays at v2 for backward compatibility; newspic/readback are additive routes.
+const WEIXIN_RELAY_PROTOCOL_VERSION = 2;
 const MAX_RELAY_REQUEST_BYTES = 20 * 1024 * 1024;
 const config = initializeAppConfig();
 
@@ -148,10 +150,12 @@ const server = serveFetch({ port }, async (request) => {
     }
     return Response.json({ success: false, error: "Not Found" }, { status: 404 });
   } catch (error) {
-    const message = redactSensitiveText(error instanceof Error ? error.message : String(error));
-    const status = error instanceof RelayRequestError ? error.status : 500;
-    if (status >= 500) logger.error("Relay request failed:", message);
-    return Response.json({ success: false, error: message }, { status });
+    const response = relayErrorResponse(error);
+    if (response.status >= 500) {
+      const message = redactSensitiveText(error instanceof Error ? error.message : String(error));
+      logger.error("Relay request failed:", message);
+    }
+    return response;
   }
 });
 
@@ -250,7 +254,21 @@ async function readRequest(request: Request): Promise<RelayRequest> {
   };
 }
 
+const relayClients = new Map<string, WeixinClient>();
+const MAX_CACHED_RELAY_CLIENTS = 200;
+
 function createClient(account: RelayAccount): WeixinClient {
+  // Reuse clients so the access_token cache is shared across requests (a single newspic publish
+  // can be 20 image uploads + 1 draft call; without caching every call re-fetches a token).
+  const cacheKey = [
+    account.appId,
+    account.appSecret,
+    account.author ?? "",
+    account.needOpenComment ? "1" : "0",
+    account.onlyFansCanComment ? "1" : "0",
+  ].join("\u0000");
+  const cached = relayClients.get(cacheKey);
+  if (cached) return cached;
   const clients = createStandaloneConnectorClients(weixinOfficialAccountConnector, {
     id: `relay-${account.appId}`,
     settings: {
@@ -261,7 +279,13 @@ function createClient(account: RelayAccount): WeixinClient {
     },
     credentials: { appId: account.appId, appSecret: account.appSecret },
   });
-  return clients.weixin!;
+  const client = clients.weixin!;
+  if (relayClients.size >= MAX_CACHED_RELAY_CLIENTS) {
+    const oldest = relayClients.keys().next().value;
+    if (oldest !== undefined) relayClients.delete(oldest);
+  }
+  relayClients.set(cacheKey, client);
+  return client;
 }
 
 async function verifiedAssetInput(

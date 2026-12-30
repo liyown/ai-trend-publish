@@ -62,6 +62,10 @@ test("readRelayCredential rejects wrongly typed fields instead of crashing later
 test("inspectRelayCredential flags expired and non-live subscriptions", () => {
   const now = Date.parse("2026-12-04T00:00:00.000Z");
   expect(inspectRelayCredential(credential, now)).toMatchObject({ expired: false, entitled: true });
+  expect(inspectRelayCredential({ ...credential, status: "trialing" }, now)).toMatchObject({
+    entitled: true,
+    status: "trialing",
+  });
   expect(
     inspectRelayCredential({ ...credential, expiresAt: "2020-01-01T00:00:00.000Z" }, now),
   ).toMatchObject({ expired: true, entitled: false });

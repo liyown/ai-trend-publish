@@ -1059,3 +1059,477 @@ test("fetch_url exposes preview metadata and lets the agent request built-in ref
   expect(fetchObservation).toContain('"preview":"短导航"');
   expect(result.article.source.title).toBe("Agent 如何判断抓取内容");
 });
+
+test("all-miss locate_material_quotes exposes structured failure guidance and repeat guard", async () => {
+  let calls = 0;
+  let observations: string[] = [];
+  const model: ChatClient = {
+    async complete(input) {
+      calls += 1;
+      const toolMessages = input.messages.filter((message) => message.role === "tool");
+      if (toolMessages.length > 0) {
+        observations = toolMessages.map((message) => message.content);
+      }
+      if (toolMessages.length < 3) {
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: `locate-${calls}`,
+              name: "locate_material_quotes",
+              arguments: JSON.stringify({
+                requests: [{ key: "missing", materialId: "material-other", query: "清洁效果" }],
+              }),
+            },
+          ],
+        };
+      }
+      return {
+        content: "",
+        toolCalls: [
+          {
+            id: "submit-1",
+            name: "submit_master_content",
+            arguments: JSON.stringify({
+              topic: "天气",
+              angle: "记录",
+              synopsis: "记录天气",
+              thesis: "今天天气晴朗",
+              outline: ["天气"],
+              title: "今天的天气记录",
+              digest: "记录今天的天气情况",
+              bodyMarkdown: "今天天气晴朗。[来源](evidence://evidence-1)",
+              claims: [{ id: "claim-1", statement: "今天天气晴朗", evidenceIds: ["evidence-1"] }],
+              evidence: [
+                {
+                  id: "evidence-1",
+                  statement: "今天天气晴朗",
+                  materialId: "material-other",
+                  locator: { type: "text", excerpt: "今天天气晴朗" },
+                },
+              ],
+            }),
+          },
+        ],
+      };
+    },
+  };
+
+  const result = await new ContentReactAgent({
+    model,
+    modelConnectionId: "model-1",
+    strategyId: "brief",
+    strategyInstructions: "准确提交",
+    budget: { maxTurns: 6 },
+  }).produce(
+    {
+      identity: {
+        id: "identity-1",
+        name: "技术作者",
+        positioning: "工程解释",
+        audience: "开发者",
+        tone: "清晰",
+        revision: 1,
+      },
+      requestedTopic: "天气",
+      requestedAt: "2026-08-04T00:00:00.000Z",
+      materials: [
+        {
+          id: "material-other",
+          mediaType: "webpage",
+          title: "天气",
+          content: "今天天气晴朗，适合户外散步。",
+          retrievedAt: "2026-08-04T00:00:00.000Z",
+          contentHash: "hash-other",
+        },
+      ],
+    },
+    new TaskRunner(new MemoryTaskStore()).forJob("locate-all-miss-agent"),
+  );
+
+  expect(calls).toBe(4);
+  const first = JSON.parse(observations[0]!) as Record<string, unknown>;
+  expect(first).toMatchObject({ ok: false });
+  expect(String(first.error)).toContain("没有找到与查询足够相关的原文");
+  expect(String(first.hint)).toContain("不要重复相同的查询");
+  const last = JSON.parse(observations.at(-1)!) as Record<string, unknown>;
+  expect(last.repeated).toBe(true);
+  expect(result.brief.evidence[0]?.id).toBe("evidence-1");
+});
+
+test("system prompt only instructs tools that are exposed (no search_web when ad-hoc search is disabled)", async () => {
+  let systemPrompt = "";
+  const model: ChatClient = {
+    async complete(input) {
+      systemPrompt = input.messages.find((message) => message.role === "system")?.content ?? "";
+      return {
+        content: "",
+        toolCalls: [
+          {
+            id: "submit",
+            name: "submit_master_content",
+            arguments: JSON.stringify(submission("工具调用提高适应性")),
+          },
+        ],
+      };
+    },
+  };
+
+  await new ContentReactAgent({
+    model,
+    modelConnectionId: "model-1",
+    strategyId: "brief",
+    strategyInstructions: "准确提交",
+    tools: [
+      {
+        id: "web",
+        version: "1",
+        capability: "fetch",
+        async fetch() {
+          return [];
+        },
+      },
+      {
+        id: "feed",
+        version: "1",
+        capability: "feed",
+        async list() {
+          return [];
+        },
+      },
+    ],
+  }).produce(
+    {
+      identity: {
+        id: "identity-1",
+        name: "技术作者",
+        positioning: "工程解释",
+        audience: "开发者",
+        tone: "清晰",
+        revision: 1,
+      },
+      requestedTopic: "Agent",
+      requestedAt: "2026-08-04T00:00:00.000Z",
+      materials: [
+        {
+          id: "material-1",
+          mediaType: "webpage",
+          title: "资料",
+          content: "工具调用提高适应性",
+          retrievedAt: "2026-08-04T00:00:00.000Z",
+          contentHash: "hash",
+        },
+      ],
+    },
+    new TaskRunner(new MemoryTaskStore()).forJob("no-adhoc-search-agent"),
+  );
+
+  expect(systemPrompt).toContain("Agent");
+  expect(systemPrompt).not.toContain("search_web");
+  expect(systemPrompt).toContain("fetch_url");
+  expect(systemPrompt).toContain("browse_feed");
+});
+
+test("repair_master_content deep-merges same-type locator patches so source/start/end are kept", async () => {
+  let calls = 0;
+  const model: ChatClient = {
+    async complete() {
+      calls += 1;
+      const call =
+        calls === 1
+          ? {
+              id: "submit-1",
+              name: "submit_master_content",
+              arguments: JSON.stringify({
+                topic: "Agent",
+                angle: "工程影响",
+                synopsis: "解释变化",
+                thesis: "工具调用提高适应性",
+                outline: ["变化", "影响"],
+                title: "Agent 工具调用意味着什么",
+                digest: "解释新的内容生产方式",
+                bodyMarkdown: "工具调用提高适应性。",
+                claims: [{ id: "claim-1", statement: "提高适应性", evidenceIds: ["evidence-1"] }],
+                evidence: [
+                  {
+                    id: "evidence-1",
+                    statement: "工具调用提高适应性",
+                    materialId: "material-1",
+                    locator: { type: "text", source: "content", start: 0, end: 9 },
+                  },
+                ],
+              }),
+            }
+          : {
+              id: "repair-1",
+              name: "repair_master_content",
+              arguments: JSON.stringify({
+                bodyMarkdown: "工具调用提高适应性。[来源](evidence://evidence-1)",
+                evidence: [{ id: "evidence-1", locator: { type: "text", start: 0, end: 9 } }],
+              }),
+            };
+      return { content: "", toolCalls: [call] };
+    },
+  };
+
+  const result = await new ContentReactAgent({
+    model,
+    modelConnectionId: "model-1",
+    strategyId: "brief",
+    strategyInstructions: "准确提交",
+  }).produce(
+    {
+      identity: {
+        id: "identity-1",
+        name: "技术作者",
+        positioning: "工程解释",
+        audience: "开发者",
+        tone: "清晰",
+        revision: 1,
+      },
+      requestedTopic: "Agent",
+      requestedAt: "2026-08-04T00:00:00.000Z",
+      materials: [
+        {
+          id: "material-1",
+          mediaType: "webpage",
+          title: "资料",
+          content: "工具调用提高适应性，并且降低成本。",
+          retrievedAt: "2026-08-04T00:00:00.000Z",
+          contentHash: "hash",
+        },
+      ],
+    },
+    new TaskRunner(new MemoryTaskStore()).forJob("deep-merge-locator-agent"),
+  );
+
+  expect(calls).toBe(2);
+  expect(result.brief.evidence[0]?.locator).toEqual({
+    type: "text",
+    excerpt: "工具调用提高适应性",
+  });
+});
+
+test("repair_master_content can delete invalid evidence via removeEvidenceIds", async () => {
+  let calls = 0;
+  let repairSchema = "";
+  const model: ChatClient = {
+    async complete(input) {
+      calls += 1;
+      repairSchema =
+        JSON.stringify(
+          input.tools?.find((tool) => tool.name === "repair_master_content")?.inputSchema,
+        ) ?? repairSchema;
+      const call =
+        calls === 1
+          ? {
+              id: "submit-1",
+              name: "submit_master_content",
+              arguments: JSON.stringify({
+                ...submission("工具调用提高适应性"),
+                evidence: [
+                  {
+                    id: "evidence-1",
+                    statement: "工具调用提高适应性",
+                    materialId: "material-1",
+                    locator: { type: "text", excerpt: "工具调用提高适应性" },
+                  },
+                  {
+                    id: "evidence-2",
+                    statement: "编造的证据",
+                    materialId: "material-1",
+                    locator: { type: "text", excerpt: "完全不存在的摘录" },
+                  },
+                ],
+              }),
+            }
+          : {
+              id: "repair-delete",
+              name: "repair_master_content",
+              arguments: JSON.stringify({ removeEvidenceIds: ["evidence-2"] }),
+            };
+      return { content: "", toolCalls: [call] };
+    },
+  };
+
+  const result = await new ContentReactAgent({
+    model,
+    modelConnectionId: "model-1",
+    strategyId: "brief",
+    strategyInstructions: "准确提交",
+  }).produce(
+    {
+      identity: {
+        id: "identity-1",
+        name: "技术作者",
+        positioning: "工程解释",
+        audience: "开发者",
+        tone: "清晰",
+        revision: 1,
+      },
+      requestedTopic: "Agent",
+      requestedAt: "2026-08-04T00:00:00.000Z",
+      materials: [
+        {
+          id: "material-1",
+          mediaType: "webpage",
+          title: "资料",
+          content: "工具调用提高适应性",
+          retrievedAt: "2026-08-04T00:00:00.000Z",
+          contentHash: "hash",
+        },
+      ],
+    },
+    new TaskRunner(new MemoryTaskStore()).forJob("remove-evidence-agent"),
+  );
+
+  expect(calls).toBe(2);
+  expect(repairSchema).toContain("removeEvidenceIds");
+  expect(result.brief.evidence.map((item) => item.id)).toEqual(["evidence-1"]);
+});
+
+test("read_material_content reads content or transcript and falls back when content is empty", async () => {
+  const longTranscript = "只有转录内容TEXT".repeat(60);
+  const observations = new Map<string, string>();
+  const model: ChatClient = {
+    async complete(input) {
+      for (const message of input.messages) {
+        if (message.role === "tool" && message.toolCallId) {
+          observations.set(message.toolCallId, message.content);
+        }
+      }
+      const callById = (id: string) => observations.has(id);
+      const nextCall = !callById("read-default")
+        ? {
+            id: "read-default",
+            name: "read_material_content",
+            arguments: JSON.stringify({ materialId: "material-both" }),
+          }
+        : !callById("read-transcript")
+          ? {
+              id: "read-transcript",
+              name: "read_material_content",
+              arguments: JSON.stringify({
+                materialId: "material-both",
+                source: "transcript",
+              }),
+            }
+          : !callById("read-empty")
+            ? {
+                id: "read-empty",
+                name: "read_material_content",
+                arguments: JSON.stringify({ materialId: "material-empty", maxChars: 500 }),
+              }
+            : !callById("list-materials")
+              ? {
+                  id: "list-materials",
+                  name: "read_workspace_materials",
+                  arguments: "{}",
+                }
+              : {
+                  id: "submit",
+                  name: "submit_master_content",
+                  arguments: JSON.stringify({
+                    ...submission("正文内容ABC"),
+                    bodyMarkdown: "正文内容ABC。[来源](evidence://evidence-1)",
+                    claims: [
+                      { id: "claim-1", statement: "正文内容ABC", evidenceIds: ["evidence-1"] },
+                    ],
+                    evidence: [
+                      {
+                        id: "evidence-1",
+                        statement: "正文内容ABC",
+                        materialId: "material-both",
+                        locator: { type: "text", excerpt: "正文内容ABC" },
+                      },
+                    ],
+                  }),
+                };
+      return { content: "", toolCalls: [nextCall] };
+    },
+  };
+
+  const result = await new ContentReactAgent({
+    model,
+    modelConnectionId: "model-1",
+    strategyId: "brief",
+    strategyInstructions: "准确提交",
+  }).produce(
+    {
+      identity: {
+        id: "identity-1",
+        name: "技术作者",
+        positioning: "工程解释",
+        audience: "开发者",
+        tone: "清晰",
+        revision: 1,
+      },
+      requestedTopic: "转录",
+      requestedAt: "2026-08-04T00:00:00.000Z",
+      materials: [
+        {
+          id: "material-both",
+          mediaType: "webpage",
+          title: "双文本文档",
+          content: "正文内容ABC",
+          transcript: "转录内容XYZ",
+          retrievedAt: "2026-08-04T00:00:00.000Z",
+          contentHash: "hash-both",
+        },
+        {
+          id: "material-empty",
+          mediaType: "audio",
+          title: "纯转录材料",
+          content: "",
+          transcript: longTranscript,
+          retrievedAt: "2026-08-04T00:00:00.000Z",
+          contentHash: "hash-empty",
+        },
+      ],
+    },
+    new TaskRunner(new MemoryTaskStore()).forJob("material-window-agent"),
+  );
+
+  type ToolResult = { result: Record<string, unknown> };
+  const readDefault = JSON.parse(observations.get("read-default")!) as ToolResult;
+  expect(readDefault.result).toMatchObject({
+    source: "content",
+    content: "正文内容ABC",
+    transcript: null,
+    totalLength: 7,
+    truncated: false,
+  });
+  const readTranscript = JSON.parse(observations.get("read-transcript")!) as ToolResult;
+  expect(readTranscript.result).toMatchObject({
+    source: "transcript",
+    content: null,
+    transcript: "转录内容XYZ",
+    totalLength: 7,
+  });
+  const readEmpty = JSON.parse(observations.get("read-empty")!) as ToolResult;
+  expect(readEmpty.result).toMatchObject({
+    source: "transcript",
+    content: null,
+    transcript: longTranscript.slice(0, 500),
+    contentLength: 0,
+    transcriptLength: longTranscript.length,
+    totalLength: longTranscript.length,
+    truncated: true,
+    nextOffset: 500,
+  });
+  const summaries = JSON.parse(observations.get("list-materials")!) as ToolResult;
+  const summaryList = summaries.result as unknown as Array<Record<string, unknown>>;
+  const emptySummary = summaryList.find((item) => item.id === "material-empty");
+  expect(emptySummary).toMatchObject({
+    contentLength: 0,
+    transcriptLength: longTranscript.length,
+    preview: `${longTranscript.slice(0, 500)}…`,
+    truncated: true,
+  });
+  const bothSummary = summaryList.find((item) => item.id === "material-both");
+  expect(bothSummary?.preview).toBe("正文内容ABC");
+  expect(result.brief.evidence[0]?.locator).toEqual({
+    type: "text",
+    excerpt: "正文内容ABC",
+  });
+});

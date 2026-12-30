@@ -1,12 +1,12 @@
 import { Hono } from "hono";
 import { factory, type AppVariables } from "../deps.ts";
 import { CLI_PORT } from "../../cli/state.ts";
+import { inspectRelayCredential, readRelayCredential } from "../../relay/credential.ts";
 import {
-  clearRelayCredential,
-  inspectRelayCredential,
-  readRelayCredential,
-} from "../../relay/credential.ts";
-import { isManagedRelayConnection, runEntitlementSync } from "../../relay/entitlement-sync.ts";
+  disconnectRelayCredential,
+  isManagedRelayConnection,
+  runEntitlementSync,
+} from "../../relay/entitlement-sync.ts";
 import {
   buildAuthorizeUrl,
   createPkce,
@@ -116,10 +116,12 @@ export function createBecomeOpcRoutes(oauthHub: OAuthCallbackHub, fetchImpl: typ
   });
 
   const disconnect = factory.createHandlers(async (c) => {
-    const cleared = clearRelayCredential();
+    const runtime = await c.var.deps.getRuntime();
+    const result = await disconnectRelayCredential(runtime.connectionManager);
     return c.json({
       ok: true,
-      cleared,
+      cleared: result.cleared,
+      clearedConnections: result.clearedConnections,
       subscription: await buildStatusPayload(c.var.deps, c.req.url),
     });
   });

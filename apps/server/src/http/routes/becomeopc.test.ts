@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { writeRelayCredential } from "../../relay/credential.ts";
+import { readRelayCredential, writeRelayCredential } from "../../relay/credential.ts";
 import { createHttpApp } from "../app.ts";
 import { auth, buildTestDeps } from "../app-test-support.ts";
 
@@ -79,6 +79,64 @@ describe("BecomeOPC subscription HTTP routes", () => {
       ok: true,
       cleared: true,
       subscription: { connected: false, entitled: false },
+    });
+  });
+
+  test("disconnect clears relayToken from managed relay connections", async () => {
+    writeRelayCredential({
+      token: "secret-jwt-value",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      product: "trendpublish",
+      status: "active",
+    });
+    const saved: Array<Record<string, unknown>> = [];
+    const managedConnection = {
+      id: "relay-managed-1",
+      connectorId: "weixin-relay",
+      revision: 4,
+      name: "公众号 Relay",
+      enabled: true,
+      settings: { relayUrl: "https://weixin.liuyaowen.cn" },
+      metadata: {},
+      credentialState: { relayToken: true, appId: true, appSecret: true },
+    };
+    const deps = buildTestDeps({
+      connectionManager: {
+        list: async () => [managedConnection],
+        get: async () => managedConnection,
+        save: async (input: Record<string, unknown>) => {
+          saved.push(input);
+          return {
+            ...managedConnection,
+            revision: 5,
+            credentialState: { relayToken: false, appId: true, appSecret: true },
+          };
+        },
+        remove: async () => undefined,
+        definitions: () => [],
+      } as never,
+    });
+
+    const res = await createHttpApp(deps).request(
+      "http://127.0.0.1:53683/api/becomeopc/connection",
+      {
+        method: "DELETE",
+        headers: auth,
+      },
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      ok: true,
+      cleared: true,
+      clearedConnections: 1,
+      subscription: { connected: false, entitled: false },
+    });
+    expect(readRelayCredential()).toBeNull();
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({
+      id: "relay-managed-1",
+      revision: 4,
+      clearCredentials: ["relayToken"],
     });
   });
 

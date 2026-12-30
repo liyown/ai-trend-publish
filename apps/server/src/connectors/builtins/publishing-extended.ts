@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ChannelId } from "@trendpublish/contracts";
-import { ConnectorError } from "../errors.ts";
+import { ConnectorError, ConnectorOutcome } from "../errors.ts";
 import { ConnectorCategory, defineConnector, type ConnectorCreateContext } from "../definition.ts";
 import { defineCapability, type CallContext, type JsonObject } from "../types.ts";
 import type { PublishingBinaryAsset } from "./publishing-core.ts";
@@ -760,26 +760,44 @@ class NotionClientImpl implements NotionPublishClient {
     if (!page.id) {
       throw new ConnectorError({
         kind: "invalid_response",
-        message: "Notion 未返回已创建页面的 ID",
+        message: "Notion 未返回已创建页面的 ID，无法确认页面是否已创建",
+        outcome: ConnectorOutcome.Unknown,
       });
     }
 
     for (let offset = 100; offset < input.blocks.length; offset += 100) {
       const batch = input.blocks.slice(offset, offset + 100);
-      await this.context.execute(
-        notionOperation("notion.append-blocks"),
-        {
-          url: `${this.baseUrl()}/v1/blocks/${encodeURIComponent(page.id)}/children`,
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            "Notion-Version": NOTION_VERSION,
+      try {
+        await this.context.execute(
+          notionOperation("notion.append-blocks"),
+          {
+            url: `${this.baseUrl()}/v1/blocks/${encodeURIComponent(page.id)}/children`,
+            method: "PATCH",
+            headers: {
+              "Content-Type": "application/json",
+              "Notion-Version": NOTION_VERSION,
+            },
+            body: JSON.stringify({ children: batch }),
           },
-          body: JSON.stringify({ children: batch }),
-        },
-        callContext,
-        { Authorization: `Bearer ${this.context.credentials.token}` },
-      );
+          callContext,
+          { Authorization: `Bearer ${this.context.credentials.token}` },
+        );
+      } catch (error) {
+        // The page already exists, so a failed block append is not a safe-to-retry deterministic
+        // failure: retrying createPage would create a duplicate Notion page.
+        const message = `Notion 页面已创建（id=${page.id}），但追加正文块失败，结果未知：${
+          error instanceof Error ? error.message : String(error)
+        }`;
+        if (error instanceof ConnectorError) {
+          throw error.withContext({ outcome: ConnectorOutcome.Unknown, message });
+        }
+        throw new ConnectorError({
+          kind: "provider",
+          message,
+          outcome: ConnectorOutcome.Unknown,
+          cause: error,
+        });
+      }
     }
 
     return { id: page.id, url: page.url };
@@ -987,7 +1005,7 @@ export const postizPublishConnector = defineConnector({
       label: "Postiz API Key（可选）",
       input: "password",
       required: false,
-      description: "可留空并在下一步「发布器工具」中关联共享的 Postiz 社媒网关连接。",
+      description: "可留空并在下一步「辅助能力」中关联共享的 Postiz 社媒网关连接。",
       order: 50,
     },
   ],
@@ -997,7 +1015,7 @@ export const postizPublishConnector = defineConnector({
   },
   async check(context, signal) {
     if (!context.credentials.apiKey) {
-      return "未填写独立 API Key；请确保在下一步「发布器工具」中关联已验证的 Postiz 社媒网关。";
+      return "未填写独立 API Key；请确保在下一步「辅助能力」中关联已验证的 Postiz 社媒网关。";
     }
     const gateway = new PostizGatewayClientImpl({
       ...context,

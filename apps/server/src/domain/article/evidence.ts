@@ -60,10 +60,13 @@ export function evidenceLocatorIssues(
         invalid(`证据 ${evidence.id} 的文本定位缺少摘录`);
         break;
       }
-      const searchableText = [material?.content, material?.transcript].filter(
-        (value): value is string => typeof value === "string" && value.length > 0,
+      if (!material) break;
+      const searchableText = [material.content, material.transcript].filter(
+        (value): value is string => typeof value === "string" && value.trim().length > 0,
       );
-      if (searchableText.length && !searchableText.some((value) => value.includes(excerpt))) {
+      if (!searchableText.length) {
+        mismatch(`证据 ${evidence.id} 的素材 ${evidence.materialId} 没有可检索的正文或转录`);
+      } else if (!searchableText.some((value) => value.includes(excerpt))) {
         mismatch(`证据 ${evidence.id} 的文本摘录不在素材 ${evidence.materialId} 中`);
       }
       break;
@@ -76,11 +79,40 @@ export function evidenceLocatorIssues(
       if (endMs !== undefined && (!Number.isFinite(endMs) || endMs < startMs)) {
         invalid(`证据 ${evidence.id} 的时间终点必须是有限数且不早于起点`);
       }
-      if (transcript !== undefined) {
-        if (!transcript.trim()) {
-          invalid(`证据 ${evidence.id} 的时间定位包含空转录摘录`);
-        } else if (material?.transcript && !material.transcript.includes(transcript)) {
-          mismatch(`证据 ${evidence.id} 的转录摘录不在素材 ${evidence.materialId} 中`);
+      if (transcript !== undefined && !transcript.trim()) {
+        invalid(`证据 ${evidence.id} 的时间定位包含空转录摘录`);
+      }
+      if (material) {
+        const materialTranscript =
+          typeof material.transcript === "string" && material.transcript.trim().length > 0
+            ? material.transcript
+            : undefined;
+        const durationMs =
+          typeof material.durationMs === "number" &&
+          Number.isFinite(material.durationMs) &&
+          material.durationMs > 0
+            ? material.durationMs
+            : undefined;
+        if (!materialTranscript && durationMs === undefined) {
+          invalid(
+            `证据 ${evidence.id} 的时间范围定位需要素材 ${evidence.materialId} 包含转录或音频时长`,
+          );
+        } else {
+          if (transcript !== undefined && transcript.trim()) {
+            if (!materialTranscript) {
+              mismatch(`证据 ${evidence.id} 的素材 ${evidence.materialId} 没有可校验的转录`);
+            } else if (!materialTranscript.includes(transcript)) {
+              mismatch(`证据 ${evidence.id} 的转录摘录不在素材 ${evidence.materialId} 中`);
+            }
+          }
+          if (durationMs !== undefined) {
+            if (Number.isFinite(startMs) && startMs >= 0 && startMs >= durationMs) {
+              invalid(`证据 ${evidence.id} 的时间起点超出素材 ${evidence.materialId} 的时长`);
+            }
+            if (endMs !== undefined && Number.isFinite(endMs) && endMs > durationMs) {
+              invalid(`证据 ${evidence.id} 的时间终点超出素材 ${evidence.materialId} 的时长`);
+            }
+          }
         }
       }
       break;
@@ -90,12 +122,18 @@ export function evidenceLocatorIssues(
       if (!Number.isInteger(page) || page < 1) {
         invalid(`证据 ${evidence.id} 的页码必须是正整数`);
       }
-      if (excerpt !== undefined) {
-        if (!excerpt.trim()) {
-          invalid(`证据 ${evidence.id} 的页码定位包含空摘录`);
-        } else if (material?.content && !material.content.includes(excerpt)) {
-          mismatch(`证据 ${evidence.id} 的页面摘录不在素材 ${evidence.materialId} 中`);
-        }
+      if (excerpt !== undefined && !excerpt.trim()) {
+        invalid(`证据 ${evidence.id} 的页码定位包含空摘录`);
+      }
+      if (!material) break;
+      const content =
+        typeof material.content === "string" && material.content.trim().length > 0
+          ? material.content
+          : undefined;
+      if (!content) {
+        invalid(`证据 ${evidence.id} 的页码定位需要素材 ${evidence.materialId} 包含正文内容`);
+      } else if (excerpt !== undefined && excerpt.trim() && !content.includes(excerpt)) {
+        mismatch(`证据 ${evidence.id} 的页面摘录不在素材 ${evidence.materialId} 中`);
       }
       break;
     }

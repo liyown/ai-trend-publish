@@ -18,6 +18,7 @@ export const JobStatus = {
   Degraded: "degraded",
   Failed: "failed",
   NeedsAttention: "needs_attention",
+  Cancelled: "cancelled",
 } as const;
 export type JobStatus = ValueOf<typeof JobStatus>;
 
@@ -96,6 +97,7 @@ export const RunStatus = {
   Partial: "partial",
   Failed: "failed",
   NeedsAttention: "needs_attention",
+  Cancelled: "cancelled",
 } as const;
 export type RunStatus = ValueOf<typeof RunStatus>;
 
@@ -125,6 +127,7 @@ export interface RunPublicationSummary {
   succeeded: number;
   failed: number;
   needsAttention: number;
+  cancelled: number;
 }
 
 export interface RunRecord {
@@ -192,6 +195,7 @@ export const RunActivityStatus = {
   Succeeded: "succeeded",
   Failed: "failed",
   NeedsAttention: "needs_attention",
+  Cancelled: "cancelled",
 } as const;
 export type RunActivityStatus = ValueOf<typeof RunActivityStatus>;
 
@@ -199,6 +203,8 @@ export interface RunActivity {
   id: string;
   runId: string;
   sessionId: string;
+  /** Job that produced this activity; distinguishes retry attempts of the same destination. */
+  jobId?: string;
   sequence: number;
   kind: RunActivityKind;
   status: RunActivityStatus;

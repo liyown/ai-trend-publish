@@ -23,7 +23,7 @@ const createAutomation = factory.createHandlers(
   zValidator("json", saveAutomationSchema, jsonValidator),
   async (c) => {
     const runtime = await c.var.deps.getRuntime();
-    const body = c.req.valid("json");
+    const body = normalizeAutomationPayload(c.req.valid("json"));
     await validateAutomation(runtime, body);
     const automation = createWorkspaceEntity({
       id: `automation-${crypto.randomUUID()}`,
@@ -39,7 +39,7 @@ const updateAutomation = factory.createHandlers(
   zValidator("json", saveAutomationSchema, jsonValidator),
   async (c) => {
     const runtime = await c.var.deps.getRuntime();
-    const body = c.req.valid("json");
+    const body = normalizeAutomationPayload(c.req.valid("json"));
     await validateAutomation(runtime, body);
     const automation = await updateWorkspaceDocument(
       runtime.workspace,
@@ -68,6 +68,16 @@ export const automationRoutes = new Hono<{ Variables: AppVariables }>()
   .post("/api/automations", ...createAutomation)
   .patch("/api/automations/:id", ...updateAutomation)
   .delete("/api/automations/:id", ...deleteAutomation);
+
+/**
+ * Preserves the omitted-vs-empty distinction: an absent field keeps its stored value, while an
+ * explicit empty/whitespace string overwrites it with undefined so clearing persists.
+ */
+function normalizeAutomationPayload<T extends { instructions?: string }>(body: T): T {
+  if (body.instructions === undefined) return body;
+  const trimmed = body.instructions.trim();
+  return { ...body, instructions: trimmed ? trimmed : undefined };
+}
 
 async function validateAutomation(
   runtime: Awaited<ReturnType<AppVariables["deps"]["getRuntime"]>>,

@@ -12,6 +12,7 @@ export function jobTypeLabel(type: string): string {
 export function jobStatusTone(status: string): "success" | "danger" | "warning" | "neutral" {
   if (status === JobStatus.Succeeded) return "success";
   if (status === JobStatus.Failed || status === JobStatus.NeedsAttention) return "danger";
+  if (status === JobStatus.Cancelled) return "neutral";
   if (
     status === JobStatus.Running ||
     status === JobStatus.Queued ||

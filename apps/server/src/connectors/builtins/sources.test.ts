@@ -6,6 +6,8 @@ import { createStandaloneConnectorClients } from "../runtime.ts";
 import type { SourceFetchClient } from "../types.ts";
 import { sourceConnectors } from "./sources.ts";
 
+const publicLookup = async () => ["93.184.216.34"];
+
 test("source connectors use the shared executor and retain provider error details", async () => {
   const definition = sourceConnectors.find((connector) => connector.id === "firecrawl")!;
   let calls = 0;
@@ -13,17 +15,21 @@ test("source connectors use the shared executor and retain provider error detail
     id: "firecrawl-main",
     settings: {},
     credentials: { apiKey: "secret-key" },
-    transport: new FetchHttpTransport(async () => {
-      calls += 1;
-      return new Response(
-        JSON.stringify({ success: false, code: "SCRAPE_BLOCKED", error: "Target denied access" }),
-        {
-          status: 403,
-          statusText: "Forbidden",
-          headers: { "x-request-id": "firecrawl-request" },
-        },
-      );
-    }),
+    transport: new FetchHttpTransport(
+      async () => {
+        calls += 1;
+        return new Response(
+          JSON.stringify({ success: false, code: "SCRAPE_BLOCKED", error: "Target denied access" }),
+          {
+            status: 403,
+            statusText: "Forbidden",
+            headers: { "x-request-id": "firecrawl-request" },
+          },
+        );
+      },
+      undefined,
+      publicLookup,
+    ),
   });
   const client = clients["source-fetch"] as SourceFetchClient;
 
@@ -50,19 +56,23 @@ test("Firecrawl retains raw HTML for transient style extraction", async () => {
     id: "firecrawl-main",
     settings: {},
     credentials: { apiKey: "secret-key" },
-    transport: new FetchHttpTransport(async (_url, init) => {
-      if (typeof init?.body !== "string") throw new Error("Firecrawl 请求体格式无效");
-      requestedFormats = (JSON.parse(init.body) as { formats?: unknown }).formats;
-      return new Response(
-        JSON.stringify({
-          data: {
-            markdown: "# 正文",
-            rawHtml: '<section style="color:#123456">正文</section>',
-            metadata: { title: "历史文章" },
-          },
-        }),
-      );
-    }),
+    transport: new FetchHttpTransport(
+      async (_url, init) => {
+        if (typeof init?.body !== "string") throw new Error("Firecrawl 请求体格式无效");
+        requestedFormats = (JSON.parse(init.body) as { formats?: unknown }).formats;
+        return new Response(
+          JSON.stringify({
+            data: {
+              markdown: "# 正文",
+              rawHtml: '<section style="color:#123456">正文</section>',
+              metadata: { title: "历史文章" },
+            },
+          }),
+        );
+      },
+      undefined,
+      publicLookup,
+    ),
   });
 
   const documents = await (clients["source-fetch"] as SourceFetchClient).fetch(
@@ -81,10 +91,14 @@ test("source fetch rejects internal and metadata targets before any network call
     id: "auto-ssrf",
     settings: {},
     credentials: {},
-    transport: new FetchHttpTransport(async () => {
-      calls += 1;
-      throw new Error("network must not be reached for a blocked target");
-    }),
+    transport: new FetchHttpTransport(
+      async () => {
+        calls += 1;
+        throw new Error("network must not be reached for a blocked target");
+      },
+      undefined,
+      publicLookup,
+    ),
   });
   const client = clients["source-fetch"] as SourceFetchClient;
 
@@ -117,9 +131,13 @@ test("source fetch validates the proxied target URL for jina and firecrawl", asy
       id: `${id}-ssrf`,
       settings: {},
       credentials: { apiKey: "secret-key" },
-      transport: new FetchHttpTransport(async () => {
-        throw new Error("network must not be reached for a blocked target");
-      }),
+      transport: new FetchHttpTransport(
+        async () => {
+          throw new Error("network must not be reached for a blocked target");
+        },
+        undefined,
+        publicLookup,
+      ),
     });
     await rejects(
       () => (clients["source-fetch"] as SourceFetchClient).fetch("http://169.254.169.254/"),
@@ -134,7 +152,11 @@ test("source fetch still allows public targets through the SSRF guard", async ()
     id: "auto-public",
     settings: {},
     credentials: {},
-    transport: new FetchHttpTransport(async () => new Response("<p>公开正文</p>")),
+    transport: new FetchHttpTransport(
+      async () => new Response("<p>公开正文</p>"),
+      undefined,
+      publicLookup,
+    ),
   });
   const documents = await (clients["source-fetch"] as SourceFetchClient).fetch(
     "https://example.com/article",

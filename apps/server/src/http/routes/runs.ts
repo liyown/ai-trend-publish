@@ -127,22 +127,29 @@ const streamRunActivities = factory.createHandlers(
     const afterSequence = Math.max(headerSequence, querySequence);
     return streamSSE(c, async (stream) => {
       let replaying = true;
+      let closed = false;
       const pending: RunActivity[] = [];
-      const delivered = new Set<number>();
-      const deliver = async (activity: RunActivity) => {
-        if (
-          stream.aborted ||
-          delivered.has(activity.sequence) ||
-          activity.sequence <= afterSequence
-        )
-          return;
-        delivered.add(activity.sequence);
-        await stream.writeSSE({
-          id: String(activity.sequence),
-          event: "activity",
-          data: JSON.stringify(activity),
+      const delivered = new Map<string, number>();
+      let chain = Promise.resolve();
+      const enqueue = (task: () => Promise<void>): Promise<void> => {
+        chain = chain.then(task).catch(() => {
+          closed = true;
         });
+        return chain;
       };
+      const deliver = (activity: RunActivity): Promise<void> =>
+        enqueue(async () => {
+          if (stream.aborted || closed) return;
+          if (activity.sequence <= afterSequence) return;
+          const previous = delivered.get(activity.id) ?? 0;
+          if (activity.sequence <= previous) return;
+          delivered.set(activity.id, activity.sequence);
+          await stream.writeSSE({
+            id: String(activity.sequence),
+            event: "activity",
+            data: JSON.stringify(activity),
+          });
+        });
       const unsubscribe = runtime.events.subscribe(
         (event) => {
           if (event.type !== "run.activity" || !isRunActivity(event.data)) return;
@@ -161,6 +168,11 @@ const streamRunActivities = factory.createHandlers(
       }
       replaying = false;
       for (const activity of pending) await deliver(activity);
+      await chain;
+      if (closed || stream.aborted) {
+        unsubscribe();
+        return;
+      }
       await keepSseAlive(stream);
     });
   },
@@ -177,12 +189,19 @@ const streamModelOutput = factory.createHandlers(
     const jobsById = new Map(jobs.map((job) => [job.id, job]));
     return streamSSE(c, async (stream) => {
       let sequence = 0;
+      let closed = false;
+      let chain = Promise.resolve();
+      const enqueue = (task: () => Promise<void>): void => {
+        chain = chain.then(task).catch(() => {
+          closed = true;
+        });
+      };
       const unsubscribe = runtime.events.subscribe((event) => {
         if (!event.jobId || !isModelRuntimeEvent(event)) return;
-        void (async () => {
+        enqueue(async () => {
           const cached = jobsById.get(event.jobId!);
           const job = cached ?? (await runtime.jobs.get(event.jobId!));
-          if (!job || job.runId !== runId || stream.aborted) return;
+          if (!job || job.runId !== runId || stream.aborted || closed) return;
           jobsById.set(job.id, job);
           const sessionId = sessionIdForEvent(runId, job, event);
           const modelEvent: ModelStreamEvent = {
@@ -200,7 +219,7 @@ const streamModelOutput = factory.createHandlers(
             event: "model",
             data: JSON.stringify(modelEvent),
           });
-        })();
+        });
       });
       stream.onAbort(() => unsubscribe());
       await stream.write(": stream-open replayable=false\n\n");
@@ -208,16 +227,45 @@ const streamModelOutput = factory.createHandlers(
     });
   },
 );
+const destinationRetryLocks = new Set<string>();
 
 const resumeRun = factory.createHandlers(
   zValidator("param", runParam, jsonValidator),
   async (c) => {
     const runtime = await c.var.deps.getRuntime();
     const runId = c.req.valid("param").runId;
-    if (!(await runtime.runs.store.getRun(runId))) throw new HttpError("运行不存在", 404);
+    const run = await runtime.runs.store.getRun(runId);
+    if (!run) throw new HttpError("运行不存在", 404);
+    if (
+      run.status === RunStatus.Cancelled ||
+      run.status === RunStatus.Succeeded ||
+      run.status === RunStatus.Running
+    ) {
+      throw new HttpError(
+        run.status === RunStatus.Cancelled
+          ? "已取消的运行不能恢复"
+          : "只有失败或需要处理的运行才能恢复",
+        409,
+      );
+    }
     const jobs = (await runtime.jobs.list(undefined, 50_000)).filter((job) => job.runId === runId);
+    // A retried destination creates a child publish job; never replay the superseded parent job.
+    const supersededIds = new Set(
+      jobs
+        .filter(
+          (job) =>
+            job.type === JobType.PublishContent &&
+            typeof job.parentJobId === "string" &&
+            jobs.some((parent) => parent.id === job.parentJobId && parent.type === job.type),
+        )
+        .map((job) => job.parentJobId!),
+    );
     const candidates = jobs
-      .filter((item) => item.status === "failed" || item.status === "needs_attention")
+      .filter(
+        (item) =>
+          (item.status === "failed" || item.status === "needs_attention") &&
+          !supersededIds.has(item.id),
+      )
       .sort(
         (left, right) => Number(Boolean(right.parentJobId)) - Number(Boolean(left.parentJobId)),
       );
@@ -232,59 +280,94 @@ const resumeRun = factory.createHandlers(
   },
 );
 
+const cancelRun = factory.createHandlers(
+  zValidator("param", runParam, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const runId = c.req.valid("param").runId;
+    const detail = await runtime.runs.getDetail(runId);
+    if (!detail) throw new HttpError("运行不存在", 404);
+    const jobs = (await runtime.jobs.list(undefined, 50_000)).filter((job) => job.runId === runId);
+    const active =
+      jobs.some((job) => job.status === JobStatus.Queued || job.status === JobStatus.Running) ||
+      detail.sessions.some(
+        (session) => session.status === RunStatus.Queued || session.status === RunStatus.Running,
+      );
+    if (!active) throw new HttpError("只有等待中或运行中的运行才能取消", 409);
+    const cancelled = await runtime.runs.cancelRun(runId, runtime.cancellations);
+    return c.json(cancelled!, 202);
+  },
+);
+
 const retryDestination = factory.createHandlers(
   zValidator("param", destinationParam, jsonValidator),
   async (c) => {
     const runtime = await c.var.deps.getRuntime();
     const { runId, destinationId } = c.req.valid("param");
-    const detail = await runtime.runs.getDetail(runId);
-    if (!detail) throw new HttpError("运行不存在", 404);
-    const session = detail.sessions.find(
-      (item) => item.destination?.destinationId === destinationId,
-    );
-    if (!session) throw new HttpError("发布目的地运行不存在", 404);
-    if (session.status === RunStatus.NeedsAttention) {
-      throw new HttpError("该目的地存在未确认外部副作用，不能自动重试", 409);
+    const lockKey = `${runId}:${destinationId}`;
+    if (destinationRetryLocks.has(lockKey)) {
+      throw new HttpError("该目的地正在重试中，请勿重复提交", 409);
     }
-    if (session.status !== RunStatus.Failed) {
-      throw new HttpError("只有失败的目的地才能重试", 409);
+    destinationRetryLocks.add(lockKey);
+    try {
+      const detail = await runtime.runs.getDetail(runId);
+      if (!detail) throw new HttpError("运行不存在", 404);
+      if (detail.run.status === RunStatus.Cancelled) {
+        throw new HttpError("已取消的运行不能重试目的地", 409);
+      }
+      const session = detail.sessions.find(
+        (item) => item.destination?.destinationId === destinationId,
+      );
+      if (!session) throw new HttpError("发布目的地运行不存在", 404);
+      if (session.status === RunStatus.NeedsAttention) {
+        throw new HttpError("该目的地存在未确认外部副作用，不能自动重试", 409);
+      }
+      if (session.status !== RunStatus.Failed) {
+        throw new HttpError("只有失败的目的地才能重试", 409);
+      }
+      const sourceJobs = await Promise.all(session.jobIds.map((id) => runtime.jobs.get(id)));
+      const source = sourceJobs.findLast((job) => job?.type === JobType.PublishContent) as
+        | JobRecord<PublishContentInput>
+        | undefined;
+      const selection = (
+        await Promise.all(
+          (source?.input.destinations ?? []).map(async (item) => ({
+            item,
+            id: await publicationDestinationId({
+              accountId: item.accountId,
+              channel: session.destination?.channel ?? "unknown",
+              publicationType: item.publicationType,
+              layout: item.layout,
+              writingStyle: item.writingStyle,
+              options: item.options ?? {},
+            }),
+          })),
+        )
+      ).find((entry) => entry.id === destinationId)?.item;
+      if (!source || !selection || !detail.run.packageId) {
+        throw new HttpError("无法恢复该发布目的地的输入", 409);
+      }
+      await runtime.runs.store.updateSession({
+        ...session,
+        status: RunStatus.Queued,
+        attempt: session.attempt + 1,
+        error: undefined,
+        finishedAt: undefined,
+        updatedAt: new Date().toISOString(),
+      });
+      const job = await runtime.publishing.createPublishJob(
+        {
+          packageId: detail.run.packageId,
+          destinations: [selection],
+          retryOfJobId: source.id,
+        },
+        { runId, sessionId: session.id, parentJobId: source.id },
+      );
+      runtime.background.start(`publication:${job.id}`, () => runtime.publishing.resume(job.id));
+      return c.json({ job, run: (await runtime.runs.getDetail(runId))!.run }, 202);
+    } finally {
+      destinationRetryLocks.delete(lockKey);
     }
-    const sourceJobs = await Promise.all(session.jobIds.map((id) => runtime.jobs.get(id)));
-    const source = sourceJobs.findLast((job) => job?.type === JobType.PublishContent) as
-      | JobRecord<PublishContentInput>
-      | undefined;
-    const selection = (
-      await Promise.all(
-        (source?.input.destinations ?? []).map(async (item) => ({
-          item,
-          id: await publicationDestinationId({
-            accountId: item.accountId,
-            channel: session.destination?.channel ?? "unknown",
-            publicationType: item.publicationType,
-            layout: item.layout,
-            writingStyle: item.writingStyle,
-            options: item.options ?? {},
-          }),
-        })),
-      )
-    ).find((entry) => entry.id === destinationId)?.item;
-    if (!source || !selection || !detail.run.packageId) {
-      throw new HttpError("无法恢复该发布目的地的输入", 409);
-    }
-    await runtime.runs.store.updateSession({
-      ...session,
-      status: RunStatus.Queued,
-      attempt: session.attempt + 1,
-      error: undefined,
-      finishedAt: undefined,
-      updatedAt: new Date().toISOString(),
-    });
-    const job = await runtime.publishing.createPublishJob(
-      { packageId: detail.run.packageId, destinations: [selection] },
-      { runId, sessionId: session.id, parentJobId: source.id },
-    );
-    runtime.background.start(`publication:${job.id}`, () => runtime.publishing.resume(job.id));
-    return c.json({ job, run: (await runtime.runs.getDetail(runId))!.run }, 202);
   },
 );
 
@@ -317,12 +400,21 @@ const reconcileDestination = factory.createHandlers(
       resolution,
     });
     const succeeded = result.status === JobStatus.Succeeded;
+    const pending = result.status === JobStatus.NeedsAttention;
     const timestamp = new Date().toISOString();
     await runtime.runs.store.updateSession({
       ...session,
-      status: succeeded ? RunStatus.Succeeded : RunStatus.Failed,
-      error: succeeded ? undefined : "人工核销：确认外部副作用未发生",
-      finishedAt: timestamp,
+      status: pending
+        ? RunStatus.NeedsAttention
+        : succeeded
+          ? RunStatus.Succeeded
+          : RunStatus.Failed,
+      error: pending
+        ? "仍有其他目的地副作用待人工核销"
+        : succeeded
+          ? undefined
+          : "人工核销：确认外部副作用未发生",
+      finishedAt: pending ? undefined : timestamp,
       updatedAt: timestamp,
     });
     if (source.parentJobId) {
@@ -332,17 +424,31 @@ const reconcileDestination = factory.createHandlers(
         parent.type === JobType.RunAutomation &&
         (parent.status === JobStatus.NeedsAttention || parent.status === JobStatus.Failed)
       ) {
-        await runtime.jobs.update(
-          finishJob(
-            parent,
-            succeeded ? JobStatus.Succeeded : JobStatus.Failed,
-            {
-              output: parent.output,
-              error: succeeded ? undefined : "人工核销：确认外部副作用未发生",
-            },
-            new Date(timestamp),
-          ),
-        );
+        if (pending) {
+          await runtime.jobs.updateWhereStatus(parent.id, [JobStatus.NeedsAttention], (current) =>
+            finishJob(
+              current,
+              JobStatus.NeedsAttention,
+              { output: current.output, error: "仍有其他目的地副作用待人工核销" },
+              new Date(timestamp),
+            ),
+          );
+        } else {
+          await runtime.jobs.updateWhereStatus(
+            parent.id,
+            [JobStatus.NeedsAttention, JobStatus.Failed],
+            (current) =>
+              finishJob(
+                current,
+                succeeded ? JobStatus.Succeeded : JobStatus.Failed,
+                {
+                  output: current.output,
+                  error: succeeded ? undefined : "人工核销：确认外部副作用未发生",
+                },
+                new Date(timestamp),
+              ),
+          );
+        }
       }
     }
     await runtime.runs.reconcile(runId);
@@ -359,6 +465,7 @@ export const runRoutes = new Hono<{ Variables: AppVariables }>()
   .get("/api/runs/:runId/events", ...streamRunActivities)
   .get("/api/runs/:runId/model-stream", ...streamModelOutput)
   .post("/api/runs/:runId/resume", ...resumeRun)
+  .post("/api/runs/:runId/cancel", ...cancelRun)
   .post("/api/runs/:runId/destinations/:destinationId/retry", ...retryDestination)
   .post("/api/runs/:runId/destinations/:destinationId/reconcile", ...reconcileDestination);
 

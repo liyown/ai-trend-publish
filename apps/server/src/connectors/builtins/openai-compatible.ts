@@ -15,9 +15,20 @@ import type {
   JsonObject,
 } from "../types.ts";
 
+const optionalContextWindowTokens = z.preprocess(
+  (value) =>
+    value === "" || value === undefined || value === null || value === 0
+      ? undefined
+      : typeof value === "string"
+        ? Number(value)
+        : value,
+  z.number().int().min(1024).max(2_000_000).optional(),
+);
+
 const settingsSchema = z.object({
   baseUrl: z.string().url(),
   model: z.string().min(1),
+  contextWindowTokens: optionalContextWindowTokens,
 });
 
 const credentialsSchema = z.object({
@@ -67,6 +78,17 @@ export const openAICompatibleConnector = defineConnector({
       input: "text",
       required: true,
       order: 20,
+    },
+    {
+      key: "contextWindowTokens",
+      location: "settings",
+      label: "上下文窗口（tokens，可选）",
+      input: "number",
+      required: false,
+      placeholder: "例如 32768；留空按默认 64000 目标",
+      description:
+        "用于 Agent 自动裁剪对话上下文。本地模型或小上下文模型建议填写真实窗口（如 8192、32768），留空使用默认 64000 tokens 目标。",
+      order: 25,
     },
     {
       key: "apiKey",
@@ -142,7 +164,11 @@ export const openAICompatibleConnector = defineConnector({
           message: `模型「${model}」未返回有效响应，请确认模型名称正确`,
         });
       }
-      return `连接成功，模型「${data.model || model}」对话与 Tool Calling 协议均可用`;
+      const contextWindowTokens = context.settings.contextWindowTokens;
+      const contextNote = contextWindowTokens
+        ? `；已配置上下文窗口 ${contextWindowTokens} tokens`
+        : "";
+      return `连接成功，模型「${data.model || model}」对话与 Tool Calling 协议均可用${contextNote}`;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (/tool|function|unsupported|not support/i.test(message)) {
@@ -158,7 +184,12 @@ export const openAICompatibleConnector = defineConnector({
 });
 
 class OpenAICompatibleChatClient implements ChatClient {
-  constructor(private readonly context: ConnectorCreateContext<Settings, Credentials>) {}
+  readonly capabilities: { contextWindowTokens?: number };
+
+  constructor(private readonly context: ConnectorCreateContext<Settings, Credentials>) {
+    const contextWindowTokens = context.settings.contextWindowTokens;
+    this.capabilities = contextWindowTokens ? { contextWindowTokens } : {};
+  }
 
   async complete(input: ChatInput, callContext: CallContext = {}): Promise<ChatOutput> {
     const body: JsonObject = {

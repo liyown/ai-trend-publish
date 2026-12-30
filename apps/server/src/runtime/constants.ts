@@ -7,6 +7,7 @@ export const JobStatus = {
   Degraded: "degraded",
   Failed: "failed",
   NeedsAttention: "needs_attention",
+  Cancelled: "cancelled",
 } as const;
 export type JobStatus = ValueOf<typeof JobStatus>;
 

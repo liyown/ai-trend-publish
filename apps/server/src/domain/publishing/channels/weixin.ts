@@ -8,6 +8,8 @@ import {
   ConnectorError,
   ConnectorOutcome,
   environmentAwareFetch,
+  safePublicFetch,
+  type HostLookup,
   type WeixinAssetInput,
   type WeixinClient,
   type ChatClient,
@@ -80,6 +82,8 @@ export interface WeixinChannelAdapterOptions {
   model?: ChatClient;
   fetcher?: typeof fetch;
   objectStorage?: ObjectStorage;
+  /** DNS resolver override for safe public asset fetches (tests). */
+  lookup?: HostLookup;
 }
 
 export class WeixinChannelAdapter implements ChannelAdapter {
@@ -191,6 +195,7 @@ export class WeixinChannelAdapter implements ChannelAdapter {
       task: context.task,
       fetcher: this.options.fetcher,
       objectStorage: this.options.objectStorage,
+      lookup: this.options.lookup,
     }).prepare({ contentPackage, destination, account, layout });
   }
 
@@ -329,10 +334,24 @@ export class WeixinChannelAdapter implements ChannelAdapter {
 export class FetchPublicationAssetLoader implements PublicationAssetLoader {
   private readonly fetcher: typeof fetch;
   private readonly objects?: ObjectStorageReader;
+  private readonly lookup?: HostLookup;
+  private readonly maxBytes?: number;
+  private readonly timeoutMs?: number;
 
-  constructor(options: { fetcher?: typeof fetch; objects?: ObjectStorageReader } = {}) {
+  constructor(
+    options: {
+      fetcher?: typeof fetch;
+      objects?: ObjectStorageReader;
+      lookup?: HostLookup;
+      maxBytes?: number;
+      timeoutMs?: number;
+    } = {},
+  ) {
     this.fetcher = options.fetcher ?? environmentAwareFetch;
     this.objects = options.objects;
+    this.lookup = options.lookup;
+    this.maxBytes = options.maxBytes;
+    this.timeoutMs = options.timeoutMs;
   }
 
   async load(asset: ContentAsset, signal: AbortSignal): Promise<LoadedAsset> {
@@ -351,11 +370,17 @@ export class FetchPublicationAssetLoader implements PublicationAssetLoader {
         filename: assetFilename(asset, contentType),
       };
     }
-    const response = await this.fetcher(asset.source.uri, { signal });
-    if (!response.ok) throw new Error(`素材下载失败：HTTP ${response.status}`);
-    const contentType = response.headers.get("content-type")?.split(";")[0]?.trim();
+    const fetched = await safePublicFetch(asset.source.uri, {
+      fetcher: this.fetcher,
+      signal,
+      lookup: this.lookup,
+      ...(this.maxBytes !== undefined ? { maxBytes: this.maxBytes } : {}),
+      ...(this.timeoutMs !== undefined ? { timeoutMs: this.timeoutMs } : {}),
+      resourceLabel: "素材",
+    });
+    const contentType = fetched.contentType;
     return {
-      bytes: new Uint8Array(await response.arrayBuffer()),
+      bytes: fetched.bytes,
       mimeType: contentType || asset.mimeType || "application/octet-stream",
       filename: assetFilename(asset, contentType),
     };

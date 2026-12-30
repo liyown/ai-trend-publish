@@ -59,31 +59,55 @@ export class MemoryTaskStore implements TaskStore {
     return { kind: TaskClaimKind.Claimed, record };
   }
 
-  succeed<T>(jobId: string, taskId: string, output: T, now: string): Promise<TaskRecord<T>> {
-    return Promise.resolve(this.complete(jobId, taskId, TaskStatus.Succeeded, now, { output }));
+  async succeed<T>(
+    jobId: string,
+    taskId: string,
+    output: T,
+    now: string,
+    expectedAttempt?: number,
+  ): Promise<TaskRecord<T>> {
+    return this.complete(jobId, taskId, TaskStatus.Succeeded, now, { output }, expectedAttempt);
   }
 
-  degrade<T>(
+  async degrade<T>(
     jobId: string,
     taskId: string,
     output: T,
     error: string,
     now: string,
+    expectedAttempt?: number,
   ): Promise<TaskRecord<T>> {
-    return Promise.resolve(
-      this.complete(jobId, taskId, TaskStatus.Degraded, now, { output, error }),
+    return this.complete(
+      jobId,
+      taskId,
+      TaskStatus.Degraded,
+      now,
+      { output, error },
+      expectedAttempt,
     );
   }
 
-  fail(jobId: string, taskId: string, error: string, now: string): Promise<TaskRecord> {
-    return Promise.resolve(this.complete(jobId, taskId, TaskStatus.Failed, now, { error }));
+  async fail(
+    jobId: string,
+    taskId: string,
+    error: string,
+    now: string,
+    expectedAttempt?: number,
+  ): Promise<TaskRecord> {
+    return this.complete(jobId, taskId, TaskStatus.Failed, now, { error }, expectedAttempt);
   }
 
-  markUnknown(jobId: string, taskId: string, error: string, now: string): Promise<TaskRecord> {
-    return Promise.resolve(this.complete(jobId, taskId, TaskStatus.Unknown, now, { error }));
+  async markUnknown(
+    jobId: string,
+    taskId: string,
+    error: string,
+    now: string,
+    expectedAttempt?: number,
+  ): Promise<TaskRecord> {
+    return this.complete(jobId, taskId, TaskStatus.Unknown, now, { error }, expectedAttempt);
   }
 
-  resolve<T = unknown>(
+  async resolve<T = unknown>(
     jobId: string,
     taskId: string,
     resolution: { outcome: "failed"; error: string } | { outcome: "succeeded"; output: T },
@@ -99,7 +123,7 @@ export class MemoryTaskStore implements TaskStore {
         ? finish(existing, TaskStatus.Failed, now, { error: resolution.error })
         : finish(existing, TaskStatus.Succeeded, now, { output: resolution.output });
     this.records.set(key, clone(record));
-    return Promise.resolve(clone(record));
+    return clone(record);
   }
 
   get<T = unknown>(jobId: string, taskId: string): Promise<TaskRecord<T> | null> {
@@ -120,6 +144,23 @@ export class MemoryTaskStore implements TaskStore {
     this.records.set(taskKey(record.jobId, record.taskId), clone(record));
   }
 
+  async copyCheckpoints(
+    fromJobId: string,
+    toJobId: string,
+    predicate: (task: TaskRecord) => boolean,
+    _now: string,
+  ): Promise<number> {
+    let copied = 0;
+    for (const record of [...this.records.values()]) {
+      if (record.jobId !== fromJobId || !predicate(record)) continue;
+      const key = taskKey(toJobId, record.taskId);
+      if (this.records.has(key)) continue;
+      this.records.set(key, clone({ ...record, jobId: toJobId }));
+      copied += 1;
+    }
+    return copied;
+  }
+
   expireLeases(jobId: string, now: string): Promise<void> {
     for (const [key, record] of this.records) {
       if (record.jobId === jobId && record.status === TaskStatus.Running) {
@@ -135,11 +176,15 @@ export class MemoryTaskStore implements TaskStore {
     status: Exclude<TaskStatus, typeof TaskStatus.Running>,
     now: string,
     patch: { output?: T; error?: string },
+    expectedAttempt?: number,
   ): TaskRecord<T> {
     const key = taskKey(jobId, taskId);
     const existing = this.records.get(key) as TaskRecord<T> | undefined;
     if (!existing || existing.status !== TaskStatus.Running) {
       throw new Error(`任务 ${jobId}/${taskId} 没有处于运行状态`);
+    }
+    if (expectedAttempt !== undefined && existing.attempt !== expectedAttempt) {
+      throw new Error(`任务 ${jobId}/${taskId} 的尝试版本已过期`);
     }
     const record = finish(existing, status, now, patch);
     this.records.set(key, clone(record));

@@ -78,7 +78,7 @@ export function PublishingPage({
     <PageGrid>
       <EntityList
         title="发布账号"
-        description="账号统一维护渠道接入和发布器工具；系统会自动匹配对应的独立渠道 ReAct 会话。"
+        description="账号统一维护渠道接入、发布辅助连接与默认排版；运行时会自动匹配对应渠道的发布流程。"
         compact
         summary={`共 ${data?.total ?? 0} 个账号`}
         action={

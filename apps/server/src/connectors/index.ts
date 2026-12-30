@@ -4,6 +4,7 @@ export * from "./errors.ts";
 export * from "./http.ts";
 export * from "./registry.ts";
 export * from "./runtime.ts";
+export * from "./safe-public-fetch.ts";
 export * from "./types.ts";
 export * from "./url-policy.ts";
 export * from "./builtins/index.ts";

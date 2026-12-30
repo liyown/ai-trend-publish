@@ -88,6 +88,7 @@ export class ResearchRouter {
     context: ArticleOperationContext,
     fetchOptions: ResearchFetchOptions = {},
   ): Promise<MaterialSnapshot[]> {
+    throwIfAborted(context.signal);
     const url = rawUrl.trim();
     assertPublicHttpUrl(url);
     const call = {
@@ -100,6 +101,7 @@ export class ResearchRouter {
 
     // 1. Explicit preferred connection override
     if (!fetchOptions.useBuiltIn && fetchOptions.preferredConnectionId) {
+      throwIfAborted(context.signal);
       try {
         const docs = await (
           await this.options.connectors.get(
@@ -107,35 +109,43 @@ export class ResearchRouter {
             SourceFetchCapability,
           )
         ).fetch(url, call);
+        throwIfAborted(context.signal);
         if (docs.length) {
           return await toMaterialSnapshots(docs, fetchOptions.preferredConnectionId, context);
         }
       } catch (error) {
+        rethrowIfAborted(context.signal, error);
         errors.push(`preferred(${fetchOptions.preferredConnectionId}): ${describe(error)}`);
       }
     }
 
     // 2. Specialized URL type routing: PDF, YouTube, Bilibili, Audio
     if (isPdfUrl(url) && this.options.connectors.hasBuiltIn("pdf-document")) {
+      throwIfAborted(context.signal);
       try {
         const docs = await this.options.connectors
           .getBuiltIn("pdf-document", SourceFetchCapability)
           .fetch(url, call);
+        throwIfAborted(context.signal);
         if (docs.length) return await toMaterialSnapshots(docs, "builtin:pdf-document", context);
       } catch (error) {
+        rethrowIfAborted(context.signal, error);
         errors.push(`pdf-document: ${describe(error)}`);
       }
     }
 
     if (isYoutubeVideoUrl(url) && this.options.connectors.hasBuiltIn("youtube-transcript")) {
+      throwIfAborted(context.signal);
       try {
         const docs = await this.options.connectors
           .getBuiltIn("youtube-transcript", SourceFetchCapability)
           .fetch(url, call);
+        throwIfAborted(context.signal);
         if (docs.length) {
           return await toMaterialSnapshots(docs, "builtin:youtube-transcript", context);
         }
       } catch (error) {
+        rethrowIfAborted(context.signal, error);
         errors.push(`youtube-transcript: ${describe(error)}`);
       }
     }
@@ -145,14 +155,17 @@ export class ResearchRouter {
         const ext = await this.tryExtensionCapture(url, context);
         if (ext) return ext;
       }
+      throwIfAborted(context.signal);
       try {
         const docs = await this.options.connectors
           .getBuiltIn("bilibili-subtitle", SourceFetchCapability)
           .fetch(url, call);
+        throwIfAborted(context.signal);
         if (docs.length) {
           return await toMaterialSnapshots(docs, "builtin:bilibili-subtitle", context);
         }
       } catch (error) {
+        rethrowIfAborted(context.signal, error);
         errors.push(`bilibili-subtitle: ${describe(error)}`);
       }
     }
@@ -160,18 +173,22 @@ export class ResearchRouter {
     if (isAudioUrl(url)) {
       const asrConnections = await this.listPreferredConnections("audio-transcribe");
       for (const conn of asrConnections) {
+        throwIfAborted(context.signal);
         try {
           const docs = await (
             await this.options.connectors.get(conn.id, SourceFetchCapability)
           ).fetch(url, call);
+          throwIfAborted(context.signal);
           if (docs.length) return await toMaterialSnapshots(docs, conn.id, context);
         } catch (error) {
+          rethrowIfAborted(context.signal, error);
           errors.push(`asr(${conn.name}): ${describe(error)}`);
         }
       }
     }
 
     // 3. Login-walled sites or explicit extension preference: try online paired extension first
+    throwIfAborted(context.signal);
     const preferExtension =
       !fetchOptions.useBuiltIn && (Boolean(fetchOptions.useExtension) || isLoginWalledUrl(url));
     if (preferExtension) {
@@ -193,24 +210,30 @@ export class ResearchRouter {
       ) {
         continue;
       }
+      throwIfAborted(context.signal);
       try {
         const docs = await (
           await this.options.connectors.get(conn.id, SourceFetchCapability)
         ).fetch(url, call);
+        throwIfAborted(context.signal);
         if (docs.length) return await toMaterialSnapshots(docs, conn.id, context);
       } catch (error) {
+        rethrowIfAborted(context.signal, error);
         errors.push(`${conn.connectorId}(${conn.name}): ${describe(error)}`);
       }
     }
 
     // 5. Built-in zero-config web extractor ("auto")
     if (this.options.connectors.hasBuiltIn("auto")) {
+      throwIfAborted(context.signal);
       try {
         const docs = await this.options.connectors
           .getBuiltIn("auto", SourceFetchCapability)
           .fetch(url, call);
+        throwIfAborted(context.signal);
         if (docs.length) return await toMaterialSnapshots(docs, "builtin:auto", context);
       } catch (error) {
+        rethrowIfAborted(context.signal, error);
         errors.push(`auto: ${describe(error)}`);
       }
     }
@@ -221,6 +244,7 @@ export class ResearchRouter {
       if (captured) return captured;
     }
 
+    throwIfAborted(context.signal);
     throw new Error(
       `无法抓取网页 ${url}${errors.length ? `（已尝试：${errors.join("；")}）` : ""}`,
     );
@@ -231,6 +255,7 @@ export class ResearchRouter {
     context: ArticleOperationContext,
     searchOptions: ResearchSearchOptions = {},
   ): Promise<ResearchCandidate[]> {
+    throwIfAborted(context.signal);
     const trimmed = query.trim();
     if (!trimmed) return [];
     const call = {
@@ -253,6 +278,7 @@ export class ResearchRouter {
     }
 
     for (const conn of ordered) {
+      throwIfAborted(context.signal);
       try {
         const client = await this.options.connectors.get(conn.id, SourceSearchCapability);
         const candidates = await client.search(
@@ -267,9 +293,11 @@ export class ResearchRouter {
           },
           call,
         );
+        throwIfAborted(context.signal);
         const filtered = applyExcludeDomains(candidates, searchOptions.excludeDomains);
         if (filtered.length > 0) return filtered;
       } catch (error) {
+        rethrowIfAborted(context.signal, error);
         errors.push(`${conn.connectorId}(${conn.name}): ${describe(error)}`);
       }
     }
@@ -277,6 +305,7 @@ export class ResearchRouter {
     // Built-in zero-config search fallback (DuckDuckGo -> GDELT / HackerNews)
     for (const builtInId of ["duckduckgo", "hackernews", "gdelt"]) {
       if (!this.options.connectors.hasBuiltIn(builtInId)) continue;
+      throwIfAborted(context.signal);
       try {
         const client = this.options.connectors.getBuiltIn(builtInId, SourceSearchCapability);
         const candidates = await client.search(
@@ -291,13 +320,16 @@ export class ResearchRouter {
           },
           call,
         );
+        throwIfAborted(context.signal);
         const filtered = applyExcludeDomains(candidates, searchOptions.excludeDomains);
         if (filtered.length > 0) return filtered;
       } catch (error) {
+        rethrowIfAborted(context.signal, error);
         errors.push(`${builtInId}: ${describe(error)}`);
       }
     }
 
+    throwIfAborted(context.signal);
     if (errors.length) {
       throw new Error(`联网搜索失败（已尝试：${errors.join("；")}）`);
     }
@@ -308,6 +340,7 @@ export class ResearchRouter {
     input: ResearchFeedInput,
     context: ArticleOperationContext,
   ): Promise<ResearchCandidate[]> {
+    throwIfAborted(context.signal);
     const call = {
       signal: context.signal,
       traceId: context.task.jobId,
@@ -321,10 +354,14 @@ export class ResearchRouter {
         ? matching.find((conn) => conn.id === input.rsshubConnectionId)
         : matching[0];
       if (preferred) {
+        throwIfAborted(context.signal);
         const client = await this.options.connectors.get(preferred.id, SourceFeedCapability);
-        return await client.list(input, call);
+        const candidates = await client.list(input, call);
+        throwIfAborted(context.signal);
+        return candidates;
       }
       // Graceful public fallback if user hasn't configured a private RSSHub instance
+      throwIfAborted(context.signal);
       const route = input.target.trim().startsWith("http")
         ? input.target.trim()
         : `https://rsshub.app/${input.target.trim().replace(/^\/+/, "")}`;
@@ -334,6 +371,7 @@ export class ResearchRouter {
         { url: route, method: "GET", headers: { "User-Agent": "TrendPublish/4.0" } },
         call,
       );
+      throwIfAborted(context.signal);
       const entries = parseFeedXml(response.text(), route);
       const candidates: ResearchCandidate[] = entries.map((entry, index) => ({
         id: `rsshub-${index}-${crypto.randomUUID()}`,
@@ -349,16 +387,22 @@ export class ResearchRouter {
 
     const builtInId = input.feedType;
     if (this.options.connectors.hasBuiltIn(builtInId)) {
+      throwIfAborted(context.signal);
       const client = this.options.connectors.getBuiltIn(builtInId, SourceFeedCapability);
-      return await client.list(input, call);
+      const candidates = await client.list(input, call);
+      throwIfAborted(context.signal);
+      return candidates;
     }
 
     // Fallback to any configured feed connection matching this connectorId
     const configured = await this.listPreferredConnections("source-feed", [builtInId]);
     const matched = configured.find((conn) => conn.connectorId === builtInId);
     if (matched) {
+      throwIfAborted(context.signal);
       const client = await this.options.connectors.get(matched.id, SourceFeedCapability);
-      return await client.list(input, call);
+      const candidates = await client.list(input, call);
+      throwIfAborted(context.signal);
+      return candidates;
     }
 
     throw new Error(`不支持的订阅/榜单类型：${input.feedType}`);
@@ -370,16 +414,21 @@ export class ResearchRouter {
    */
   async embedTexts(texts: string[], signal?: AbortSignal): Promise<number[][] | null> {
     if (!texts.length) return null;
+    if (signal) throwIfAborted(signal);
     try {
       const embeddingConnections =
         await this.options.connectionManager.listByCapability("embedding");
       const preferred = embeddingConnections[0];
       if (!preferred) return null;
+      if (signal) throwIfAborted(signal);
       const client = await this.options.connectors.get(preferred.id, EmbeddingCapability);
       const result = await client.embed({ input: texts }, { signal });
+      if (signal) throwIfAborted(signal);
       if (!result.embeddings || result.embeddings.length !== texts.length) return null;
       return result.embeddings;
-    } catch {
+    } catch (error) {
+      if (signal) rethrowIfAborted(signal, error);
+      else if (isAbortError(error)) throw error;
       return null;
     }
   }
@@ -445,22 +494,28 @@ export class ResearchRouter {
     context: ArticleOperationContext,
   ): Promise<MaterialSnapshot[] | null> {
     if (!this.options.executors) return null;
+    throwIfAborted(context.signal);
     const extensionConnections = await this.listPreferredConnections("browser-extension");
     for (const conn of extensionConnections) {
+      throwIfAborted(context.signal);
       try {
         const status = await this.options.executors.getExecutorStatus(conn.id, context.now());
+        throwIfAborted(context.signal);
         if (!status?.online) continue;
+        throwIfAborted(context.signal);
         const capture = await this.options.executors.enqueueCapture({
           executorConnectionId: conn.id,
           url,
           jobId: context.task.jobId,
           now: context.now(),
         });
+        throwIfAborted(context.signal);
         const finished = await this.options.executors.waitForCapture(
           capture.id,
           30_000,
           context.signal,
         );
+        throwIfAborted(context.signal);
         if (!finished || finished.status !== "succeeded" || !finished.result) continue;
         const captured = finished.result;
         const retrievedAt = context.now().toISOString();
@@ -489,7 +544,8 @@ export class ResearchRouter {
             },
           },
         ];
-      } catch {
+      } catch (error) {
+        rethrowIfAborted(context.signal, error);
         // Fall through cleanly to next engine.
       }
     }
@@ -612,4 +668,21 @@ export function isLoginWalledUrl(rawUrl: string): boolean {
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function isAbortError(error: unknown): boolean {
+  return (error instanceof DOMException || error instanceof Error) && error.name === "AbortError";
+}
+
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException("请求已取消", "AbortError");
+}
+
+function throwIfAborted(signal: AbortSignal): void {
+  if (signal.aborted) throw abortReason(signal);
+}
+
+function rethrowIfAborted(signal: AbortSignal, error: unknown): void {
+  if (signal.aborted) throw abortReason(signal);
+  if (isAbortError(error)) throw error;
 }

@@ -38,6 +38,8 @@ export interface AutomationSchedulerOptions {
   intervalMs?: number;
   /** 允许补触发的最近窗口；超过该窗口的错过触发不再回填，避免重启后批量补发。 */
   catchUpWindowMs?: number;
+  /** 单个热点探测的超时时间；默认 60 秒，避免慢探测拖住整轮调度。 */
+  hotspotProbeTimeoutMs?: number;
 }
 
 /**
@@ -48,6 +50,7 @@ export class AutomationScheduler {
   private readonly now: () => Date;
   private readonly intervalMs: number;
   private readonly catchUpWindowMs: number;
+  private readonly hotspotProbeTimeoutMs: number;
   private timer?: ReturnType<typeof setInterval>;
   private ticking = false;
   private readonly probedHotspotBuckets = new Map<string, number>();
@@ -57,6 +60,7 @@ export class AutomationScheduler {
     this.now = options.now ?? (() => new Date());
     this.intervalMs = options.intervalMs ?? 30_000;
     this.catchUpWindowMs = options.catchUpWindowMs ?? 120_000;
+    this.hotspotProbeTimeoutMs = options.hotspotProbeTimeoutMs ?? 60_000;
   }
 
   start(): void {
@@ -93,57 +97,103 @@ export class AutomationScheduler {
           logger.error("定时维护任务失败:", error instanceof Error ? error.message : String(error));
         });
       }
+      const scheduled: Automation[] = [];
+      const hotspots: Automation[] = [];
       for (const automation of automations) {
         if (!automation.enabled) continue;
-        if (automation.trigger.type === "schedule") {
-          const fireAt = previousFireTime(
-            automation.trigger.cron,
-            automation.trigger.timezone,
-            now,
-          );
-          if (!fireAt) continue;
-          if (now.getTime() - fireAt.getTime() > this.catchUpWindowMs) continue;
-          const jobId = scheduledJobId(automation.id, fireAt);
-          if (await this.options.jobs.get(jobId)) continue;
-          try {
-            await this.fire(automation.id, automation.contentPlanId, jobId);
-          } catch (error) {
-            logger.error(
-              `定时触发失败 (${automation.name}):`,
-              error instanceof Error ? error.message : String(error),
-            );
-          }
-          continue;
+        if (automation.trigger.type === "schedule") scheduled.push(automation);
+        else if (automation.trigger.type === "hotspot" && this.options.hotspotProbe) {
+          hotspots.push(automation);
         }
-        if (automation.trigger.type === "hotspot" && this.options.hotspotProbe) {
-          const intervalMs = Math.max(5, automation.trigger.intervalMinutes) * 60_000;
-          const bucketMs = Math.floor(now.getTime() / intervalMs) * intervalMs;
-          if (this.probedHotspotBuckets.get(automation.id) === bucketMs) continue;
-          const jobId = hotspotJobId(automation.id, new Date(bucketMs));
-          if (await this.options.jobs.get(jobId)) {
-            this.probedHotspotBuckets.set(automation.id, bucketMs);
-            continue;
-          }
-          const plan = await this.options.workspace.get(
-            WorkspaceKind.ContentPlan,
-            automation.contentPlanId,
-          );
-          if (!plan || !plan.enabled) continue;
-          this.probedHotspotBuckets.set(automation.id, bucketMs);
-          try {
-            const probe = await this.options.hotspotProbe(automation, plan, now);
-            if (!probe.triggered) continue;
-            await this.fire(automation.id, automation.contentPlanId, jobId, probe.topic);
-          } catch (error) {
-            logger.error(
-              `热点探测失败 (${automation.name}):`,
-              error instanceof Error ? error.message : String(error),
-            );
-          }
-        }
+      }
+      // Evaluate and fire schedule triggers first so slow hotspot probes can never let a due
+      // schedule run miss its catch-up window.
+      await Promise.allSettled(
+        scheduled.map((automation) => this.handleScheduleAutomation(automation, now)),
+      );
+      if (hotspots.length > 0) {
+        // Probes run concurrently with an independent timeout per automation; one slow probe
+        // must not block the rest of the tick.
+        await Promise.allSettled(
+          hotspots.map((automation) => this.handleHotspotAutomation(automation, now)),
+        );
       }
     } finally {
       this.ticking = false;
+    }
+  }
+
+  private async handleScheduleAutomation(automation: Automation, now: Date): Promise<void> {
+    if (automation.trigger.type !== "schedule") return;
+    const fireAt = previousFireTime(automation.trigger.cron, automation.trigger.timezone, now);
+    if (!fireAt) return;
+    if (now.getTime() - fireAt.getTime() > this.catchUpWindowMs) return;
+    const jobId = scheduledJobId(automation.id, fireAt);
+    if (await this.options.jobs.get(jobId)) return;
+    try {
+      await this.fire(automation.id, automation.contentPlanId, jobId);
+    } catch (error) {
+      logger.error(
+        `定时触发失败 (${automation.name}):`,
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+
+  private async handleHotspotAutomation(automation: Automation, now: Date): Promise<void> {
+    const probeFn = this.options.hotspotProbe;
+    if (automation.trigger.type !== "hotspot" || !probeFn) return;
+    const intervalMs = Math.max(5, automation.trigger.intervalMinutes) * 60_000;
+    const bucketMs = Math.floor(now.getTime() / intervalMs) * intervalMs;
+    if (this.probedHotspotBuckets.get(automation.id) === bucketMs) return;
+    const jobId = hotspotJobId(automation.id, new Date(bucketMs));
+    if (await this.options.jobs.get(jobId)) {
+      this.probedHotspotBuckets.set(automation.id, bucketMs);
+      return;
+    }
+    const plan = await this.options.workspace.get(
+      WorkspaceKind.ContentPlan,
+      automation.contentPlanId,
+    );
+    if (!plan || !plan.enabled) return;
+    this.probedHotspotBuckets.set(automation.id, bucketMs);
+    try {
+      const probe = await this.runHotspotProbe(probeFn, automation, plan, now);
+      if (!probe.triggered) return;
+      await this.fire(automation.id, automation.contentPlanId, jobId, probe.topic);
+    } catch (error) {
+      logger.error(
+        `热点探测失败 (${automation.name}):`,
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+
+  private async runHotspotProbe(
+    probeFn: NonNullable<AutomationSchedulerOptions["hotspotProbe"]>,
+    automation: Automation,
+    plan: ContentPlan,
+    now: Date,
+  ): Promise<HotspotProbeResult> {
+    const timeoutMs = this.hotspotProbeTimeoutMs;
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      return await probeFn(automation, plan, now);
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`热点探测超时（${Math.round(timeoutMs / 1000)} 秒）`)),
+        timeoutMs,
+      );
+      timer.unref?.();
+    });
+    const probe = probeFn(automation, plan, now);
+    // Keep an attached rejection handler so a late failure after timeout is not unhandled.
+    probe.catch(() => undefined);
+    try {
+      return await Promise.race([probe, timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 

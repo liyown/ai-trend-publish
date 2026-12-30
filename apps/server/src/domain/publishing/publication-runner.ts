@@ -61,6 +61,10 @@ const DEFAULT_MAX_CONCURRENCY = 3;
 export class PublicationRunner {
   private readonly now: () => Date;
   private readonly maxConcurrency: number;
+  private readonly destinationLocks = new Map<
+    string,
+    { tail: Promise<void>; pending: number; lastSucceededReceipt?: PublishReceipt }
+  >();
 
   constructor(
     private readonly channels: ChannelRegistry,
@@ -123,31 +127,22 @@ export class PublicationRunner {
         } catch (error) {
           return failedDestination(destination, account.id, errorMessage(error));
         }
-        let image: ImageClient | undefined;
-        try {
-          const imageTools =
-            profile.definition.publisherTools?.filter((tool) => tool.capability === "image") ?? [];
-          if (imageTools.length > 0) {
-            image = this.options.resolveImage
-              ? await this.options.resolveImage(request.contentPackage, destination, account)
-              : undefined;
-            if (!image && imageTools.some((tool) => tool.required)) {
-              throw new Error("发布账号未配置可用的图片生成连接");
-            }
-          }
-        } catch (error) {
-          return failedDestination(destination, account.id, errorMessage(error));
-        }
-        return await this.publishDestination(
-          request,
-          destination,
-          account,
-          adapter,
-          model,
-          modelResolutionError,
-          image,
-          task.scope(`destination:${destination.id}`),
-          executionOptions,
+        return await this.withDestinationLock(
+          `${request.contentPackage.id}:${destination.id}`,
+          ({ previousReceipt, onSucceededReceipt }) =>
+            this.publishDestination(
+              request,
+              destination,
+              account,
+              adapter,
+              profile,
+              model,
+              modelResolutionError,
+              task.scope(`destination:${destination.id}`),
+              executionOptions,
+              previousReceipt,
+              onSucceededReceipt,
+            ),
         );
       },
     );
@@ -165,16 +160,20 @@ export class PublicationRunner {
     destination: PublicationDestination,
     account: ChannelAccount,
     adapter: ChannelAdapter,
+    profile: PublicationTypeProfile,
     model: ChatClient | undefined,
     modelResolutionError: string | undefined,
-    image: ImageClient | undefined,
     task: TaskContext,
-    executionOptions?: PublishExecutionOptions,
+    executionOptions: PublishExecutionOptions | undefined,
+    previousReceipt: PublishReceipt | undefined,
+    onSucceededReceipt: (receipt: PublishReceipt) => void,
   ): Promise<DestinationPublicationResult> {
     // 台账中已有成功回执（含人工核销补录）时直接复用，杜绝跨请求重复发布同一目的地。
-    const existingReceipt = await this.options.lookupReceipt?.(
+    // 必须在解析可选图片连接之前完成，避免已成功目的地因图片连接被禁用而误报失败。
+    const existingReceipt = await this.lookupExistingReceipt(
       request.contentPackage.id,
       destination.id,
+      previousReceipt,
     );
     if (existingReceipt && existingReceipt.status === PublicationTargetStatus.Succeeded) {
       return {
@@ -183,6 +182,21 @@ export class PublicationRunner {
         status: PublicationTargetStatus.Succeeded,
         receipt: existingReceipt,
       };
+    }
+    let image: ImageClient | undefined;
+    try {
+      const imageTools =
+        profile.definition.publisherTools?.filter((tool) => tool.capability === "image") ?? [];
+      if (imageTools.length > 0) {
+        image = this.options.resolveImage
+          ? await this.options.resolveImage(request.contentPackage, destination, account)
+          : undefined;
+        if (!image && imageTools.some((tool) => tool.required)) {
+          throw new Error("发布账号未配置可用的图片生成连接");
+        }
+      }
+    } catch (error) {
+      return failedDestination(destination, account.id, errorMessage(error));
     }
     let prepared: PreparedPublication;
     try {
@@ -319,6 +333,9 @@ export class PublicationRunner {
         },
         async () => receipt,
       );
+      if (savedReceipt.status === PublicationTargetStatus.Succeeded) {
+        onSucceededReceipt(savedReceipt);
+      }
       return destinationResult(destination, account, prepared, savedReceipt);
     } catch (error) {
       const unknown = error instanceof TaskNeedsAttentionError;
@@ -329,6 +346,59 @@ export class PublicationRunner {
         prepared,
         error: errorMessage(error),
       };
+    }
+  }
+
+  private async lookupExistingReceipt(
+    packageId: string,
+    destinationId: string,
+    previousReceipt: PublishReceipt | undefined,
+  ): Promise<PublishReceipt | undefined> {
+    const ledger = await this.options.lookupReceipt?.(packageId, destinationId);
+    if (ledger?.status === PublicationTargetStatus.Succeeded) return ledger;
+    if (previousReceipt?.status === PublicationTargetStatus.Succeeded) return previousReceipt;
+    return ledger;
+  }
+
+  private async withDestinationLock<T>(
+    key: string,
+    action: (state: {
+      previousReceipt?: PublishReceipt;
+      onSucceededReceipt: (receipt: PublishReceipt) => void;
+    }) => Promise<T>,
+  ): Promise<T> {
+    let state = this.destinationLocks.get(key);
+    let previous: Promise<void>;
+    if (state) {
+      previous = state.tail;
+      state.pending += 1;
+    } else {
+      state = { tail: Promise.resolve(), pending: 1 };
+      this.destinationLocks.set(key, state);
+      previous = Promise.resolve();
+    }
+    const currentState = state;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.catch(() => undefined).then(() => gate);
+    currentState.tail = tail;
+    await previous.catch(() => undefined);
+    const previousReceipt = currentState.lastSucceededReceipt;
+    try {
+      return await action({
+        ...(previousReceipt ? { previousReceipt } : {}),
+        onSucceededReceipt: (receipt) => {
+          currentState.lastSucceededReceipt = receipt;
+        },
+      });
+    } finally {
+      currentState.pending -= 1;
+      release();
+      if (currentState.pending === 0) {
+        this.destinationLocks.delete(key);
+      }
     }
   }
 }

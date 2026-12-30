@@ -1,10 +1,11 @@
-import { closeSync, existsSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import net from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseEnv } from "node:util";
 import pm2 from "pm2";
-import { type CliConfig, CLI_PROCESS_NAME, initConfig, stateDir } from "./state.ts";
+import { type CliConfig, CLI_PROCESS_NAME, initConfig, serviceEnvPath, stateDir } from "./state.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -78,6 +79,7 @@ export interface Pm2ProcessDescription {
     restart_time?: number;
     pm_uptime?: number;
     TRENDPUBLISH_HOME?: string;
+    [key: string]: unknown;
   };
 }
 
@@ -206,16 +208,64 @@ async function describeProcess(client: Pm2Client): Promise<Pm2ProcessDescription
  * Variables the daemon must agree with the invoking CLI on. pm2 merges its own environment into the
  * child, so this is an explicit override rather than a whitelist.
  */
-export function buildDaemonEnv(): Record<string, string> {
+const DAEMON_ENV_KEYS = [
+  "TRENDPUBLISH_MIGRATIONS_DIR",
+  "TRENDPUBLISH_DASHBOARD_DIR",
+  "TRENDPUBLISH_BECOMEOPC_ISSUER",
+  "TRENDPUBLISH_BECOMEOPC_JWKS_URL",
+  "TRENDPUBLISH_RELAY_AUDIENCE",
+  "TRENDPUBLISH_MANAGED_RELAY_URL",
+  "TRENDPUBLISH_HOST",
+  "TRENDPUBLISH_PREVIEW_RECEIPT_SECRET",
+  "TRENDPUBLISH_ENV",
+  "PM2_HOME",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "ALL_PROXY",
+  "NO_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "all_proxy",
+  "no_proxy",
+  "NODE_EXTRA_CA_CERTS",
+] as const;
+const DAEMON_ENV_PREFIXES = ["OTEL_", "S3_", "AXIOM_", "BETTERSTACK_"] as const;
+
+function isDaemonEnvKey(key: string): boolean {
+  return (
+    (DAEMON_ENV_KEYS as readonly string[]).includes(key) ||
+    DAEMON_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))
+  );
+}
+
+/** Reads the env snapshot written by `service install` without mutating process.env. */
+export function readServiceEnvSnapshot(): Record<string, string> {
+  const file = serviceEnvPath();
+  if (!existsSync(file)) return {};
+  try {
+    const parsed = parseEnv(readFileSync(file, "utf8"));
+    const result: Record<string, string> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === "string") result[key] = value;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+export function buildDaemonEnv(
+  options: { includeServiceEnv?: boolean } = {},
+): Record<string, string> {
   const env: Record<string, string> = { TRENDPUBLISH_HOME: stateDir() };
-  for (const key of [
-    "TRENDPUBLISH_MIGRATIONS_DIR",
-    "TRENDPUBLISH_DASHBOARD_DIR",
-    "TRENDPUBLISH_BECOMEOPC_ISSUER",
-    "TRENDPUBLISH_MANAGED_RELAY_URL",
-    "PM2_HOME",
-  ]) {
-    if (process.env[key]?.trim()) env[key] = process.env[key]!.trim();
+  const snapshot = options.includeServiceEnv === false ? {} : readServiceEnvSnapshot();
+  for (const [key, raw] of Object.entries(process.env)) {
+    if (typeof raw !== "string" || !isDaemonEnvKey(key)) continue;
+    if (raw.trim()) env[key] = raw.trim();
+  }
+  // Values persisted by `service install` fill in anything the invoking shell did not set.
+  for (const [key, value] of Object.entries(snapshot)) {
+    if (value.trim() && env[key] === undefined) env[key] = value.trim();
   }
   // The daemon's cwd is pinned below, so a source checkout can no longer find `dist/dashboard`
   // by walking up from it; resolve the bundle explicitly from this file's location instead.
@@ -274,11 +324,17 @@ function matchesEntry(
   const execPath = proc.pm2_env?.pm_exec_path;
   const execInterpreter = proc.pm2_env?.exec_interpreter;
   const registeredHome = proc.pm2_env?.TRENDPUBLISH_HOME;
-  return (
-    execPath === entry.script &&
-    (!execInterpreter || execInterpreter === entry.interpreter) &&
-    (!registeredHome || registeredHome === env.TRENDPUBLISH_HOME)
-  );
+  if (
+    execPath !== entry.script ||
+    (execInterpreter && execInterpreter !== entry.interpreter) ||
+    (registeredHome && registeredHome !== env.TRENDPUBLISH_HOME)
+  ) {
+    return false;
+  }
+  // pm2 restarts keep the environment captured at start time; replace the process whenever
+  // any forwarded variable differs so `daemon restart` picks up proxy/OTel/S3 changes.
+  const registeredEnv = proc.pm2_env ?? {};
+  return Object.entries(env).every(([key, value]) => registeredEnv[key] === value);
 }
 
 async function startOrReplaceProcess(

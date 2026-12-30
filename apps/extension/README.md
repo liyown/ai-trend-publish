@@ -6,6 +6,7 @@
 
 - **本地加密多账号隔离保险库（Session Vault）**：
   - 使用 WebCrypto AES-GCM-256 将每个账号槽位的 Cookie 快照加密保存在本机 `chrome.storage.local`，**凭证永不上传服务端**。
+  - 主密钥以**不可导出（non-extractable）AES-GCM `CryptoKey`** 形式保存在扩展自身源的 IndexedDB（`trendpublish-vault-keys`），不再把原始密钥明文写入 `chrome.storage.local`；旧版本明文密钥会在首次使用时自动迁移并移除。该保护用于防止静态存储转储直接带出可导出密钥，但扩展同源上下文仍可在本机解密槽位，无法防御能完全控制本机浏览器配置文件的攻击者。
   - 按平台串行互斥锁执行，每次同步隔离账号时自动完成：`备份主会话 → 清空并恢复槽位 Cookie → 强制 platformUserId 防串号校验 → 执行同步 → 自动续期槽位 Cookie → 还原主浏览器会话`。
   - 支持与 **多 Chrome Profile + 多配对节点** 组合使用，满足高风控平台矩阵运营的物理指纹隔离需求。
 - **引导式扫码登录**：

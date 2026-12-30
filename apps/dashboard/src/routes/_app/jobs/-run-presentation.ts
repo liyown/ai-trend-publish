@@ -6,6 +6,7 @@ export function runStatusLabel(status: RunRecord["status"]): string {
   if (status === RunStatus.Succeeded) return "已完成";
   if (status === RunStatus.Partial) return "部分完成";
   if (status === RunStatus.NeedsAttention) return "需要处理";
+  if (status === RunStatus.Cancelled) return "已取消";
   return "失败";
 }
 
@@ -16,6 +17,7 @@ export function runStatusTone(
   if (status === RunStatus.Succeeded) return "success";
   if (status === RunStatus.Partial || status === RunStatus.NeedsAttention) return "warning";
   if (status === RunStatus.Failed) return "danger";
+  if (status === RunStatus.Cancelled) return "neutral";
   return "neutral";
 }
 

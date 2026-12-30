@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { MemoryJobStore, createJob, finishJob, startJob } from "./job.ts";
+import { EventedJobStore, MemoryJobStore, createJob, finishJob, startJob } from "./job.ts";
+import { JobCancellationRegistry } from "./cancellation.ts";
 import { RuntimeEventHub } from "./events.ts";
 import { MemoryRunStore, RunKind, RunManager, RunStatus, RunTriggerKind } from "./run.ts";
 
@@ -287,4 +288,165 @@ test("recoverable tool failures keep the session running without leaving a stale
   const runningSession = await store.getSession(session.id);
   expect(runningSession?.status).toBe(RunStatus.Running);
   expect(runningSession?.error).toBeUndefined();
+});
+
+test("cancelling a run marks active jobs, sessions and activities cancelled and aborts signals", async () => {
+  const store = new MemoryRunStore();
+  const jobs = new MemoryJobStore();
+  const events = new RuntimeEventHub();
+  const manager = new RunManager(store, jobs, events);
+  const run = await manager.createRun({
+    kind: RunKind.Content,
+    trigger: { kind: RunTriggerKind.Manual },
+  });
+  const session = await manager.createMainSession(run.id);
+  const created = await jobs.create(
+    createJob("article.generate", {}, new Date("2026-08-04T12:00:00Z"), {
+      runId: run.id,
+      sessionId: session.id,
+    }),
+  );
+  const claim = await jobs.claim({
+    id: created.id,
+    type: "article.generate",
+    now: "2026-08-04T12:00:01Z",
+  });
+  await manager.onJobChanged(claim.record);
+  await manager.onTaskActivity({
+    jobId: created.id,
+    taskId: "react/agent/tool/1/1-search_web/abc",
+    attempt: 1,
+    effect: "pure",
+    status: "running",
+    occurredAt: "2026-08-04T12:00:02Z",
+  });
+  const registry = new JobCancellationRegistry();
+
+  const detail = await manager.cancelRun(run.id, registry);
+
+  expect(detail?.run.status).toBe(RunStatus.Cancelled);
+  expect(detail?.sessions[0]?.status).toBe(RunStatus.Cancelled);
+  expect((await jobs.get(created.id))?.status).toBe("cancelled");
+  expect(registry.signal(created.id).aborted).toBe(true);
+  const activities = await store.listActivities(run.id);
+  expect(activities[0]?.status).toBe("cancelled");
+  const claimAgain = await jobs.claim({
+    id: created.id,
+    type: "article.generate",
+    now: "2026-08-04T12:00:03Z",
+  });
+  expect(claimAgain.kind).toBe("terminal");
+});
+
+test("cancelRun publishes job lifecycle events through the evented job store", async () => {
+  const runStore = new MemoryRunStore();
+  const storedJobs = new MemoryJobStore();
+  const events = new RuntimeEventHub();
+  let managerRef: RunManager | undefined;
+  const jobs = new EventedJobStore(storedJobs, events, {
+    onJobChanged: async (job) => {
+      await managerRef?.onJobChanged(job);
+    },
+  });
+  const manager = new RunManager(runStore, jobs, events);
+  managerRef = manager;
+  const run = await manager.createRun({
+    kind: RunKind.Content,
+    trigger: { kind: RunTriggerKind.Manual },
+  });
+  const session = await manager.createMainSession(run.id);
+  const job = await jobs.create(
+    createJob("article.generate", {}, new Date(), {
+      runId: run.id,
+      sessionId: session.id,
+    }),
+  );
+  await jobs.claim({ id: job.id, type: "article.generate", now: new Date().toISOString() });
+  const lifecycle: Array<{ status?: unknown }> = [];
+  events.subscribe((event) => {
+    if (event.type === "job.status.changed" && event.jobId === job.id) {
+      lifecycle.push(event.data as { status?: unknown });
+    }
+  });
+  const registry = new JobCancellationRegistry();
+
+  await manager.cancelRun(run.id, registry);
+
+  expect(lifecycle.at(-1)?.status).toBe("cancelled");
+  expect(registry.signal(job.id).aborted).toBe(true);
+  // An already-settled job status cannot be overwritten by a stale transition.
+  const stale = await jobs.updateWhereStatus(job.id, ["running"], (current) => ({
+    ...current,
+    status: "failed",
+  }));
+  expect(stale).toBeNull();
+});
+
+test("a late running activity cannot resurrect a cancelled session or run", async () => {
+  const store = new MemoryRunStore();
+  const jobs = new MemoryJobStore();
+  const events = new RuntimeEventHub();
+  const manager = new RunManager(store, jobs, events);
+  const run = await manager.createRun({
+    kind: RunKind.Content,
+    trigger: { kind: RunTriggerKind.Manual },
+  });
+  const session = await manager.createMainSession(run.id);
+  const job = await jobs.create(
+    createJob("article.generate", {}, new Date(), { runId: run.id, sessionId: session.id }),
+  );
+  await jobs.claim({ id: job.id, type: "article.generate", now: new Date().toISOString() });
+  await manager.onJobChanged(await jobs.get(job.id));
+  const registry = new JobCancellationRegistry();
+  await manager.cancelRun(run.id, registry);
+
+  await manager.onTaskActivity({
+    jobId: job.id,
+    taskId: "react/agent/tool/9/1-search_web/late",
+    attempt: 1,
+    effect: "pure",
+    status: "running",
+    occurredAt: new Date().toISOString(),
+  });
+
+  expect((await store.getSession(session.id))?.status).toBe(RunStatus.Cancelled);
+  expect((await store.getRun(run.id))?.status).toBe(RunStatus.Cancelled);
+});
+
+test("a publication run with one succeeded destination stays partial after a failed retry job", async () => {
+  const store = new MemoryRunStore();
+  const jobs = new MemoryJobStore();
+  const manager = new RunManager(store, jobs, new RuntimeEventHub());
+  const run = await manager.createRun({
+    kind: RunKind.Publication,
+    trigger: { kind: RunTriggerKind.Manual },
+  });
+  const succeeded = await manager.ensurePublicationSession(run.id, {
+    destinationId: "a",
+    accountId: "acc-a",
+    accountName: "A",
+    channel: "weixin",
+    publicationType: "article",
+  });
+  const failed = await manager.ensurePublicationSession(run.id, {
+    destinationId: "b",
+    accountId: "acc-b",
+    accountName: "B",
+    channel: "weixin",
+    publicationType: "article",
+  });
+  await store.updateSession({
+    ...succeeded,
+    status: RunStatus.Succeeded,
+    updatedAt: new Date().toISOString(),
+  });
+  await store.updateSession({
+    ...failed,
+    status: RunStatus.Failed,
+    updatedAt: new Date().toISOString(),
+  });
+  const job = await jobs.create(createJob("content.publish", {}, new Date(), { runId: run.id }));
+  await manager.onJobChanged(finishJob(job, "failed", { error: "retry failed" }));
+
+  expect((await store.getRun(run.id))?.status).toBe(RunStatus.Partial);
 });

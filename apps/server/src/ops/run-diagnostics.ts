@@ -171,17 +171,26 @@ function redactValue(value: unknown): unknown {
   return value;
 }
 
+const SAFE_DIAGNOSTIC_KEYS = new Set([
+  "credentialstate",
+  "tokens",
+  "tokenusage",
+  "tokenusagecounts",
+  "inputtokens",
+  "outputtokens",
+  "totaltokens",
+  "prompttokens",
+  "completiontokens",
+  "cachedtokens",
+  "reasoningtokens",
+  "tokencount",
+  "contextwindowtokens",
+  "maxtokens",
+]);
+
 function isSensitiveKey(key: string): boolean {
   const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, "");
-  if (
-    normalized === "credentialstate" ||
-    normalized === "tokens" ||
-    normalized.endsWith("tokens") ||
-    normalized.endsWith("tokenusage") ||
-    normalized.endsWith("tokencount")
-  ) {
-    return false;
-  }
+  if (SAFE_DIAGNOSTIC_KEYS.has(normalized)) return false;
   return /(secret|token|password|passwd|apikey|authorization|cookie|credential|privatekey|accesskey)/.test(
     normalized,
   );

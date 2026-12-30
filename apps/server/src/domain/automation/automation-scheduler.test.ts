@@ -194,3 +194,161 @@ test("scheduler probes hotspot automations once per interval bucket and fires on
   const jobInput = createdJob?.input as { requestedTopic?: string } | undefined;
   expect(jobInput?.requestedTopic).toBe("Claude 5 Breaking Launch");
 });
+
+test("slow hotspot probes do not block due schedule triggers and are bounded by per-automation timeout", async () => {
+  const now = new Date("2026-08-04T12:00:30.000Z");
+  const plan = createWorkspaceEntity(
+    {
+      id: "plan-1",
+      name: "方案",
+      enabled: true,
+      identityId: "identity-1",
+      knowledgeBaseIds: [],
+      sourceIds: [],
+      sourceTags: [],
+      plugins: [],
+      connections: { chat: "chat-main" },
+      publishing: { destinations: [] },
+    } satisfies Omit<ContentPlan, "revision" | "createdAt" | "updatedAt">,
+    now,
+  );
+  const hotspotAutomation = createWorkspaceEntity(
+    {
+      id: "auto-hotspot",
+      name: "热点自动化",
+      enabled: true,
+      contentPlanId: "plan-1",
+      keywords: [],
+      trigger: { type: "hotspot", query: "Claude", intervalMinutes: 30 },
+    } satisfies Omit<Automation, "revision" | "createdAt" | "updatedAt">,
+    now,
+  );
+  const scheduleAutomation = createWorkspaceEntity(
+    {
+      id: "auto-schedule",
+      name: "定时自动化",
+      enabled: true,
+      contentPlanId: "plan-1",
+      keywords: [],
+      trigger: { type: "schedule", cron: "0 12 * * *", timezone: "UTC" },
+    } satisfies Omit<Automation, "revision" | "createdAt" | "updatedAt">,
+    now,
+  );
+  // Put the hotspot automation first: previously a hanging probe blocked the schedule trigger.
+  const workspace = new MemoryWorkspaceRepository({
+    automations: [hotspotAutomation, scheduleAutomation],
+    contentPlans: [plan],
+  });
+  const jobs = new MemoryJobStore();
+  const runs = new RunManager(new MemoryRunStore(), jobs, new RuntimeEventHub());
+  const automations = new AutomationApplication({
+    workspace,
+    jobs,
+    articles: {} as never,
+    publishing: {} as never,
+  });
+  const started: string[] = [];
+  let probeStarted = false;
+  const scheduler = new AutomationScheduler({
+    workspace,
+    jobs,
+    runs,
+    automations,
+    background: {
+      start: (name: string) => {
+        started.push(name);
+      },
+    } as never,
+    hotspotProbe: () => {
+      probeStarted = true;
+      return new Promise(() => {});
+    },
+    hotspotProbeTimeoutMs: 25,
+    now: () => now,
+  });
+
+  const startedAt = Date.now();
+  await scheduler.tick();
+  expect(probeStarted).toBe(true);
+  const expectedJobId = scheduledJobId("auto-schedule", new Date("2026-08-04T12:00:00.000Z"));
+  expect(started).toContain(`automation:${expectedJobId}`);
+  expect(await jobs.get(expectedJobId)).not.toBeNull();
+  expect(Date.now() - startedAt).toBeLessThan(1_000);
+});
+
+test("multiple hotspot automations are probed concurrently", async () => {
+  const now = new Date("2026-08-04T12:10:00.000Z");
+  const plan = createWorkspaceEntity(
+    {
+      id: "plan-1",
+      name: "方案",
+      enabled: true,
+      identityId: "identity-1",
+      knowledgeBaseIds: [],
+      sourceIds: [],
+      sourceTags: [],
+      plugins: [],
+      connections: { chat: "chat-main" },
+      publishing: { destinations: [] },
+    } satisfies Omit<ContentPlan, "revision" | "createdAt" | "updatedAt">,
+    now,
+  );
+  const automationA = createWorkspaceEntity(
+    {
+      id: "auto-a",
+      name: "热点 A",
+      enabled: true,
+      contentPlanId: "plan-1",
+      keywords: [],
+      trigger: { type: "hotspot", query: "Claude", intervalMinutes: 30 },
+    } satisfies Omit<Automation, "revision" | "createdAt" | "updatedAt">,
+    now,
+  );
+  const automationB = createWorkspaceEntity(
+    {
+      id: "auto-b",
+      name: "热点 B",
+      enabled: true,
+      contentPlanId: "plan-1",
+      keywords: [],
+      trigger: { type: "hotspot", query: "OpenAI", intervalMinutes: 30 },
+    } satisfies Omit<Automation, "revision" | "createdAt" | "updatedAt">,
+    now,
+  );
+  const workspace = new MemoryWorkspaceRepository({
+    automations: [automationA, automationB],
+    contentPlans: [plan],
+  });
+  const jobs = new MemoryJobStore();
+  const runs = new RunManager(new MemoryRunStore(), jobs, new RuntimeEventHub());
+  const automations = new AutomationApplication({
+    workspace,
+    jobs,
+    articles: {} as never,
+    publishing: {} as never,
+  });
+  const startedProbes: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const scheduler = new AutomationScheduler({
+    workspace,
+    jobs,
+    runs,
+    automations,
+    background: { start: () => {} } as never,
+    hotspotProbe: async (automation) => {
+      startedProbes.push(automation.id);
+      await gate;
+      return { triggered: false };
+    },
+    hotspotProbeTimeoutMs: 1_000,
+    now: () => now,
+  });
+  const tickPromise = scheduler.tick();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(startedProbes.sort()).toEqual(["auto-a", "auto-b"]);
+  release();
+  await tickPromise;
+});

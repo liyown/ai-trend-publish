@@ -38,9 +38,11 @@ import {
   applySourceFilters,
   discoverFeedsFromHtml,
   extractCustomApiCandidates,
+  extractFocusTerms,
   extractSiteMonitorLinks,
   parseOpmlFeeds,
   shouldFireSourceFailureAlert,
+  signalMatchesFocus,
   titleSimilarity,
 } from "./index.ts";
 import { AutomationApplication } from "../../automation/automation-application.ts";
@@ -864,4 +866,226 @@ test("gatherForPlan filters pre-gathered signals and materials by requested topi
   const unfocused = await gatherer.gatherForPlan(plan, context);
   expect(unfocused.briefing.freshSignals).toHaveLength(3);
   expect(unfocused.preFetchedMaterials).toHaveLength(1);
+});
+
+function focusSignal(title: string) {
+  return {
+    title,
+    url: "https://example.com/signal",
+    sourceNames: ["Test"],
+    resonanceCount: 1,
+    priorityScore: 1,
+  };
+}
+
+test("focus matching filters English stop words and generic Chinese bigrams", () => {
+  const english = extractFocusTerms({ topic: "How to use the best AI Agent guide" });
+  expect(english).toEqual(expect.arrayContaining(["ai", "agent"]));
+  for (const stop of ["how", "to", "use", "the", "best", "guide"]) {
+    expect(english).not.toContain(stop);
+  }
+  expect(signalMatchesFocus(focusSignal("How to use Python packaging tools"), english)).toBe(false);
+  expect(signalMatchesFocus(focusSignal("How to use the Rust runtime safely"), english)).toBe(
+    false,
+  );
+
+  const rustTerms = extractFocusTerms({ topic: "How to use Rust" });
+  expect(rustTerms).toEqual(["rust"]);
+  expect(signalMatchesFocus(focusSignal("How to use the Rust runtime safely"), rustTerms)).toBe(
+    true,
+  );
+  expect(signalMatchesFocus(focusSignal("OpenAI releases new model"), rustTerms)).toBe(false);
+
+  const chinese = extractFocusTerms({ topic: "如何发布 Rust 运行时更新" });
+  expect(chinese).toEqual(expect.arrayContaining(["rust", "运行", "行时"]));
+  for (const stop of ["如何", "发布", "更新"]) {
+    expect(chinese).not.toContain(stop);
+  }
+  expect(signalMatchesFocus(focusSignal("OpenAI 发布新功能更新"), chinese)).toBe(false);
+  expect(signalMatchesFocus(focusSignal("Rust 运行时的调度改进"), chinese)).toBe(true);
+});
+
+test("gatherForPlan cancellation propagates without health updates while TimeoutError stays a failure", async () => {
+  const workspace = new MemoryWorkspaceRepository();
+  const source = createWorkspaceEntity({
+    id: "src-cancel-rss",
+    name: "Cancel RSS",
+    enabled: true,
+    kind: SourceKind.Rss,
+    tags: ["cancel"],
+    priorityWeight: 1,
+    config: { url: "https://cancel.example.com/feed.xml" },
+  }) as Source;
+  await workspace.save(WorkspaceKind.Source, source);
+  const plan = createWorkspaceEntity<Omit<ContentPlan, "revision" | "createdAt" | "updatedAt">>({
+    id: "plan-cancel-gather",
+    name: "Cancel Plan",
+    enabled: true,
+    identityId: "id-cancel",
+    knowledgeBaseIds: [],
+    sourceIds: ["src-cancel-rss"],
+    sourceTags: [],
+    connections: { chat: "chat-1" },
+    publishing: { destinations: [] },
+  });
+
+  let requests = 0;
+  let markStarted: () => void = () => {};
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  const transport: HttpTransport = {
+    async send(_request, transportContext) {
+      requests += 1;
+      markStarted();
+      return await new Promise<HttpResponse>((_resolve, reject) => {
+        const fail = () => reject(new DOMException("aborted", "AbortError"));
+        if (transportContext.signal?.aborted) fail();
+        else transportContext.signal?.addEventListener("abort", fail, { once: true });
+      });
+    },
+    async stream(): Promise<never> {
+      throw new Error("streaming not used");
+    },
+  };
+  const registry = createBuiltInConnectorRegistry();
+  const connections = new MemoryConnectionStore();
+  const credentials = new MemoryCredentialStore();
+  const connectors = new ConnectorClientResolver({ registry, connections, credentials, transport });
+  const connectionManager = new ConnectorManager(connectors, registry, connections, credentials);
+  const router = new ResearchRouter({ connectors, connectionManager });
+  const alerts: string[] = [];
+  const gatherer = new SourceGatherer({
+    workspace,
+    connectors,
+    router,
+    onSourceAlert: async (alert) => {
+      alerts.push(alert.sourceName);
+    },
+    now: () => new Date("2026-12-04T10:00:00Z"),
+  });
+
+  // Pre-aborted cancellation never starts a pull or records health.
+  const preAborted = new AbortController();
+  preAborted.abort(new DOMException("任务已取消", "AbortError"));
+  await expect(
+    gatherer.gatherForPlan(plan, {
+      task: { jobId: "job-pre", taskId: "pre-gather" } as never,
+      signal: preAborted.signal,
+      now: () => new Date("2026-12-04T10:00:00Z"),
+    }),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  expect(requests).toBe(0);
+  expect((await workspace.get(WorkspaceKind.Source, source.id))?.health).toBeUndefined();
+
+  // Aborting mid-pull rejects with AbortError, does not record failure health or fire alerts.
+  const controller = new AbortController();
+  const gathering = gatherer.gatherForPlan(plan, {
+    task: { jobId: "job-cancel", taskId: "pre-gather" } as never,
+    signal: controller.signal,
+    now: () => new Date("2026-12-04T10:00:00Z"),
+  });
+  await started;
+  controller.abort(new DOMException("任务已取消", "AbortError"));
+  await expect(gathering).rejects.toMatchObject({ name: "AbortError" });
+  expect(requests).toBe(1);
+  expect(alerts).toEqual([]);
+  expect((await workspace.get(WorkspaceKind.Source, source.id))?.health).toBeUndefined();
+
+  // A per-source TimeoutError remains a normal failure result with health recorded.
+  const timedOut = new AbortController();
+  timedOut.abort(new DOMException("数据源拉取超时", "TimeoutError"));
+  const outcome = await gatherer.gatherForPlan(plan, {
+    task: { jobId: "job-timeout", taskId: "pre-gather" } as never,
+    signal: timedOut.signal,
+    now: () => new Date("2026-12-04T10:00:00Z"),
+  });
+  expect(outcome.briefing.failedSourceCount).toBe(1);
+  const health = (await workspace.get(WorkspaceKind.Source, source.id))?.health;
+  expect(health?.status).toBe("error");
+  expect(health?.lastError).toContain("超时");
+  expect(alerts).toEqual([]);
+});
+
+test("gatherForPlan drops pre-fetched URL materials once the source URL was consumed", async () => {
+  const db = createSqliteDatabase(":memory:");
+  await db.ensureSchema();
+  const html = `<!doctype html><html><head><title>Launch Notes</title></head><body><article>
+    <h1>Launch Notes</h1>
+    <p>${"This is a detailed launch note describing new product capabilities for engineering teams. ".repeat(8)}</p>
+  </article></body></html>`;
+  const transport = new RoutingTestTransport((req) => {
+    if (req.url.startsWith("https://example.com/launch-notes")) {
+      return fakeResponse(html, "text/html");
+    }
+    throw new Error(`unexpected URL ${req.url}`);
+  });
+  const registry = createBuiltInConnectorRegistry();
+  const connections = new MemoryConnectionStore();
+  const credentials = new MemoryCredentialStore();
+  const connectors = new ConnectorClientResolver({ registry, connections, credentials, transport });
+  const connectionManager = new ConnectorManager(connectors, registry, connections, credentials);
+  const router = new ResearchRouter({ connectors, connectionManager });
+  const gatherer = new SourceGatherer({
+    workspace: db.workspace,
+    connectors,
+    router,
+    consumedSources: db.consumedSources,
+    sourceSignals: db.sourceSignals,
+    now: () => new Date("2026-12-04T10:00:00Z"),
+  });
+  await db.workspace.save(
+    WorkspaceKind.Source,
+    createWorkspaceEntity({
+      id: "src-url-consumable",
+      name: "Launch Page",
+      enabled: true,
+      kind: SourceKind.Url,
+      tags: ["url"],
+      priorityWeight: 1,
+      config: { url: "https://example.com/launch-notes" },
+    }) as Source,
+  );
+  const plan = createWorkspaceEntity<Omit<ContentPlan, "revision" | "createdAt" | "updatedAt">>({
+    id: "plan-url-consumed",
+    name: "URL Plan",
+    enabled: true,
+    identityId: "id-url",
+    knowledgeBaseIds: [],
+    sourceIds: ["src-url-consumable"],
+    sourceTags: [],
+    connections: { chat: "chat-1" },
+    publishing: { destinations: [] },
+  });
+  const context = {
+    task: { jobId: "job-url", taskId: "pre-gather" } as never,
+    signal: new AbortController().signal,
+    now: () => new Date("2026-12-04T10:00:00Z"),
+  };
+
+  const first = await gatherer.gatherForPlan(plan, context);
+  expect(first.briefing.freshSignals).toHaveLength(1);
+  expect(first.preFetchedMaterials).toHaveLength(1);
+  expect(first.briefing.freshSignals[0]?.url).toBe("https://example.com/launch-notes");
+
+  await db.consumedSources.record({
+    scopes: [
+      { kind: "identity", id: plan.identityId },
+      { kind: "plan", id: plan.id },
+    ],
+    urls: [
+      {
+        url: "https://example.com/launch-notes",
+        title: first.briefing.freshSignals[0]!.title,
+      },
+    ],
+    jobId: "job-prev",
+    packageId: "pkg-prev",
+    consumedAt: "2026-12-04T09:30:00Z",
+  });
+
+  const second = await gatherer.gatherForPlan(plan, context);
+  expect(second.briefing.freshSignals).toEqual([]);
+  expect(second.preFetchedMaterials).toEqual([]);
+  db.close();
 });

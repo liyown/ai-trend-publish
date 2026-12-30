@@ -77,3 +77,70 @@ test("rejects non-JSON extraction output", async () => {
     }),
   ).rejects.toThrow(/未返回有效 JSON/);
 });
+
+test("retries and rejects non-verbatim extracted samples with feedback", async () => {
+  let calls = 0;
+  let sawFeedback = false;
+  const model: ChatClient = {
+    async complete(input) {
+      calls += 1;
+      sawFeedback ||= input.messages.some(
+        (message) =>
+          message.role === "tool" &&
+          typeof message.content === "string" &&
+          message.content.includes("逐字"),
+      );
+      return {
+        content: "",
+        toolCalls: [
+          {
+            id: `extract-${calls}`,
+            name: "submit_extracted_style",
+            arguments: JSON.stringify(
+              calls === 1
+                ? {
+                    ...validExtraction,
+                    samples: [{ title: "改写", text: "这次升级把两条链路合二为一了。" }],
+                  }
+                : {
+                    ...validExtraction,
+                    samples: [
+                      {
+                        title: "原文",
+                        text: "说白了，这次升级就是把两套链路并成一套。我们一步步看。",
+                      },
+                    ],
+                  },
+            ),
+          },
+        ],
+      };
+    },
+  };
+
+  const result = await extractWritingStyle({
+    samples: [{ text: "说白了，这次升级就是把两套链路并成一套。\n\n我们一步步看。" }],
+    model,
+    signal: new AbortController().signal,
+    traceId: "job-extract-verbatim-retry",
+  });
+
+  expect(calls).toBe(2);
+  expect(sawFeedback).toBe(true);
+  expect(result.samples[0]?.text).toContain("两套链路并成一套");
+});
+
+test("rejects extraction when samples remain non-verbatim after retry", async () => {
+  const model = modelReturning({
+    ...validExtraction,
+    samples: [{ text: "模型自己编造的样文摘录。" }],
+  });
+  await expect(
+    extractWritingStyle({
+      samples: [{ text: "真实参考样文内容。" }],
+      model,
+      signal: new AbortController().signal,
+      traceId: "job-extract-verbatim-reject",
+    }),
+  ).rejects.toThrow(/逐字/);
+});

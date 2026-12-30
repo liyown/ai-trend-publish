@@ -139,7 +139,7 @@ export function createWeixinLayoutCoveragePackage(): ContentPackage {
     assets: ["coverage-asset-1", "coverage-asset-2"].map((id) => ({
       id,
       mediaType: "image" as const,
-      source: { uri: `https://example.invalid/${id}.jpg` },
+      source: { uri: `https://cdn.example.com/${id}.jpg` },
       mimeType: "image/jpeg",
       checksum: id.padEnd(64, "0").slice(0, 64),
       alt: id,

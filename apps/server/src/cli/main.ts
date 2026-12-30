@@ -4,10 +4,10 @@ import { createServer } from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  applyConfigToEnv,
   CLI_PORT,
   dashboardUrl,
   initConfig,
+  prepareStartEnv,
   readConfig,
   stateDir,
   writeRelayCredential,
@@ -69,11 +69,35 @@ export function usage(): string {
   ].join("\n");
 }
 
+/**
+ * Returns the OS command used to open a URL in the default browser. On Windows we avoid
+ * `cmd /c start` entirely because cmd parses `&`/quotes in the URL and enables command
+ * injection; `rundll32 url.dll,FileProtocolHandler` receives the URL as a single argv.
+ */
+export function browserOpenCommand(
+  url: string,
+  platform: NodeJS.Platform = process.platform,
+): { command: string; args: string[] } {
+  if (platform === "darwin") return { command: "open", args: [url] };
+  if (platform === "win32") {
+    return { command: "rundll32.exe", args: ["url.dll,FileProtocolHandler", url] };
+  }
+  return { command: "xdg-open", args: [url] };
+}
+
 function openBrowser(url: string): void {
-  const command =
-    process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
-  const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
-  const child = spawn(command, args, { stdio: "ignore", detached: true });
+  let spec: { command: string; args: string[] };
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error("unsupported protocol");
+    }
+    spec = browserOpenCommand(url);
+  } catch {
+    err(`无法自动打开浏览器，请手动访问 ${url}`);
+    return;
+  }
+  const child = spawn(spec.command, spec.args, { stdio: "ignore", detached: true });
   child.on("error", () => err(`无法自动打开浏览器，请手动访问 ${url}`));
   child.unref();
 }
@@ -264,7 +288,7 @@ export async function runCommand(argv: string[], deps: RunCommandDeps = {}): Pro
     }
     case "start": {
       const config = initConfig();
-      applyConfigToEnv(config);
+      prepareStartEnv(config);
       const { initializeAppConfig } = await import("#shared/config");
       initializeAppConfig({ envFile: false });
       const { default: startServer } = await import("../server.ts");

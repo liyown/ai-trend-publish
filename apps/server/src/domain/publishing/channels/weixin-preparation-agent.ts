@@ -6,7 +6,13 @@ import {
   type ContentPackage,
 } from "#article";
 import { ReactAgent, type AgentTool } from "#agent";
-import { environmentAwareFetch, type ChatClient, type ImageClient } from "#connectors";
+import {
+  environmentAwareFetch,
+  safePublicFetch,
+  type ChatClient,
+  type HostLookup,
+  type ImageClient,
+} from "#connectors";
 import { ContentAssetMediaType, type JsonObject, type JsonValue } from "@trendpublish/contracts";
 import { TaskEffect, type TaskContext } from "#runtime";
 import { objectStorageUri, type ObjectStorage } from "#storage";
@@ -28,12 +34,16 @@ import {
   type WeixinLayoutRender,
 } from "./weixin-layout/index.ts";
 
+const GENERATED_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
+
 export interface WeixinArticlePreparationAgentOptions {
   model: ChatClient;
   image?: ImageClient;
   task: TaskContext;
   fetcher?: typeof fetch;
   objectStorage?: ObjectStorage;
+  /** DNS resolver override for safe public image fetches (tests). */
+  lookup?: HostLookup;
   maxTurns?: number;
 }
 
@@ -144,6 +154,7 @@ export class WeixinArticlePreparationAgent {
                 task: toolContext.task,
                 fetcher: this.options.fetcher ?? environmentAwareFetch,
                 objectStorage: this.options.objectStorage,
+                lookup: this.options.lookup,
                 source: name,
               });
         return {
@@ -432,6 +443,7 @@ export async function createWeixinGeneratedAsset(input: {
   task?: TaskContext;
   fetcher: typeof fetch;
   objectStorage?: ObjectStorage;
+  lookup?: HostLookup;
   source: string;
 }): Promise<ContentAsset> {
   if (!input.image) throw new Error("发布器未配置可用的图片生成连接");
@@ -451,13 +463,15 @@ export async function createWeixinGeneratedAsset(input: {
     mimeType = first.mimeType ?? "image/png";
     bytes = decodeContentDataUri(`data:${mimeType};base64,${first.base64}`).bytes;
   } else if (first.url) {
-    const response = await input.fetcher(first.url, { signal: input.signal });
-    if (!response.ok) throw new Error(`图片资源下载失败：HTTP ${response.status}`);
-    bytes = new Uint8Array(await response.arrayBuffer());
-    mimeType =
-      response.headers.get("content-type")?.split(";", 1)[0]?.trim() ||
-      first.mimeType ||
-      "image/jpeg";
+    const fetched = await safePublicFetch(first.url, {
+      fetcher: input.fetcher,
+      signal: input.signal,
+      lookup: input.lookup,
+      maxBytes: GENERATED_IMAGE_MAX_BYTES,
+      resourceLabel: "图片资源",
+    });
+    bytes = fetched.bytes;
+    mimeType = fetched.contentType || first.mimeType || "image/jpeg";
   } else {
     throw new Error("图片连接返回的素材没有 URL 或 Base64 内容");
   }

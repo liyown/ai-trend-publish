@@ -207,6 +207,7 @@ export function isTerminalRuntimeJobEvent(event: RuntimeEvent): boolean {
     status === JobStatus.Succeeded ||
     status === JobStatus.Degraded ||
     status === JobStatus.Failed ||
-    status === JobStatus.NeedsAttention
+    status === JobStatus.NeedsAttention ||
+    status === JobStatus.Cancelled
   );
 }

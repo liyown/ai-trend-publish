@@ -155,8 +155,46 @@ export function applyConfigToEnv(config: CliConfig): void {
   process.env.TRENDPUBLISH_PORT = String(config.port);
   process.env.TRENDPUBLISH_HOST ||= "127.0.0.1";
   process.env.TRENDPUBLISH_SQLITE_PATH = path.join(dir, "trendpublish.sqlite3");
-  process.env.TRENDPUBLISH_OBJECT_STORAGE = "local";
-  process.env.TRENDPUBLISH_OBJECT_STORAGE_PATH = path.join(dir, "objects");
+  // Object storage defaults to the state-dir local bucket, but an explicit env/.env choice
+  // (e.g. TRENDPUBLISH_OBJECT_STORAGE=s3 with S3_* settings) must be able to win.
+  process.env.TRENDPUBLISH_OBJECT_STORAGE ||= "local";
+  process.env.TRENDPUBLISH_OBJECT_STORAGE_PATH ||= path.join(dir, "objects");
+}
+
+/** Optional user-managed env file for foreground `trendpublish start` (proxy/OTel/S3/etc.). */
+export function dotenvPath(): string {
+  return path.join(stateDir(), ".env");
+}
+
+/** Per-user env snapshot written by `trendpublish service install` (mode 0600). */
+export function serviceEnvPath(): string {
+  return path.join(stateDir(), "service.env");
+}
+
+/**
+ * Loads an env file into process.env without overriding variables already present in the
+ * process environment. Returns false when the file does not exist or cannot be parsed.
+ */
+export function loadEnvFileIfExists(filePath: string): boolean {
+  if (!existsSync(filePath)) return false;
+  try {
+    process.loadEnvFile(filePath);
+    return true;
+  } catch (error) {
+    process.stderr.write(
+      `警告：加载环境文件 ${filePath} 失败：${error instanceof Error ? error.message : String(error)}\n`,
+    );
+    return false;
+  }
+}
+
+/**
+ * Prepares the foreground server environment: loads `<stateDir>/.env` first so explicit
+ * process env and CLI config values still take precedence, then applies CLI config overrides.
+ */
+export function prepareStartEnv(config: CliConfig): void {
+  loadEnvFileIfExists(dotenvPath());
+  applyConfigToEnv(config);
 }
 
 export function dashboardUrl(config: CliConfig): string {

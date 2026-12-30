@@ -385,6 +385,21 @@ class FailOnceOnSuccessfulUpdateJobStore implements JobStore {
     }
     return this.delegate.update(job);
   }
+
+  async updateWhereStatus<TInput = unknown, TOutput = unknown>(
+    id: string,
+    expectedStatuses: Array<JobRecord["status"]>,
+    update: (current: JobRecord<TInput, TOutput>) => JobRecord<TInput, TOutput>,
+  ): Promise<JobRecord<TInput, TOutput> | null> {
+    const current = await this.delegate.get<TInput, TOutput>(id);
+    if (!current || !expectedStatuses.includes(current.status)) return null;
+    const next = update(structuredClone(current));
+    if (this.shouldFail && next.status === "succeeded") {
+      this.shouldFail = false;
+      throw new Error("simulated crash before job checkpoint");
+    }
+    return await this.delegate.updateWhereStatus(id, expectedStatuses, update);
+  }
 }
 
 function successfulChannelAdapter(): ChannelAdapter {

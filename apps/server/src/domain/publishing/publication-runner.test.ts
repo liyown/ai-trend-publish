@@ -680,3 +680,202 @@ test("model resolution failure only fails destinations that require a model", as
   expect(result.status).toBe("succeeded");
   expect(calls.get("target-a:create")).toBe(1);
 });
+
+test("concurrent publish calls for the same package and destination serialize and reuse the receipt", async () => {
+  let publishEffects = 0;
+  let prepareCalls = 0;
+  const adapter: ChannelAdapter = {
+    id: "test-channel-adapter",
+    version: "1",
+    channel: "test",
+    publicationType: "article",
+    async prepare(contentPackage, destination) {
+      prepareCalls += 1;
+      return {
+        title: contentPackage.document.title,
+        digest: contentPackage.document.digest,
+        body: { format: "html", content: `<p>${destination.id}</p>` },
+        assets: contentPackage.assets,
+      };
+    },
+    async publish(_prepared, _account, context) {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      publishEffects += 1;
+      return {
+        status: "succeeded",
+        externalId: `external-${publishEffects}`,
+        publishedAt: context.now().toISOString(),
+      };
+    },
+  };
+  const service = new PublicationRunner(testRegistry(adapter), { now: fixedNow });
+  const base = await publicationRequest();
+  const request: PublicationRequest = {
+    ...base,
+    destinations: [base.destinations[0]!],
+    accounts: [base.accounts[0]!],
+  };
+
+  const [first, second] = await Promise.all([
+    service.publish(request, new TaskRunner(new MemoryTaskStore()).forJob("publish-race-1")),
+    service.publish(request, new TaskRunner(new MemoryTaskStore()).forJob("publish-race-2")),
+  ]);
+
+  expect(first.status).toBe("succeeded");
+  expect(second.status).toBe("succeeded");
+  expect(publishEffects).toBe(1);
+  expect(prepareCalls).toBe(1);
+  expect(first.destinations[0]?.receipt?.externalId).toBe("external-1");
+  expect(second.destinations[0]?.receipt?.externalId).toBe("external-1");
+});
+
+test("succeeded receipt replay skips optional image connection resolution", async () => {
+  let publishCalls = 0;
+  let imageResolveCalls = 0;
+  const adapter: ChannelAdapter = {
+    id: "test-channel-adapter",
+    version: "1",
+    channel: "test",
+    publicationType: "article",
+    async prepare(contentPackage, destination) {
+      return {
+        title: contentPackage.document.title,
+        digest: contentPackage.document.digest,
+        body: { format: "html", content: `<p>${destination.id}</p>` },
+        assets: contentPackage.assets,
+      };
+    },
+    async publish(_prepared, _account, context) {
+      publishCalls += 1;
+      return { status: "succeeded", publishedAt: context.now().toISOString() };
+    },
+  };
+  const service = new PublicationRunner(testRegistry(adapter, true), {
+    now: fixedNow,
+    lookupReceipt: async () => ({
+      status: "succeeded",
+      externalId: "already-published",
+      publishedAt: "2026-07-14T00:00:00.000Z",
+    }),
+    resolveImage: async () => {
+      imageResolveCalls += 1;
+      throw new Error("image connection disabled");
+    },
+  });
+  const base = await publicationRequest();
+  const result = await service.publish(
+    {
+      ...base,
+      destinations: [base.destinations[0]!],
+      accounts: [base.accounts[0]!],
+    },
+    new TaskRunner(new MemoryTaskStore()).forJob("publish-receipt-before-image"),
+  );
+
+  expect(result.status).toBe("succeeded");
+  expect(result.destinations[0]?.receipt?.externalId).toBe("already-published");
+  expect(imageResolveCalls).toBe(0);
+  expect(publishCalls).toBe(0);
+});
+
+test("edited writing style samples invalidate frozen preparation cache", async () => {
+  let adaptCalls = 0;
+  let style = {
+    id: "custom:style-1",
+    name: "自定义风格",
+    description: "初始描述",
+    enabled: true,
+    builtIn: false,
+    channel: "test",
+    rules: {
+      register: "conversational" as const,
+      sentenceRhythm: "short" as const,
+      structure: "narrative" as const,
+      emojiDensity: "none" as const,
+      lengthTarget: "short" as const,
+      titlePattern: "直给标题",
+    },
+    samples: [{ title: "样文", text: "第一版样文锚点。" }],
+    revision: 1,
+    createdAt: fixedNow().toISOString(),
+    updatedAt: fixedNow().toISOString(),
+  };
+  const adapter: ChannelAdapter = {
+    id: "test-channel-adapter",
+    version: "1",
+    channel: "test",
+    publicationType: "article",
+    async prepare(contentPackage) {
+      return {
+        title: contentPackage.document.title,
+        digest: contentPackage.document.digest,
+        body: { format: "html", content: `<p>${contentPackage.document.title}</p>` },
+        assets: contentPackage.assets,
+      };
+    },
+    async publish(_prepared, _account, context) {
+      return { status: "succeeded", publishedAt: context.now().toISOString() };
+    },
+  };
+  const service = new PublicationRunner(testRegistry(adapter), {
+    now: fixedNow,
+    resolveWritingStyle: async () => structuredClone(style),
+    resolveModel: async () => ({
+      async complete() {
+        adaptCalls += 1;
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: `adapt-${adaptCalls}`,
+              name: "submit_adapted_content",
+              arguments: JSON.stringify({
+                title: `改写标题-${adaptCalls}`,
+                digest: "改写摘要",
+                bodyMarkdown: "改写正文。",
+              }),
+            },
+          ],
+        };
+      },
+    }),
+  });
+  const base = await publicationRequest();
+  const request: PublicationRequest = {
+    ...base,
+    destinations: [
+      {
+        ...base.destinations[0]!,
+        writingStyle: { mode: "style", styleId: style.id },
+      },
+    ],
+    accounts: [base.accounts[0]!],
+  };
+  let frozenKey: string | undefined;
+  let frozenPrepared: import("./domain.ts").PreparedPublication | undefined;
+  const lookupPrepared = async (query: { preparationKey: string }) =>
+    frozenPrepared && query.preparationKey === frozenKey ? frozenPrepared : undefined;
+
+  const first = await service.publish(
+    request,
+    new TaskRunner(new MemoryTaskStore()).forJob("style-samples-1"),
+    { lookupPrepared },
+  );
+  frozenKey = first.destinations[0]?.prepared?.preparationKey;
+  frozenPrepared = first.destinations[0]?.prepared;
+  expect(frozenKey).toBeTruthy();
+  expect(adaptCalls).toBe(1);
+
+  style = {
+    ...style,
+    samples: [{ title: "样文", text: "第二版样文锚点。" }],
+  };
+  const second = await service.publish(
+    request,
+    new TaskRunner(new MemoryTaskStore()).forJob("style-samples-2"),
+    { lookupPrepared },
+  );
+  expect(second.status).toBe("succeeded");
+  expect(second.destinations[0]?.prepared?.preparationKey).not.toBe(frozenKey);
+  expect(adaptCalls).toBe(2);
+});

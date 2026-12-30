@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ChatClient, ChatToolDefinition } from "#connectors";
+import type { ChatClient, ChatMessage, ChatToolDefinition } from "#connectors";
 import { completeWithRetry } from "#agent";
 import type { WritingStyleRules, WritingStyleSample } from "@trendpublish/contracts";
 import { requiredText } from "#shared/validation";
@@ -94,35 +94,64 @@ const extractedSchema = z.object({
 
 /**
  * Derives a WritingStyle (rules + few-shot excerpts) from reference articles. The model only
- *提炼表达形式, never invents facts; selected samples must be verbatim excerpts of the input.
+ * 提炼表达形式, never invents facts; selected samples must be verbatim excerpts of the input.
  */
 export async function extractWritingStyle(
   input: ExtractWritingStyleInput,
 ): Promise<ExtractedWritingStyle> {
-  const response = await completeWithRetry(
-    input.model,
+  const messages: ChatMessage[] = [
     {
-      messages: [
-        {
-          role: "system",
-          content: [
-            "你是写作风格分析师。阅读用户提供的参考样文，提炼其「表达形式」而非内容事实。",
-            "归纳：语域、句长节奏、段落结构、Emoji 密度、篇幅、标题策略，以及一句补充指导（开头写法/常用转折/忌讳表达）。",
-            "再从样文中挑选 1-3 段最能代表该风格的原文作为 few-shot 样本，必须逐字摘录原文，不得改写或编造。",
-            "给该风格起一个简洁名字与一句说明。完成后调用 submit_extracted_style。",
-          ].join("\n"),
-        },
-        {
-          role: "user",
-          content: JSON.stringify({ samples: input.samples }),
-        },
-      ],
-      tools: [EXTRACT_TOOL],
-      toolChoice: { name: EXTRACT_TOOL.name },
+      role: "system",
+      content: [
+        "你是写作风格分析师。阅读用户提供的参考样文，提炼其「表达形式」而非内容事实。",
+        "归纳：语域、句长节奏、段落结构、Emoji 密度、篇幅、标题策略，以及一句补充指导（开头写法/常用转折/忌讳表达）。",
+        "再从样文中挑选 1-3 段最能代表该风格的原文作为 few-shot 样本，必须逐字摘录原文，不得改写或编造。",
+        "给该风格起一个简洁名字与一句说明。完成后调用 submit_extracted_style。",
+      ].join("\n"),
     },
-    { signal: input.signal, traceId: input.traceId },
-  );
+    {
+      role: "user",
+      content: JSON.stringify({ samples: input.samples }),
+    },
+  ];
+  const referenceTexts = input.samples.map((sample) => normalizeWhitespace(sample.text));
+  let lastError = "文风提炼未通过样文校验";
 
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    const response = await completeWithRetry(
+      input.model,
+      {
+        messages: structuredClone(messages),
+        tools: [EXTRACT_TOOL],
+        toolChoice: { name: EXTRACT_TOOL.name },
+      },
+      { signal: input.signal, traceId: input.traceId },
+    );
+    try {
+      const result = parseExtractionResponse(response);
+      assertSamplesAreVerbatim(result.samples, referenceTexts);
+      return {
+        name: requiredText(result.name, "风格名称"),
+        description: result.description,
+        rules: result.rules,
+        samples: result.samples,
+      };
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+      if (attempt === MAX_ATTEMPTS) break;
+      appendExtractionRetryFeedback(response, lastError, messages);
+    }
+  }
+
+  throw new Error(lastError);
+}
+
+const MAX_ATTEMPTS = 2;
+
+function parseExtractionResponse(response: {
+  content: string;
+  toolCalls?: Array<{ name: string; arguments: string }>;
+}) {
   const call = response.toolCalls?.find((item) => item.name === EXTRACT_TOOL.name);
   const raw = call ? call.arguments : response.content.trim();
   let parsed: unknown;
@@ -138,11 +167,62 @@ export async function extractWritingStyle(
   if (!result.success) {
     throw new Error(`文风提炼结果不符合契约：${result.error.issues[0]?.message ?? "未知错误"}`);
   }
-  const data = result.data;
-  return {
-    name: requiredText(data.name, "风格名称"),
-    description: data.description,
-    rules: data.rules,
-    samples: data.samples,
-  };
+  return result.data;
+}
+
+function normalizeWhitespace(value: string): string {
+  return value.replace(/\s+/g, "");
+}
+
+function assertSamplesAreVerbatim(samples: WritingStyleSample[], referenceTexts: string[]): void {
+  const invalid = samples
+    .map((sample) => normalizeWhitespace(sample.text))
+    .filter(
+      (sampleText) =>
+        !sampleText || !referenceTexts.some((reference) => reference.includes(sampleText)),
+    );
+  if (invalid.length) {
+    const preview = invalid
+      .slice(0, 2)
+      .map((text) => `「${text.slice(0, 40)}${text.length > 40 ? "…" : ""}」`)
+      .join("、");
+    throw new Error(
+      `文风提炼样本必须逐字摘自参考样文（忽略空白差异），以下样本不是原文子串：${preview}`,
+    );
+  }
+}
+
+function appendExtractionRetryFeedback(
+  response: {
+    content: string;
+    toolCalls?: Array<{ id?: string; name: string; arguments: string }>;
+  },
+  error: string,
+  messages: ChatMessage[],
+): void {
+  const callId = response.toolCalls?.[0]?.id;
+  messages.push({
+    role: "assistant",
+    content: response.content || undefined,
+    ...(response.toolCalls?.length
+      ? { toolCalls: structuredClone(response.toolCalls) as never }
+      : {}),
+  });
+  if (callId) {
+    messages.push({
+      role: "tool",
+      toolCallId: callId,
+      content: JSON.stringify({
+        ok: false,
+        error,
+        nextAction:
+          "请修正上述问题并重新调用 submit_extracted_style，样本必须是参考样文中的逐字原文。",
+      }),
+    });
+  } else {
+    messages.push({
+      role: "user",
+      content: `校验失败：${error}。请修正并重新调用 submit_extracted_style。`,
+    });
+  }
 }

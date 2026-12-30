@@ -409,6 +409,7 @@ export class SourceGatherer {
     const persistSignals = options.persistSignals ?? true;
 
     try {
+      throwIfAbortedSignal(context.signal);
       // Webhook sources read directly from persisted unconsumed push signals
       if (source.kind === SourceKind.Webhook) {
         const stored = this.options.sourceSignals
@@ -417,6 +418,7 @@ export class SourceGatherer {
               limit: source.filters?.limit ?? 30,
             })
           : [];
+        throwIfAbortedSignal(context.signal);
         const raw: ResearchCandidate[] = stored.map((sig) => ({
           id: sig.id,
           title: sig.title,
@@ -452,6 +454,7 @@ export class SourceGatherer {
         }
         const filtered = applySourceFilters(raw, source.filters, now);
         const latencyMs = Date.now() - startedAt;
+        throwIfAbortedSignal(context.signal);
         if (options.updateHealth) {
           await this.recordHealth(source, {
             ok: true,
@@ -482,6 +485,7 @@ export class SourceGatherer {
           limit: 50,
         });
         if (cached.length > 0) {
+          throwIfAbortedSignal(context.signal);
           const raw: ResearchCandidate[] = cached.map((sig) => ({
             id: sig.id,
             title: sig.title,
@@ -563,6 +567,7 @@ export class SourceGatherer {
         sourceName: item.sourceName || source.name,
       }));
       const filtered = applySourceFilters(labeledRaw, source.filters, now);
+      throwIfAbortedSignal(context.signal);
 
       if (
         persistSignals &&
@@ -587,6 +592,7 @@ export class SourceGatherer {
       }
 
       const latencyMs = Date.now() - startedAt;
+      throwIfAbortedSignal(context.signal);
       if (options.updateHealth) {
         await this.recordHealth(source, {
           ok: true,
@@ -604,6 +610,9 @@ export class SourceGatherer {
       };
     } catch (error) {
       const latencyMs = Date.now() - startedAt;
+      if (isCancellationAbort(context.signal, error)) {
+        throw cancellationError(context.signal, error);
+      }
       const message = error instanceof Error ? error.message : String(error);
       if (options.updateHealth) {
         await this.recordHealth(source, {
@@ -634,9 +643,12 @@ export class SourceGatherer {
     context: ArticleOperationContext,
     options: { focus?: PreGatherFocus } = {},
   ): Promise<PreGatherOutcome> {
+    throwIfCancellationAborted(context.signal);
     const resolvedSources = await this.resolvePlanSources(plan);
+    throwIfCancellationAborted(context.signal);
     const now = context.now();
     const recentArticles = await this.loadRecentArticleMemories(plan, now);
+    throwIfCancellationAborted(context.signal);
     const focusTerms = extractFocusTerms(options.focus);
 
     if (!resolvedSources.length) {
@@ -663,7 +675,11 @@ export class SourceGatherer {
           PER_SOURCE_TIMEOUT_MS,
         );
         const onParentAbort = () => timeoutController.abort(context.signal.reason);
-        context.signal.addEventListener("abort", onParentAbort, { once: true });
+        if (context.signal.aborted) {
+          timeoutController.abort(context.signal.reason);
+        } else {
+          context.signal.addEventListener("abort", onParentAbort, { once: true });
+        }
         try {
           const result = await this.pullSource(
             source,
@@ -677,6 +693,7 @@ export class SourceGatherer {
         }
       }),
     );
+    throwIfCancellationAborted(context.signal);
 
     const sourceReports: PreGatheredSourceReport[] = [];
     const preFetchedMaterials: MaterialSnapshot[] = [];
@@ -855,7 +872,8 @@ export class SourceGatherer {
       })
       .sort((a, b) => b.priorityScore - a.priorityScore);
     // A user-specified topic (or automation keywords) outranks source hotness: keep only signals
-    // that mention the requested focus and drop pre-fetched materials for unrelated signals.
+    // that mention the requested focus. Pre-fetched materials are always scoped to surviving
+    // signals so consumed/dropped URL sources cannot bypass cross-run dedup or empty-signal skip.
     const focusedSignals = focusTerms.length
       ? rankedSignals.filter((signal) => signalMatchesFocus(signal, focusTerms))
       : rankedSignals;
@@ -865,9 +883,7 @@ export class SourceGatherer {
         .map((signal) => signal.preFetchedMaterialId)
         .filter((id): id is string => Boolean(id)),
     );
-    const materials = focusTerms.length
-      ? preFetchedMaterials.filter((material) => focusedMaterialIds.has(material.id))
-      : preFetchedMaterials;
+    const materials = preFetchedMaterials.filter((material) => focusedMaterialIds.has(material.id));
 
     const briefing: PreGatheredBriefing = {
       gatheredAt: now.toISOString(),
@@ -1349,6 +1365,46 @@ export function shouldFireSourceFailureAlert(consecutiveFailures: number): boole
   );
 }
 
+function isAbortLike(value: unknown): value is Error | DOMException {
+  return (value instanceof DOMException || value instanceof Error) && value.name === "AbortError";
+}
+
+function isTimeoutLike(value: unknown): boolean {
+  return (value instanceof DOMException || value instanceof Error) && value.name === "TimeoutError";
+}
+
+function abortReason(signal: AbortSignal): Error | DOMException {
+  const reason = signal.reason;
+  if (reason instanceof Error || reason instanceof DOMException) return reason;
+  return new DOMException("任务已取消", "AbortError");
+}
+
+/**
+ * Only genuine job cancellation should unwind the caller. A per-source timeout uses the same
+ * AbortSignal mechanism but must stay a normal per-source failure so health/alerts record it.
+ */
+function isCancellationAbort(signal: AbortSignal, error?: unknown): boolean {
+  if (!signal.aborted) return false;
+  if (isTimeoutLike(signal.reason)) return false;
+  if (isAbortLike(signal.reason)) return true;
+  return Boolean(error && isAbortLike(error));
+}
+
+function cancellationError(signal: AbortSignal, error?: unknown): Error | DOMException {
+  if (error instanceof Error || error instanceof DOMException) {
+    if (isAbortLike(error)) return error;
+  }
+  return abortReason(signal);
+}
+
+function throwIfAbortedSignal(signal: AbortSignal): void {
+  if (signal.aborted) throw abortReason(signal);
+}
+
+function throwIfCancellationAborted(signal: AbortSignal): void {
+  if (isCancellationAbort(signal)) throw cancellationError(signal);
+}
+
 export function buildFeedTarget(config: FeedSourceConfig): string {
   switch (config.provider) {
     case SourceFeedType.GithubTrending:
@@ -1378,6 +1434,10 @@ const FOCUS_STOP_BIGRAMS = new Set([
   "怎么",
   "什么",
   "为什",
+  "为什么",
+  "怎么样",
+  "是什么",
+  "有哪些",
   "这个",
   "那个",
   "以及",
@@ -1394,6 +1454,141 @@ const FOCUS_STOP_BIGRAMS = new Set([
   "今天",
   "今年",
   "相关",
+  "发布",
+  "推出",
+  "上线",
+  "更新",
+  "升级",
+  "功能",
+  "新增",
+  "调整",
+  "消息",
+  "报告",
+  "行业",
+  "市场",
+  "新闻",
+  "资讯",
+  "动态",
+  "热点",
+  "趋势",
+  "指南",
+  "教程",
+  "攻略",
+]);
+const FOCUS_STOP_WORDS = new Set([
+  "a",
+  "an",
+  "the",
+  "and",
+  "or",
+  "but",
+  "to",
+  "of",
+  "in",
+  "on",
+  "at",
+  "by",
+  "for",
+  "with",
+  "from",
+  "as",
+  "is",
+  "are",
+  "was",
+  "were",
+  "be",
+  "been",
+  "being",
+  "how",
+  "what",
+  "why",
+  "when",
+  "where",
+  "which",
+  "who",
+  "whom",
+  "whose",
+  "this",
+  "that",
+  "these",
+  "those",
+  "it",
+  "its",
+  "i",
+  "me",
+  "my",
+  "we",
+  "our",
+  "you",
+  "your",
+  "they",
+  "their",
+  "them",
+  "he",
+  "she",
+  "his",
+  "her",
+  "do",
+  "does",
+  "did",
+  "have",
+  "has",
+  "had",
+  "can",
+  "could",
+  "should",
+  "would",
+  "will",
+  "may",
+  "might",
+  "must",
+  "about",
+  "into",
+  "over",
+  "under",
+  "between",
+  "through",
+  "after",
+  "before",
+  "more",
+  "most",
+  "some",
+  "any",
+  "all",
+  "not",
+  "no",
+  "so",
+  "too",
+  "very",
+  "just",
+  "also",
+  "than",
+  "then",
+  "use",
+  "using",
+  "used",
+  "best",
+  "guide",
+  "latest",
+  "new",
+  "news",
+  "update",
+  "updates",
+  "report",
+  "reports",
+  "review",
+  "reviews",
+  "top",
+  "list",
+  "vs",
+  "versus",
+  "tutorial",
+  "introduction",
+  "intro",
+  "overview",
+  "complete",
+  "ultimate",
+  "practical",
 ]);
 
 /**
@@ -1415,7 +1610,7 @@ export function extractFocusTerms(focus: PreGatherFocus | undefined): string[] {
     for (const token of cleaned.split(/[^\p{L}\p{N}]+/u)) {
       if (!token) continue;
       for (const latin of token.match(/[a-z0-9][a-z0-9.+#-]*/g) ?? []) {
-        if (latin.length >= 2) terms.add(latin);
+        if (latin.length >= 2 && !FOCUS_STOP_WORDS.has(latin)) terms.add(latin);
       }
       for (const run of token.match(/[\u4e00-\u9fff]+/g) ?? []) {
         if (run.length >= 2 && run.length <= 3) {
@@ -1432,7 +1627,7 @@ export function extractFocusTerms(focus: PreGatherFocus | undefined): string[] {
   return [...terms];
 }
 
-function signalMatchesFocus(signal: PreGatheredSignal, terms: string[]): boolean {
+export function signalMatchesFocus(signal: PreGatheredSignal, terms: string[]): boolean {
   const haystack = `${signal.title}\n${signal.snippet ?? ""}`.toLowerCase();
   return terms.some((term) => matchesFocusTerm(haystack, term));
 }

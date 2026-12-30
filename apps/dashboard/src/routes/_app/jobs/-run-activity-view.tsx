@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type React from "react";
-import { ChevronDown, FileCode2, Image as ImageIcon, RotateCcw, Wrench } from "lucide-react";
+import {
+  ChevronDown,
+  FileCode2,
+  Image as ImageIcon,
+  RotateCcw,
+  ShieldCheck,
+  Wrench,
+} from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   RunActivityKind,
@@ -26,15 +33,19 @@ export function SessionDetail({
   onPreviewCover,
   onPreviewHtml,
   onRetry,
+  onReconcile,
+  reconciling,
 }: {
   session: RunSession;
   activities: RunActivity[];
   modelEvents: ModelStreamEvent[];
   retrying: boolean;
+  reconciling?: boolean;
   hideHeader: boolean;
   onPreviewCover?: () => void;
   onPreviewHtml?: () => void;
   onRetry?: () => void;
+  onReconcile?: () => void;
 }) {
   return (
     <div className="grid min-w-0 gap-4">
@@ -69,6 +80,12 @@ export function SessionDetail({
                 <Button loading={retrying} onClick={onRetry}>
                   <RotateCcw className="size-4" />
                   重试目的地
+                </Button>
+              ) : null}
+              {onReconcile ? (
+                <Button variant="primary" loading={reconciling} onClick={onReconcile}>
+                  <ShieldCheck className="size-4" />
+                  核销发布结果
                 </Button>
               ) : null}
             </div>
@@ -125,7 +142,11 @@ export function settleInterruptedActivities(
   activities: RunActivity[],
   session: Pick<RunSession, "status" | "error" | "finishedAt" | "updatedAt">,
 ): RunActivity[] {
-  if (session.status !== RunStatus.Failed && session.status !== RunStatus.NeedsAttention) {
+  if (
+    session.status !== RunStatus.Failed &&
+    session.status !== RunStatus.NeedsAttention &&
+    session.status !== RunStatus.Cancelled
+  ) {
     return activities;
   }
   return activities.map((activity) =>
@@ -135,12 +156,16 @@ export function settleInterruptedActivities(
           status:
             session.status === RunStatus.NeedsAttention
               ? RunActivityStatus.NeedsAttention
-              : RunActivityStatus.Failed,
+              : session.status === RunStatus.Cancelled
+                ? RunActivityStatus.Cancelled
+                : RunActivityStatus.Failed,
           error:
             activity.error ??
             (session.status === RunStatus.NeedsAttention
               ? "服务重启，本轮执行已中断"
-              : session.error),
+              : session.status === RunStatus.Cancelled
+                ? (session.error ?? "运行已取消")
+                : session.error),
           finishedAt: session.finishedAt ?? session.updatedAt,
           updatedAt: session.finishedAt ?? session.updatedAt,
         }
@@ -451,6 +476,7 @@ function record(value: JsonValue): Record<string, JsonValue> {
 function activityStatusLabel(activity: Pick<RunActivity, "status" | "error">): string {
   if (activity.status === RunActivityStatus.Running) return "进行中";
   if (activity.status === RunActivityStatus.Succeeded) return "完成";
+  if (activity.status === RunActivityStatus.Cancelled) return "已取消";
   if (
     activity.status === RunActivityStatus.NeedsAttention &&
     activity.error?.includes("本轮执行已中断")
@@ -460,10 +486,13 @@ function activityStatusLabel(activity: Pick<RunActivity, "status" | "error">): s
   return "失败";
 }
 
-function activityTone(status: RunActivity["status"]): "info" | "success" | "warning" | "danger" {
+function activityTone(
+  status: RunActivity["status"],
+): "neutral" | "info" | "success" | "warning" | "danger" {
   if (status === RunActivityStatus.Running) return "info";
   if (status === RunActivityStatus.Succeeded) return "success";
   if (status === RunActivityStatus.NeedsAttention) return "warning";
+  if (status === RunActivityStatus.Cancelled) return "neutral";
   return "danger";
 }
 

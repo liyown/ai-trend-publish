@@ -56,6 +56,9 @@ export const listRunActivities = (
 export const resumeRun = (runId: string): Promise<RunDetail> =>
   parseJson(api.api.runs[":runId"].resume.$post({ param: { runId } }));
 
+export const cancelRun = (runId: string): Promise<RunDetail> =>
+  parseJson(api.api.runs[":runId"].cancel.$post({ param: { runId } }));
+
 export function runDiagnosticsFilename(runId: string): string {
   return `trendpublish-diagnostics-${runId.replace(/[^a-zA-Z0-9._-]+/g, "-")}.json`;
 }
@@ -98,6 +101,50 @@ export const retryRunDestination = (
   parseJson(
     api.api.runs[":runId"].destinations[":destinationId"].retry.$post({
       param: { runId, destinationId },
+    }),
+  );
+
+export type ReconcileDestinationResolution =
+  | { outcome: "not_created" }
+  | { outcome: "created"; externalId: string; url?: string };
+
+export interface ReconcileDestinationInput {
+  outcome: "not_created" | "created";
+  externalId?: string;
+  url?: string;
+}
+
+/** Validates the manual reconciliation form before calling the reconcile endpoint. */
+export function buildReconcileResolution(
+  input: ReconcileDestinationInput,
+): ReconcileDestinationResolution {
+  if (input.outcome === "not_created") return { outcome: "not_created" };
+  const externalId = input.externalId?.trim() ?? "";
+  if (!externalId) throw new Error("请填写渠道侧外部 ID");
+  const url = input.url?.trim() ?? "";
+  if (url) {
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new Error("链接必须是合法的 http(s) 地址");
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error("链接必须是合法的 http(s) 地址");
+    }
+  }
+  return { outcome: "created", externalId, ...(url ? { url } : {}) };
+}
+
+export const reconcileRunDestination = (
+  runId: string,
+  destinationId: string,
+  resolution: ReconcileDestinationResolution,
+): Promise<{ status: string; run: RunRecord }> =>
+  parseJson(
+    api.api.runs[":runId"].destinations[":destinationId"].reconcile.$post({
+      param: { runId, destinationId },
+      json: resolution,
     }),
   );
 

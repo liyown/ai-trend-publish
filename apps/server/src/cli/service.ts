@@ -1,10 +1,18 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { buildDaemonEnv, resolveDaemonEntry } from "./daemon.ts";
-import { stateDir } from "./state.ts";
+import { serviceEnvPath, stateDir } from "./state.ts";
 
 /**
  * User-level autostart registration.
@@ -96,10 +104,50 @@ function resolveEntry(deps: ServiceDeps): ServiceEntry {
 
 function resolveEnv(deps: ServiceDeps): Record<string, string> {
   if (deps.env) return deps.env;
-  const env = buildDaemonEnv();
+  // Ignore a previous service.env snapshot so re-installing captures the current shell env.
+  const env = buildDaemonEnv({ includeServiceEnv: false });
   // launchd/systemd start with a minimal environment; pm2 and its daemon need a usable PATH.
   if (process.env.PATH) env.PATH = process.env.PATH;
   return env;
+}
+
+/** Writes the forwarded daemon env to a user-only (0600) file read by the CLI at service start. */
+export function writeServiceEnvFile(env: Record<string, string>): string {
+  const file = serviceEnvPath();
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  writeFileSync(file, formatServiceEnvFile(env), { mode: 0o600 });
+  try {
+    chmodSync(file, 0o600);
+  } catch {
+    // Best-effort on platforms/filesystems that ignore POSIX modes.
+  }
+  return file;
+}
+
+function formatEnvValue(value: string): string {
+  if (/^[A-Za-z0-9_./:@%+,-]*$/.test(value)) return value;
+  if (!value.includes("'")) return `'${value}'`;
+  if (!value.includes('"') && !/[\r\n]/.test(value)) return `"${value}"`;
+  return `"${value.replaceAll("\\", "\\\\").replaceAll("\n", "\\n").replaceAll("\r", "\\r")}"`;
+}
+
+export function formatServiceEnvFile(env: Record<string, string>): string {
+  return `${Object.entries(env)
+    .map(([key, value]) => `${key}=${formatEnvValue(value)}`)
+    .join("\n")}\n`;
+}
+
+/**
+ * Only non-secret bootstrap variables stay in the plist/unit; everything else lives in the
+ * 0600 env file so secrets (proxy credentials, receipt secret, S3 keys, OTEL token) never sit
+ * in a world-readable 0644 unit definition.
+ */
+export function serviceUnitEnv(env: Record<string, string>): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const key of ["TRENDPUBLISH_HOME", "PATH"]) {
+    if (env[key] !== undefined) result[key] = env[key]!;
+  }
+  return result;
 }
 
 function resolveRun(
@@ -264,6 +312,7 @@ export async function serviceUninstall(deps: ServiceDeps = {}): Promise<ServiceU
     for (const link of systemdWantsEntries(home)) rmSync(link, { force: true });
   }
   rmSync(file, { force: true });
+  rmSync(serviceEnvPath(), { force: true });
   if (platform === "systemd") await run("systemctl", ["--user", "daemon-reload"]);
 
   // Only flag a real failure: "nothing was loaded" and "no user manager" are normal for a stale file.
@@ -292,7 +341,10 @@ async function installLaunchd(context: {
   const logDir = path.join(stateDir(), "logs");
   mkdirSync(path.dirname(file), { recursive: true });
   mkdirSync(logDir, { recursive: true, mode: 0o700 });
-  writeFileSync(file, buildLaunchdPlist({ entry, env, logDir }), { mode: 0o644 });
+  writeServiceEnvFile(env);
+  writeFileSync(file, buildLaunchdPlist({ entry, env: serviceUnitEnv(env), logDir }), {
+    mode: 0o644,
+  });
 
   const domain = `gui/${deps.uid ?? process.getuid?.() ?? 0}`;
   // Drop any previous registration so re-installing picks up a new node/CLI path.
@@ -333,7 +385,8 @@ async function installSystemd(context: {
   const run = resolveRun(deps);
   const file = systemdUnitPath(home);
   mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, buildSystemdUnit({ entry, env }), { mode: 0o644 });
+  writeServiceEnvFile(env);
+  writeFileSync(file, buildSystemdUnit({ entry, env: serviceUnitEnv(env) }), { mode: 0o644 });
 
   const reloaded = await run("systemctl", ["--user", "daemon-reload"]);
   const enabled =

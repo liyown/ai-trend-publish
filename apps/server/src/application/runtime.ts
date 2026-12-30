@@ -52,6 +52,7 @@ import {
 } from "#publishing";
 import {
   EventedJobStore,
+  JobCancellationRegistry,
   RuntimeEventHub,
   type JobStore,
   type RuntimeEventSource,
@@ -85,6 +86,7 @@ export interface ApplicationRuntime {
   automations: AutomationApplication;
   scheduler: AutomationScheduler;
   background: BackgroundTasks;
+  cancellations: JobCancellationRegistry;
   objects: ObjectStorage;
   chatbots: ChatbotApplication;
   executors: ExecutorStore;
@@ -115,8 +117,15 @@ export async function createLocalApplicationRuntime(
   } = database;
   const registry = createBuiltInConnectorRegistry();
   const events = new RuntimeEventHub();
-  const runs = new RunManager(runStore, storedJobs, events);
-  const jobs = new EventedJobStore(storedJobs, events, runs);
+  const cancellations = new JobCancellationRegistry();
+  let runsRef: RunManager | undefined;
+  const jobs = new EventedJobStore(storedJobs, events, {
+    onJobChanged: async (job) => {
+      await runsRef?.onJobChanged(job);
+    },
+  });
+  const runs = new RunManager(runStore, jobs, events);
+  runsRef = runs;
   const connectors = new ConnectorClientResolver({
     registry,
     connections,
@@ -268,6 +277,7 @@ export async function createLocalApplicationRuntime(
     sourceGatherer,
     events,
     runs,
+    cancellations,
   });
   const publishing = new PublishingApplication({
     workspace,
@@ -311,6 +321,7 @@ export async function createLocalApplicationRuntime(
     }),
     events,
     runs,
+    cancellations,
   });
   const automations = new AutomationApplication({
     workspace,
@@ -318,6 +329,7 @@ export async function createLocalApplicationRuntime(
     articles,
     publishing,
     events,
+    cancellations,
   });
   const background = new InProcessBackgroundTasks();
   const scheduler = new AutomationScheduler({
@@ -353,6 +365,7 @@ export async function createLocalApplicationRuntime(
     automations,
     scheduler,
     background,
+    cancellations,
     objects,
     chatbots,
     executors,

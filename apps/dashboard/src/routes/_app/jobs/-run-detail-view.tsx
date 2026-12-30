@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Bot, Download, Eye, Radio, RotateCcw } from "lucide-react";
+import { Bot, Download, Eye, Radio, RotateCcw, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { RunSessionKind, RunStatus } from "#platform/api/types.ts";
 import { useRunMonitor } from "#platform/api/use-run-monitor.ts";
@@ -10,15 +10,18 @@ import {
   getContentPackageRunContext,
 } from "#platform/api/articles.ts";
 import {
+  cancelRun,
   channelPublicationPreviewKey,
   downloadRunDiagnostics,
   getChannelPublicationPreview,
+  reconcileRunDestination,
   resumeRun,
   retryRunDestination,
+  type ReconcileDestinationResolution,
 } from "#platform/api/runs.ts";
 import { Badge } from "#components/ui/badge.tsx";
 import { Button } from "#components/ui/button.tsx";
-import { AppDialog } from "#components/product/app-dialog.tsx";
+import { AppDialog, AppDialogFooter } from "#components/product/app-dialog.tsx";
 import { EmptyState } from "#components/product/empty-state.tsx";
 import { FormError } from "#components/product/form-error.tsx";
 import { notifications } from "#components/product/notifications.ts";
@@ -38,6 +41,7 @@ import {
   isWeixinArticleSession,
 } from "./-run-publication-flow.tsx";
 import { SessionDetail, streamStateLabel, useFollowLatest } from "./-run-activity-view.tsx";
+import { RunReconcileDialog } from "./-run-reconcile-dialog.tsx";
 
 export { channelPreviewDocument } from "./-run-publication-flow.tsx";
 export {
@@ -67,6 +71,8 @@ export function RunDetailView({
   const [sectionDirection, setSectionDirection] = useState(1);
   const [sessionDirection, setSessionDirection] = useState(1);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [reconcileSessionId, setReconcileSessionId] = useState<string | null>(null);
   const [channelPreviewMode, setChannelPreviewMode] = useState<"cover" | "html" | null>(null);
   const sectionTabsId = useId();
   const reduceMotion = useReducedMotion();
@@ -78,6 +84,18 @@ export function RunDetailView({
     },
     onError: (error) => notifications.error("恢复运行失败", error),
   });
+  const cancel = useMutation({
+    mutationFn: () => cancelRun(runId!),
+    onSuccess: () => {
+      setCancelOpen(false);
+      notifications.success("运行已取消", "当前步骤已停止，运行记录会保留。");
+      return queryClient.invalidateQueries({ queryKey: ["runs", runId] });
+    },
+    onError: (error) => {
+      notifications.error("取消运行失败", error);
+      void queryClient.invalidateQueries({ queryKey: ["runs", runId] });
+    },
+  });
   const retry = useMutation({
     mutationFn: (destinationId: string) => retryRunDestination(runId!, destinationId),
     onSuccess: () => {
@@ -85,6 +103,21 @@ export function RunDetailView({
       return queryClient.invalidateQueries({ queryKey: ["runs", runId] });
     },
     onError: (error) => notifications.error("重试目的地失败", error),
+  });
+  const reconcile = useMutation({
+    mutationFn: ({
+      destinationId,
+      resolution,
+    }: {
+      destinationId: string;
+      resolution: ReconcileDestinationResolution;
+    }) => reconcileRunDestination(runId!, destinationId, resolution),
+    onSuccess: () => {
+      setReconcileSessionId(null);
+      notifications.success("发布结果已核销", "已更新运行状态与发布台账。");
+      return queryClient.invalidateQueries({ queryKey: ["runs", runId] });
+    },
+    onError: (error) => notifications.error("核销发布结果失败", error),
   });
   const diagnostics = useMutation({
     mutationFn: () => downloadRunDiagnostics(runId!),
@@ -107,6 +140,9 @@ export function RunDetailView({
   const selectedSessionId = typeof search.destination === "string" ? search.destination : null;
   const selectedPublication =
     publications.find((session) => session.id === selectedSessionId) ?? publications[0];
+  const reconcileSession = reconcileSessionId
+    ? (publications.find((session) => session.id === reconcileSessionId) ?? null)
+    : null;
   const selectedSession = section === "main" ? main : selectedPublication;
   const channelPreview = useQuery({
     queryKey: channelPublicationPreviewKey(runId, selectedPublication?.id),
@@ -175,6 +211,8 @@ export function RunDetailView({
   const recoverable =
     detail.run.status === RunStatus.Failed ||
     (detail.run.status === RunStatus.NeedsAttention && main?.status === RunStatus.NeedsAttention);
+  const cancellable =
+    detail.run.status === RunStatus.Queued || detail.run.status === RunStatus.Running;
   const sectionItems = [
     { value: "main" as const, label: "主流程", icon: <Bot className="size-3.5" /> },
     {
@@ -269,6 +307,12 @@ export function RunDetailView({
               <Button onClick={() => setPreviewOpen(true)}>
                 <Eye className="size-4" />
                 预览内容
+              </Button>
+            ) : null}
+            {cancellable ? (
+              <Button variant="outline" onClick={() => setCancelOpen(true)}>
+                <X className="size-4" />
+                取消运行
               </Button>
             ) : null}
             {recoverable ? (
@@ -391,6 +435,13 @@ export function RunDetailView({
                               ? () => retry.mutate(selectedSession.destination!.destinationId)
                               : undefined
                           }
+                          onReconcile={
+                            selectedSession.destination &&
+                            selectedSession.status === RunStatus.NeedsAttention
+                              ? () => setReconcileSessionId(selectedSession.id)
+                              : undefined
+                          }
+                          reconciling={reconcile.isPending}
                         />
                       ) : (
                         <EmptyState title="会话尚未开始" description="运行开始后会实时显示活动。" />
@@ -417,6 +468,42 @@ export function RunDetailView({
           />
         </AppDialog>
       ) : null}
+      <AppDialog
+        open={cancelOpen}
+        onOpenChange={(open) => {
+          if (!cancel.isPending) setCancelOpen(open);
+        }}
+        title="取消这次运行？"
+        description="正在执行的模型调用、抓取和生成步骤会尽快中止；取消后不能恢复，需要重新发起新的运行。"
+        size="default"
+      >
+        <p className="text-sm leading-6 text-[var(--muted-strong)]">
+          如果发布流程已经进入创建草稿、上传素材或提交图片生成等外部副作用阶段，系统会改为标记「需要处理」，供你核对渠道侧结果，避免误判为完全未发生。
+        </p>
+        <AppDialogFooter className="flex justify-end gap-2">
+          <Button disabled={cancel.isPending} onClick={() => setCancelOpen(false)}>
+            继续运行
+          </Button>
+          <Button variant="danger" loading={cancel.isPending} onClick={() => cancel.mutate()}>
+            确认取消
+          </Button>
+        </AppDialogFooter>
+      </AppDialog>
+      <RunReconcileDialog
+        session={reconcileSession}
+        pending={reconcile.isPending}
+        error={reconcile.error}
+        onOpenChange={(open) => {
+          if (!open && !reconcile.isPending) {
+            setReconcileSessionId(null);
+            reconcile.reset();
+          }
+        }}
+        onSubmit={(resolution) => {
+          const destinationId = reconcileSession?.destination?.destinationId;
+          if (destinationId) reconcile.mutate({ destinationId, resolution });
+        }}
+      />
       <ChannelPreviewDialog
         mode={channelPreviewMode}
         preview={channelPreview.data}

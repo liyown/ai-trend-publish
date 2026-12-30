@@ -10,6 +10,7 @@ import {
 import { ChannelId, ChatArtifactPreviewStage, type JsonObject } from "@trendpublish/contracts";
 import { MemoryWorkspaceRepository } from "#workspace";
 import {
+  JobCancellationRegistry,
   MemoryJobStore,
   MemoryTaskStore,
   RuntimeEventHub,
@@ -150,6 +151,7 @@ export function buildTestDeps(overrides: Partial<ApplicationRuntime> = {}): Http
     automations: {} as never,
     scheduler: {} as never,
     background: new InProcessBackgroundTasks(),
+    cancellations: new JobCancellationRegistry(),
     objects: new MemoryObjectStorage(),
     chatbots: new ChatbotApplication(new MemoryChatStore(), new ChatbotProfileRegistry(), events),
     consumedSources,

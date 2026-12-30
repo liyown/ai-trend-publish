@@ -2,6 +2,7 @@ import { and, asc, count, desc, eq, gt, max } from "drizzle-orm";
 import type { RunActivity, RunRecord, RunSession } from "@trendpublish/contracts";
 import {
   decideJobClaim,
+  JobStatus,
   TaskClaimKind,
   TaskEffect,
   TaskStatus,
@@ -88,6 +89,36 @@ export class DrizzleJobStore implements JobStore {
     return Promise.resolve(structuredClone(job));
   }
 
+  updateWhereStatus<TInput = unknown, TOutput = unknown>(
+    id: string,
+    expectedStatuses: JobStatus[],
+    update: (current: JobRecord<TInput, TOutput>) => JobRecord<TInput, TOutput>,
+  ): Promise<JobRecord<TInput, TOutput> | null> {
+    return Promise.resolve(
+      this.handle.db.transaction(
+        (tx) => {
+          const row = tx.select().from(runtimeJobs).where(eq(runtimeJobs.id, id)).get();
+          if (!row) return null;
+          const current = row.data as JobRecord<TInput, TOutput>;
+          if (!expectedStatuses.includes(current.status)) return null;
+          const next = update(structuredClone(current));
+          const result = tx
+            .update(runtimeJobs)
+            .set({
+              status: next.status,
+              data: next as JobRecord,
+              updatedAt: next.updatedAt,
+            })
+            .where(and(eq(runtimeJobs.id, id), eq(runtimeJobs.status, current.status)))
+            .run();
+          if (!result.changes) return null;
+          return next;
+        },
+        { behavior: "immediate" },
+      ),
+    );
+  }
+
   claim<TInput = unknown, TOutput = unknown>(
     input: JobClaimInput,
   ): Promise<JobClaim<TInput, TOutput>> {
@@ -148,8 +179,19 @@ export class DrizzleTaskStore implements TaskStore {
     return Promise.resolve(structuredClone(claim));
   }
 
-  succeed<T>(jobId: string, taskId: string, output: T, now: string): Promise<TaskRecord<T>> {
-    return this.finishTask(jobId, taskId, { status: TaskStatus.Succeeded, output, now });
+  succeed<T>(
+    jobId: string,
+    taskId: string,
+    output: T,
+    now: string,
+    expectedAttempt?: number,
+  ): Promise<TaskRecord<T>> {
+    return this.finishTask(
+      jobId,
+      taskId,
+      { status: TaskStatus.Succeeded, output, now },
+      expectedAttempt,
+    );
   }
 
   degrade<T>(
@@ -158,16 +200,44 @@ export class DrizzleTaskStore implements TaskStore {
     output: T,
     error: string,
     now: string,
+    expectedAttempt?: number,
   ): Promise<TaskRecord<T>> {
-    return this.finishTask(jobId, taskId, { status: TaskStatus.Degraded, output, error, now });
+    return this.finishTask(
+      jobId,
+      taskId,
+      { status: TaskStatus.Degraded, output, error, now },
+      expectedAttempt,
+    );
   }
 
-  fail(jobId: string, taskId: string, error: string, now: string): Promise<TaskRecord> {
-    return this.finishTask(jobId, taskId, { status: TaskStatus.Failed, error, now });
+  fail(
+    jobId: string,
+    taskId: string,
+    error: string,
+    now: string,
+    expectedAttempt?: number,
+  ): Promise<TaskRecord> {
+    return this.finishTask(
+      jobId,
+      taskId,
+      { status: TaskStatus.Failed, error, now },
+      expectedAttempt,
+    );
   }
 
-  markUnknown(jobId: string, taskId: string, error: string, now: string): Promise<TaskRecord> {
-    return this.finishTask(jobId, taskId, { status: TaskStatus.Unknown, error, now });
+  markUnknown(
+    jobId: string,
+    taskId: string,
+    error: string,
+    now: string,
+    expectedAttempt?: number,
+  ): Promise<TaskRecord> {
+    return this.finishTask(
+      jobId,
+      taskId,
+      { status: TaskStatus.Unknown, error, now },
+      expectedAttempt,
+    );
   }
 
   resolve<T = unknown>(
@@ -253,28 +323,100 @@ export class DrizzleTaskStore implements TaskStore {
     return Promise.resolve();
   }
 
+  copyCheckpoints(
+    fromJobId: string,
+    toJobId: string,
+    predicate: (task: TaskRecord) => boolean,
+    _now: string,
+  ): Promise<number> {
+    const copied = this.handle.db.transaction(
+      (tx) => {
+        const rows = tx.select().from(runtimeTasks).where(eq(runtimeTasks.jobId, fromJobId)).all();
+        const existing = new Set(
+          tx
+            .select({ taskId: runtimeTasks.taskId })
+            .from(runtimeTasks)
+            .where(eq(runtimeTasks.jobId, toJobId))
+            .all()
+            .map((row) => row.taskId),
+        );
+        let count = 0;
+        for (const row of rows) {
+          const record = row.data as TaskRecord;
+          if (!predicate(record) || existing.has(record.taskId)) continue;
+          const next: TaskRecord = { ...record, jobId: toJobId };
+          tx.insert(runtimeTasks)
+            .values({
+              jobId: toJobId,
+              taskId: next.taskId,
+              status: next.status,
+              fingerprint: next.fingerprint,
+              data: next,
+              updatedAt: next.updatedAt,
+            })
+            .run();
+          existing.add(next.taskId);
+          count += 1;
+        }
+        return count;
+      },
+      { behavior: "immediate" },
+    );
+    return Promise.resolve(copied);
+  }
+
   private finishTask<T>(
     jobId: string,
     taskId: string,
     change: { status: TaskRecord["status"]; output?: T; error?: string; now: string },
+    expectedAttempt?: number,
   ): Promise<TaskRecord<T>> {
-    const row = this.handle.db
-      .select()
-      .from(runtimeTasks)
-      .where(and(eq(runtimeTasks.jobId, jobId), eq(runtimeTasks.taskId, taskId)))
-      .get();
-    if (!row) throw new Error(`任务检查点不存在：${jobId}/${taskId}`);
-    const current = row.data as TaskRecord<T>;
-    const next: TaskRecord<T> = {
-      ...current,
-      status: change.status,
-      output: change.output,
-      error: change.error,
-      updatedAt: change.now,
-      finishedAt: change.now,
-      leaseExpiresAt: undefined,
-    };
-    this.putTaskSync(this.handle.db, next);
+    const next = this.handle.db.transaction(
+      (tx) => {
+        const row = tx
+          .select()
+          .from(runtimeTasks)
+          .where(and(eq(runtimeTasks.jobId, jobId), eq(runtimeTasks.taskId, taskId)))
+          .get();
+        if (!row) throw new Error(`任务检查点不存在：${jobId}/${taskId}`);
+        const current = row.data as TaskRecord<T>;
+        if (current.status !== TaskStatus.Running) {
+          throw new Error(`任务 ${jobId}/${taskId} 没有处于运行状态`);
+        }
+        if (expectedAttempt !== undefined && current.attempt !== expectedAttempt) {
+          throw new Error(`任务 ${jobId}/${taskId} 的尝试版本已过期`);
+        }
+        const updated: TaskRecord<T> = {
+          ...current,
+          status: change.status,
+          output: change.output,
+          error: change.error,
+          updatedAt: change.now,
+          finishedAt: change.now,
+          leaseExpiresAt: undefined,
+        };
+        const result = tx
+          .update(runtimeTasks)
+          .set({
+            status: updated.status,
+            data: updated,
+            updatedAt: updated.updatedAt,
+          })
+          .where(
+            and(
+              eq(runtimeTasks.jobId, jobId),
+              eq(runtimeTasks.taskId, taskId),
+              eq(runtimeTasks.status, TaskStatus.Running),
+            ),
+          )
+          .run();
+        if (!result.changes) {
+          throw new Error(`任务 ${jobId}/${taskId} 的检查点已被并发更新`);
+        }
+        return updated;
+      },
+      { behavior: "immediate" },
+    );
     return Promise.resolve(structuredClone(next));
   }
 
@@ -456,7 +598,7 @@ export class DrizzleRunStore implements RunStore {
   }
 
   appendActivity(input: NewRunActivity): Promise<RunActivity> {
-    const key = `${input.sessionId}:${input.taskId ?? input.kind}:${input.attempt ?? 1}`;
+    const key = `${input.sessionId}:${input.jobId ?? ""}:${input.taskId ?? input.kind}:${input.attempt ?? 1}`;
     const activity = this.handle.db.transaction(
       (tx) => {
         const existing = tx

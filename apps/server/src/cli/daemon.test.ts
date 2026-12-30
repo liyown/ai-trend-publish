@@ -4,6 +4,7 @@ import path from "node:path";
 import { createServer } from "node:net";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
+  buildDaemonEnv,
   daemonDelete,
   daemonRestart,
   daemonStart,
@@ -89,10 +90,17 @@ function createMockPm2(overrides: Partial<Pm2Client> = {}): {
 }
 
 const entry = { script: "/Users/me/.bun/global/dist/cli.js", interpreter: "/usr/bin/node" };
-const onlineProcess: Pm2ProcessDescription = {
-  name: CLI_PROCESS_NAME,
-  pm2_env: { status: "online", pm_exec_path: entry.script, exec_interpreter: entry.interpreter },
-};
+function onlineProcess(): Pm2ProcessDescription {
+  return {
+    name: CLI_PROCESS_NAME,
+    pm2_env: {
+      status: "online",
+      pm_exec_path: entry.script,
+      exec_interpreter: entry.interpreter,
+      ...buildDaemonEnv(),
+    },
+  };
+}
 
 describe("resolveDaemonEntry", () => {
   test("uses dist/cli.js with node when running from the published bundle", () => {
@@ -117,7 +125,7 @@ describe("daemonStart and daemonRestart", () => {
     const { client, calls } = createMockPm2({
       describe: async () => {
         calls.push("describe");
-        if (replaced) return [onlineProcess];
+        if (replaced) return [onlineProcess()];
         return [
           {
             name: CLI_PROCESS_NAME,
@@ -151,7 +159,7 @@ describe("daemonStart and daemonRestart", () => {
     const { client, calls } = createMockPm2({
       describe: async () => {
         calls.push("describe");
-        return [onlineProcess];
+        return [onlineProcess()];
       },
     });
 
@@ -176,7 +184,7 @@ describe("daemonStart and daemonRestart", () => {
         started = options;
       },
       describe: async () => {
-        return started ? [onlineProcess] : [];
+        return started ? [onlineProcess()] : [];
       },
     });
 
@@ -240,7 +248,7 @@ describe("daemonStart and daemonRestart", () => {
     const { client, calls } = createMockPm2({
       describe: async () => {
         calls.push("describe");
-        return [onlineProcess];
+        return [onlineProcess()];
       },
     });
 
@@ -256,11 +264,112 @@ describe("daemonStart and daemonRestart", () => {
     expect(calls).toEqual(["connect", "describe", "disconnect"]);
   });
 
+  test("buildDaemonEnv forwards proxy, OTEL, S3 and receipt secret settings", () => {
+    const keys = [
+      "HTTPS_PROXY",
+      "https_proxy",
+      "NO_PROXY",
+      "TRENDPUBLISH_HOST",
+      "TRENDPUBLISH_PREVIEW_RECEIPT_SECRET",
+      "TRENDPUBLISH_ENV",
+      "OTEL_ENABLED",
+      "OTEL_HTTP_ENDPOINT",
+      "S3_ENDPOINT",
+      "S3_BUCKET",
+      "AXIOM_TOKEN",
+    ];
+    const previous = new Map(keys.map((key) => [key, process.env[key]]));
+    try {
+      process.env.HTTPS_PROXY = "http://proxy.example.com:8080";
+      process.env.https_proxy = "http://proxy.example.com:8080";
+      process.env.NO_PROXY = "localhost,127.0.0.1";
+      process.env.TRENDPUBLISH_HOST = "0.0.0.0";
+      process.env.TRENDPUBLISH_PREVIEW_RECEIPT_SECRET = "receipt-secret";
+      process.env.TRENDPUBLISH_ENV = "production";
+      process.env.OTEL_ENABLED = "true";
+      process.env.OTEL_HTTP_ENDPOINT = "https://otel.example.com/v1/traces";
+      process.env.S3_ENDPOINT = "https://s3.example.com";
+      process.env.S3_BUCKET = "trendpublish";
+      process.env.AXIOM_TOKEN = "axiom-secret";
+
+      const env = buildDaemonEnv();
+      expect(env).toMatchObject({
+        HTTPS_PROXY: "http://proxy.example.com:8080",
+        https_proxy: "http://proxy.example.com:8080",
+        NO_PROXY: "localhost,127.0.0.1",
+        TRENDPUBLISH_HOST: "0.0.0.0",
+        TRENDPUBLISH_PREVIEW_RECEIPT_SECRET: "receipt-secret",
+        TRENDPUBLISH_ENV: "production",
+        OTEL_ENABLED: "true",
+        OTEL_HTTP_ENDPOINT: "https://otel.example.com/v1/traces",
+        S3_ENDPOINT: "https://s3.example.com",
+        S3_BUCKET: "trendpublish",
+        AXIOM_TOKEN: "axiom-secret",
+      });
+    } finally {
+      for (const key of keys) {
+        const value = previous.get(key);
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
+  test("daemonRestart replaces a process when forwarded environment changes", async () => {
+    const previousProxy = process.env.HTTPS_PROXY;
+    process.env.HTTPS_PROXY = "http://new-proxy.example.com:8080";
+    try {
+      let replaced = false;
+      let started: Record<string, unknown> | undefined;
+      const oldEnv = { ...buildDaemonEnv(), HTTPS_PROXY: "http://old-proxy.example.com:8080" };
+      const { client, calls } = createMockPm2({
+        describe: async () => {
+          calls.push("describe");
+          if (replaced) return [onlineProcess()];
+          return [
+            {
+              name: CLI_PROCESS_NAME,
+              pm2_env: {
+                status: "online",
+                pm_exec_path: entry.script,
+                exec_interpreter: entry.interpreter,
+                ...oldEnv,
+              },
+            },
+          ];
+        },
+        start: async (options) => {
+          calls.push("start");
+          started = options;
+          replaced = true;
+        },
+      });
+
+      await daemonRestart({
+        pm2: client,
+        entry,
+        isReachable: async () => true,
+        isPortInUse: async () => false,
+        delay: async () => {},
+      });
+
+      expect(calls).toContain("delete");
+      expect(calls).toContain("start");
+      expect(calls).not.toContain("restart");
+      expect((started?.env as Record<string, string>).HTTPS_PROXY).toBe(
+        "http://new-proxy.example.com:8080",
+      );
+    } finally {
+      if (previousProxy === undefined) delete process.env.HTTPS_PROXY;
+      else process.env.HTTPS_PROXY = previousProxy;
+    }
+  });
+
   test("daemonRestart still restarts a healthy process", async () => {
     const { client, calls } = createMockPm2({
       describe: async () => {
         calls.push("describe");
-        return [onlineProcess];
+        return [onlineProcess()];
       },
     });
 
@@ -477,7 +586,9 @@ describe("daemonStart and daemonRestart", () => {
         calls.push("describe");
         polls += 1;
         return [
-          polls === 1 ? { name: CLI_PROCESS_NAME, pm2_env: { status: "stopped" } } : onlineProcess,
+          polls === 1
+            ? { name: CLI_PROCESS_NAME, pm2_env: { status: "stopped" } }
+            : onlineProcess(),
         ];
       },
     });
@@ -510,7 +621,7 @@ describe("daemonStart and daemonRestart", () => {
   test("reports a timeout when the process is online but health never passes", async () => {
     const { client } = createMockPm2({
       describe: async () => {
-        return [onlineProcess];
+        return [onlineProcess()];
       },
     });
 
@@ -550,7 +661,7 @@ describe("daemonStop and daemonDelete", () => {
   });
 
   test("report success when the process exists", async () => {
-    const running = createMockPm2({ describe: async () => [onlineProcess] });
+    const running = createMockPm2({ describe: async () => [onlineProcess()] });
     expect(await daemonStop({ pm2: running.client })).toBe(true);
     expect(running.calls).toContain("stop");
 
@@ -560,7 +671,7 @@ describe("daemonStop and daemonDelete", () => {
 
   test("treat a pm2 not-found error as already stopped", async () => {
     const { client } = createMockPm2({
-      describe: async () => [onlineProcess],
+      describe: async () => [onlineProcess()],
       stop: async () => {
         throw new Error("process or namespace not found");
       },
@@ -590,7 +701,7 @@ describe("daemonStop and daemonDelete", () => {
 
   test("rethrow unexpected pm2 failures", async () => {
     const { client } = createMockPm2({
-      describe: async () => [onlineProcess],
+      describe: async () => [onlineProcess()],
       stop: async () => {
         throw new Error("EACCES: permission denied");
       },
@@ -599,7 +710,7 @@ describe("daemonStop and daemonDelete", () => {
 
     // "Script not found" is a different failure and must not be mistaken for "not registered".
     const scriptMissing = createMockPm2({
-      describe: async () => [onlineProcess],
+      describe: async () => [onlineProcess()],
       stop: async () => {
         throw new Error("Script not found: /tmp/cli.js");
       },

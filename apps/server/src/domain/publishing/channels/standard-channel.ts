@@ -117,32 +117,209 @@ export function renderTelegramHtml(contentPackage: ContentPackage): string {
   return lines.join("\n\n");
 }
 
-export function splitTextChunks(text: string, maxLength: number): string[] {
-  const normalized = text.trim();
-  if (!normalized) return [];
-  if (normalized.length <= maxLength) return [normalized];
+interface HtmlChunkToken {
+  kind: "open" | "close" | "entity" | "text";
+  raw: string;
+  name?: string;
+  void?: boolean;
+}
+
+const VOID_HTML_TAGS = new Set([
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "link",
+  "meta",
+  "param",
+  "source",
+  "track",
+  "wbr",
+]);
+
+function tokenizeHtmlChunks(text: string): HtmlChunkToken[] {
+  const tokens: HtmlChunkToken[] = [];
+  let index = 0;
+  while (index < text.length) {
+    const rest = text.slice(index);
+    if (rest.startsWith("<")) {
+      const close = /^<\/([a-zA-Z][a-zA-Z0-9-]*)\s*>/.exec(rest);
+      if (close) {
+        tokens.push({ kind: "close", raw: close[0], name: close[1]!.toLowerCase() });
+        index += close[0].length;
+        continue;
+      }
+      const open = /^<([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[^<>]*?)?)(\/?)>/.exec(rest);
+      if (open) {
+        const name = open[1]!.toLowerCase();
+        tokens.push({
+          kind: "open",
+          raw: open[0],
+          name,
+          void: open[3] === "/" || VOID_HTML_TAGS.has(name),
+        });
+        index += open[0].length;
+        continue;
+      }
+      const comment = /^<!--[\s\S]*?-->/.exec(rest);
+      if (comment) {
+        tokens.push({ kind: "text", raw: comment[0] });
+        index += comment[0].length;
+        continue;
+      }
+    }
+    if (rest.startsWith("&")) {
+      const entity = /^&(?:#\d{1,7}|#x[0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{1,31});/.exec(rest);
+      if (entity) {
+        tokens.push({ kind: "entity", raw: entity[0] });
+        index += entity[0].length;
+        continue;
+      }
+    }
+    const codePoint = text.codePointAt(index)!;
+    const raw = String.fromCodePoint(codePoint);
+    tokens.push({ kind: "text", raw });
+    index += raw.length;
+  }
+  return tokens;
+}
+
+interface OpenHtmlTag {
+  name: string;
+  open: string;
+}
+
+function applyChunkToken(stack: OpenHtmlTag[], token: HtmlChunkToken): OpenHtmlTag[] {
+  if (token.kind === "open" && !token.void) {
+    return [...stack, { name: token.name!, open: token.raw }];
+  }
+  if (token.kind === "close") {
+    for (let index = stack.length - 1; index >= 0; index -= 1) {
+      if (stack[index]!.name === token.name) return stack.slice(0, index);
+    }
+  }
+  return stack;
+}
+
+function closingTagsFor(stack: OpenHtmlTag[]): string {
+  return stack
+    .slice()
+    .reverse()
+    .map((tag) => `</${tag.name}>`)
+    .join("");
+}
+
+function plainTextChunks(tokens: HtmlChunkToken[], limit: number): string[] {
   const chunks: string[] = [];
   let current = "";
-  for (const paragraph of normalized.split(/\n{2,}/)) {
-    const candidate = current ? `${current}\n\n${paragraph}` : paragraph;
-    if (candidate.length <= maxLength) {
-      current = candidate;
+  for (const token of tokens) {
+    if (token.kind === "open" || token.kind === "close") continue;
+    if (token.raw.length > limit) {
+      if (current) {
+        chunks.push(current);
+        current = "";
+      }
+      let piece = "";
+      for (const char of token.raw) {
+        if (piece.length + char.length > limit) {
+          chunks.push(piece);
+          piece = "";
+        }
+        piece += char;
+      }
+      current = piece;
       continue;
     }
-    if (current) {
-      chunks.push(current);
-      current = "";
-    }
-    if (paragraph.length <= maxLength) {
-      current = paragraph;
-      continue;
-    }
-    for (let offset = 0; offset < paragraph.length; offset += maxLength) {
-      chunks.push(paragraph.slice(offset, offset + maxLength));
+    if (current.length + token.raw.length > limit) {
+      if (current) chunks.push(current);
+      current = token.raw;
+    } else {
+      current += token.raw;
     }
   }
   if (current) chunks.push(current);
   return chunks;
+}
+
+/**
+ * Splits text into chunks no longer than `maxLength` without cutting HTML tags or entities.
+ * Open tags are closed at chunk boundaries and reopened in the next chunk; if a tag-heavy input
+ * cannot fit, the remaining text falls back to tag-free chunks.
+ */
+export function splitTextChunks(text: string, maxLength: number): string[] {
+  const normalized = text.trim();
+  if (!normalized) return [];
+  if (normalized.length <= maxLength) return [normalized];
+  const limit = Math.max(1, maxLength);
+  const tokens = tokenizeHtmlChunks(normalized);
+  const chunks: string[] = [];
+  let current = "";
+  let stack: OpenHtmlTag[] = [];
+  let index = 0;
+  while (index < tokens.length) {
+    const token = tokens[index]!;
+    const nextStack = applyChunkToken(stack, token);
+    const projected = current.length + token.raw.length + closingTagsFor(nextStack).length;
+    if (projected <= limit) {
+      current += token.raw;
+      stack = nextStack;
+      index += 1;
+      continue;
+    }
+    if (current.length > 0) {
+      chunks.push(current + closingTagsFor(stack));
+      const prefix = stack.map((tag) => tag.open).join("");
+      const reopenedStack = applyChunkToken(stack, token);
+      const freshProjected =
+        prefix.length + token.raw.length + closingTagsFor(reopenedStack).length;
+      if (freshProjected <= limit) {
+        current = prefix + token.raw;
+        stack = reopenedStack;
+        index += 1;
+        continue;
+      }
+      chunks.push(...plainTextChunks(tokens.slice(index), limit));
+      return chunks.filter((chunk) => chunk.length > 0);
+    }
+    chunks.push(...plainTextChunks(tokens.slice(index), limit));
+    return chunks.filter((chunk) => chunk.length > 0);
+  }
+  if (current.length > 0) chunks.push(current + closingTagsFor(stack));
+  return chunks.filter((chunk) => chunk.length > 0);
+}
+
+function truncateEscapedTelegramText(raw: string, maxEscapedLength: number): string {
+  if (maxEscapedLength <= 0) return "";
+  let result = "";
+  let used = 0;
+  for (const char of raw) {
+    const escaped = escapeTelegramHtml(char);
+    if (used + escaped.length > maxEscapedLength) break;
+    result += escaped;
+    used += escaped.length;
+  }
+  return result;
+}
+
+/** Builds a Telegram photo caption within `maxLength` by truncating text before wrapping tags. */
+export function buildTelegramCaptionHtml(title: string, digest: string, maxLength = 1024): string {
+  const safeTitle = title.trim();
+  const safeDigest = digest.trim();
+  const full = `<b>${escapeTelegramHtml(safeTitle)}</b>${
+    safeDigest ? `\n\n<i>${escapeTelegramHtml(safeDigest)}</i>` : ""
+  }`;
+  if (full.length <= maxLength) return full;
+  const titleBudget = Math.max(0, maxLength - "<b></b>".length);
+  const titleHtml = `<b>${truncateEscapedTelegramText(safeTitle, titleBudget)}</b>`;
+  if (!safeDigest || titleHtml.length >= maxLength) return titleHtml;
+  const remaining = maxLength - titleHtml.length - "\n\n<i></i>".length;
+  if (remaining <= 0) return titleHtml;
+  const digestHtml = truncateEscapedTelegramText(safeDigest, remaining);
+  return digestHtml ? `${titleHtml}\n\n<i>${digestHtml}</i>` : titleHtml;
 }
 
 export function renderNotionBlocks(contentPackage: ContentPackage): JsonObject[] {

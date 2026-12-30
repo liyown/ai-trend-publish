@@ -42,16 +42,35 @@ export type TaskClaim<T = unknown> =
 
 export interface TaskStore {
   claim<T = unknown>(input: TaskClaimInput): Promise<TaskClaim<T>>;
-  succeed<T>(jobId: string, taskId: string, output: T, now: string): Promise<TaskRecord<T>>;
+  succeed<T>(
+    jobId: string,
+    taskId: string,
+    output: T,
+    now: string,
+    expectedAttempt?: number,
+  ): Promise<TaskRecord<T>>;
   degrade<T>(
     jobId: string,
     taskId: string,
     output: T,
     error: string,
     now: string,
+    expectedAttempt?: number,
   ): Promise<TaskRecord<T>>;
-  fail(jobId: string, taskId: string, error: string, now: string): Promise<TaskRecord>;
-  markUnknown(jobId: string, taskId: string, error: string, now: string): Promise<TaskRecord>;
+  fail(
+    jobId: string,
+    taskId: string,
+    error: string,
+    now: string,
+    expectedAttempt?: number,
+  ): Promise<TaskRecord>;
+  markUnknown(
+    jobId: string,
+    taskId: string,
+    error: string,
+    now: string,
+    expectedAttempt?: number,
+  ): Promise<TaskRecord>;
   /** 人工核销一个 Unknown 外部副作用：确认未发生（→Failed）或已发生（→Succeeded）。 */
   resolve<T = unknown>(
     jobId: string,
@@ -63,6 +82,13 @@ export interface TaskStore {
   list(jobId: string): Promise<TaskRecord[]>;
   /** 将某 Job 仍在运行态的任务租约立即置为过期，供中断恢复时重新认领（Unsafe 转 Unknown）。 */
   expireLeases(jobId: string, now: string): Promise<void>;
+  /** Reuse succeeded checkpoints from an earlier job (e.g. a destination retry) under a new job id. */
+  copyCheckpoints?(
+    fromJobId: string,
+    toJobId: string,
+    predicate: (task: TaskRecord) => boolean,
+    now: string,
+  ): Promise<number>;
 }
 
 export type TaskResolution<T = unknown> =

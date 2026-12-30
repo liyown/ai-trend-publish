@@ -8,9 +8,11 @@ import {
   createJob,
   describeUnknown,
   finishJob,
+  JOB_CANCELLED_MESSAGE,
   JobClaimKind,
   JobStatus,
   TaskNeedsAttentionError,
+  type JobCancellationRegistry,
   type JobClaim,
   type JobRecord,
   type JobStore,
@@ -58,6 +60,7 @@ export interface AutomationApplicationOptions {
   publishing: PublishingApplication;
   events?: RuntimeEventSource;
   now?: () => Date;
+  cancellations?: JobCancellationRegistry;
 }
 
 export class AutomationApplication {
@@ -115,7 +118,11 @@ export class AutomationApplication {
   ): Promise<JobRecord<RunAutomationInput, AutomationRunOutput>> {
     const input = job.input;
     let running = job;
+    this.options.cancellations?.begin(job.id);
     try {
+      if (await this.cancellationRequested(running.id)) {
+        return await this.finishCancelledAutomationJob(running);
+      }
       const automation = input.automationId
         ? await this.options.workspace.get(WorkspaceKind.Automation, input.automationId)
         : undefined;
@@ -127,6 +134,9 @@ export class AutomationApplication {
       const plan = await this.options.workspace.get(WorkspaceKind.ContentPlan, contentPlanId);
       if (!plan || !plan.enabled) throw new Error("内容方案不存在或已停用");
 
+      if (await this.cancellationRequested(running.id)) {
+        return await this.finishCancelledAutomationJob(running);
+      }
       const articleInput: GenerateArticleInput = {
         planId: contentPlanId,
         requestedTopic: input.requestedTopic,
@@ -164,13 +174,17 @@ export class AutomationApplication {
       }
       if (!output || !completedArticleJob.output) throw new Error("内容生成未返回有效结果");
       if (output.articleResultKind === ArticleResultKind.NoContent) {
-        return await this.options.jobs.update(
-          finishJob(running, JobStatus.Succeeded, { output }, this.now()),
-        );
+        if (await this.cancellationRequested(running.id)) {
+          return await this.finishCancelledAutomationJob(running, output);
+        }
+        return await this.finishRunningAutomationJob(running, JobStatus.Succeeded, { output });
       }
       if (!output.packageId) throw new Error("内容生成未返回内容包");
       const destinations = input.destinations ?? plan.publishing.destinations;
       if (destinations.length) {
+        if (await this.cancellationRequested(running.id)) {
+          return await this.finishCancelledAutomationJob(running);
+        }
         const publicationInput: PublishContentInput = {
           packageId: output.packageId,
           destinations,
@@ -199,19 +213,82 @@ export class AutomationApplication {
         }
       }
 
-      return await this.options.jobs.update(
-        finishJob(running, JobStatus.Succeeded, { output }, this.now()),
-      );
+      if (await this.cancellationRequested(running.id)) {
+        return await this.finishCancelledAutomationJob(running, output);
+      }
+      return await this.finishRunningAutomationJob(running, JobStatus.Succeeded, { output });
     } catch (error) {
-      return await this.options.jobs.update(
-        finishJob(
+      if (error instanceof TaskNeedsAttentionError) {
+        return await this.finishRunningAutomationJob(
           running,
-          error instanceof TaskNeedsAttentionError ? JobStatus.NeedsAttention : JobStatus.Failed,
+          JobStatus.NeedsAttention,
           { error: describeUnknown(error) },
-          this.now(),
-        ),
-      );
+          [JobStatus.Running, JobStatus.Cancelled],
+        );
+      }
+      if (await this.cancellationRequested(running.id)) {
+        return await this.finishCancelledAutomationJob(running);
+      }
+      return await this.finishRunningAutomationJob(running, JobStatus.Failed, {
+        error: describeUnknown(error),
+      });
+    } finally {
+      this.options.cancellations?.release(job.id);
     }
+  }
+
+  private async cancellationRequested(jobId: string): Promise<boolean> {
+    if (this.options.cancellations?.isCancelled(jobId)) return true;
+    const current = await this.options.jobs.get(jobId);
+    return current?.status === JobStatus.Cancelled;
+  }
+
+  private async finishRunningAutomationJob(
+    running: JobRecord<RunAutomationInput, AutomationRunOutput>,
+    status:
+      | typeof JobStatus.Succeeded
+      | typeof JobStatus.Failed
+      | typeof JobStatus.Cancelled
+      | typeof JobStatus.Degraded
+      | typeof JobStatus.NeedsAttention,
+    options: { output?: AutomationRunOutput; error?: string },
+    expectedStatuses: JobStatus[] = [JobStatus.Running],
+  ): Promise<JobRecord<RunAutomationInput, AutomationRunOutput>> {
+    const updated = await this.options.jobs.updateWhereStatus<
+      RunAutomationInput,
+      AutomationRunOutput
+    >(running.id, expectedStatuses, (current) => finishJob(current, status, options, this.now()));
+    return (
+      updated ??
+      (await this.options.jobs.get<RunAutomationInput, AutomationRunOutput>(running.id)) ??
+      running
+    );
+  }
+
+  private async finishCancelledAutomationJob(
+    running: JobRecord<RunAutomationInput, AutomationRunOutput>,
+    output?: AutomationRunOutput,
+  ): Promise<JobRecord<RunAutomationInput, AutomationRunOutput>> {
+    const current = await this.options.jobs.get<RunAutomationInput, AutomationRunOutput>(
+      running.id,
+    );
+    if (!current) return running;
+    if (
+      current.status === JobStatus.Cancelled ||
+      current.status === JobStatus.NeedsAttention ||
+      current.status === JobStatus.Succeeded
+    ) {
+      return current;
+    }
+    return await this.finishRunningAutomationJob(
+      running,
+      JobStatus.Cancelled,
+      {
+        ...(output ? { output } : {}),
+        error: JOB_CANCELLED_MESSAGE,
+      },
+      [JobStatus.Running, JobStatus.Failed],
+    );
   }
 
   private async prepareChildJob<TInput, TOutput>(
@@ -236,6 +313,9 @@ export class AutomationApplication {
         `自动化已记录的子任务不存在：${checkpointJobId}`,
       );
     }
+    if (await this.cancellationRequested(outerJob.id)) {
+      throw new DOMException(JOB_CANCELLED_MESSAGE, "AbortError");
+    }
     if (!childJob) {
       try {
         childJob = await create(stableJobId);
@@ -253,6 +333,10 @@ export class AutomationApplication {
       );
     }
 
+    if (await this.cancellationRequested(outerJob.id)) {
+      await this.cancelChildJob(childJob);
+      throw new DOMException(JOB_CANCELLED_MESSAGE, "AbortError");
+    }
     const persistedOuter = await this.persistChildCheckpoint(outerJob, checkpointKey, childJob.id);
     return { outerJob: persistedOuter, childJob };
   }
@@ -262,13 +346,53 @@ export class AutomationApplication {
     checkpointKey: "articleJobId" | "publicationJobId",
     childJobId: string,
   ): Promise<JobRecord<RunAutomationInput, AutomationRunOutput>> {
-    const checkpoint = automationCheckpoint(outerJob);
-    if (checkpoint[checkpointKey] === childJobId) return outerJob;
-    return await this.options.jobs.update({
-      ...outerJob,
-      checkpoint: { ...checkpoint, version: 1, [checkpointKey]: childJobId },
+    const current =
+      (await this.options.jobs.get<RunAutomationInput, AutomationRunOutput>(outerJob.id)) ??
+      outerJob;
+    if (current.status === JobStatus.Cancelled) {
+      throw new DOMException(JOB_CANCELLED_MESSAGE, "AbortError");
+    }
+    if (current.status !== JobStatus.Running) return current;
+    const checkpoint = automationCheckpoint(current);
+    if (checkpoint[checkpointKey] === childJobId) return current;
+    const updated = await this.options.jobs.updateWhereStatus<
+      RunAutomationInput,
+      AutomationRunOutput
+    >(outerJob.id, [JobStatus.Running], (job) => ({
+      ...job,
+      checkpoint: { ...automationCheckpoint(job), version: 1, [checkpointKey]: childJobId },
       updatedAt: this.now().toISOString(),
-    });
+    }));
+    if (!updated) {
+      const latest = await this.options.jobs.get<RunAutomationInput, AutomationRunOutput>(
+        outerJob.id,
+      );
+      if (latest?.status === JobStatus.Cancelled) {
+        throw new DOMException(JOB_CANCELLED_MESSAGE, "AbortError");
+      }
+      if (latest) return latest;
+      return current;
+    }
+    return updated;
+  }
+
+  private async cancelChildJob<TInput, TOutput>(
+    childJob: JobRecord<TInput, TOutput>,
+  ): Promise<JobRecord<TInput, TOutput>> {
+    const current = (await this.options.jobs.get<TInput, TOutput>(childJob.id)) ?? childJob;
+    if (current.status !== JobStatus.Queued && current.status !== JobStatus.Running) {
+      return current;
+    }
+    const updated = await this.options.jobs.updateWhereStatus<TInput, TOutput>(
+      current.id,
+      [JobStatus.Queued, JobStatus.Running],
+      (job) => finishJob(job, JobStatus.Cancelled, { error: JOB_CANCELLED_MESSAGE }, this.now()),
+    );
+    if (!updated) {
+      return (await this.options.jobs.get<TInput, TOutput>(current.id)) ?? current;
+    }
+    this.options.cancellations?.cancel(current.id);
+    return updated;
   }
 
   private async finishFromChild<TInput, TOutput>(
@@ -277,16 +401,17 @@ export class AutomationApplication {
     label: string,
     output?: AutomationRunOutput,
   ): Promise<JobRecord<RunAutomationInput, AutomationRunOutput>> {
-    return await this.options.jobs.update(
-      finishJob(
-        outerJob,
-        outerStatusFromChild(childJob.status),
-        {
-          output,
-          error: childJob.error || childStatusMessage(label, childJob.status),
-        },
-        this.now(),
-      ),
+    const status = outerStatusFromChild(childJob.status);
+    return await this.finishRunningAutomationJob(
+      outerJob,
+      status,
+      {
+        output,
+        error: childJob.error || childStatusMessage(label, childJob.status),
+      },
+      status === JobStatus.NeedsAttention
+        ? [JobStatus.Running, JobStatus.Cancelled]
+        : [JobStatus.Running],
     );
   }
 
@@ -299,6 +424,11 @@ export class AutomationApplication {
     const stopBridge = this.bridgeChildEvents(outerJob.id, childJob, taskPrefix);
     this.publishChildBoundary("automation.child.started", outerJob.id, childJob);
     try {
+      if (await this.cancellationRequested(outerJob.id)) {
+        const cancelledChild = await this.cancelChildJob(childJob);
+        this.publishChildBoundary("automation.child.completed", outerJob.id, cancelledChild);
+        return cancelledChild;
+      }
       const completed = isSettledChildStatus(childJob.status) ? childJob : await resume();
       this.publishChildBoundary("automation.child.completed", outerJob.id, completed);
       return completed;
@@ -412,14 +542,20 @@ function isSettledChildStatus(status: JobRecord["status"]): boolean {
   return (
     status === JobStatus.Succeeded ||
     status === JobStatus.Degraded ||
-    status === JobStatus.NeedsAttention
+    status === JobStatus.NeedsAttention ||
+    status === JobStatus.Cancelled
   );
 }
 
 function outerStatusFromChild(
   status: JobRecord["status"],
-): typeof JobStatus.Failed | typeof JobStatus.Degraded | typeof JobStatus.NeedsAttention {
+):
+  | typeof JobStatus.Failed
+  | typeof JobStatus.Degraded
+  | typeof JobStatus.NeedsAttention
+  | typeof JobStatus.Cancelled {
   if (status === JobStatus.Degraded) return JobStatus.Degraded;
+  if (status === JobStatus.Cancelled) return JobStatus.Cancelled;
   if (
     status === JobStatus.NeedsAttention ||
     status === JobStatus.Queued ||
@@ -433,6 +569,7 @@ function outerStatusFromChild(
 function childStatusMessage(label: string, status: JobRecord["status"]): string {
   if (status === JobStatus.Degraded) return `${label}仅部分完成`;
   if (status === JobStatus.NeedsAttention) return `${label}需要人工确认`;
+  if (status === JobStatus.Cancelled) return `${label}已取消`;
   if (status === JobStatus.Running || status === JobStatus.Queued) {
     return `${label}子任务仍在执行，未重复启动`;
   }

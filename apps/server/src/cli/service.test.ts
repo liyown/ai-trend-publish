@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { buildDaemonEnv } from "./daemon.ts";
 import {
   buildLaunchdPlist,
   buildSystemdUnit,
   LAUNCHD_LABEL,
   launchdPlistPath,
+  formatServiceEnvFile,
   runServiceCommand,
   serviceInstall,
   serviceUninstall,
@@ -80,6 +82,78 @@ test("buildSystemdUnit quotes arguments and doubles percent specifiers", () => {
   expect(unit).toContain('Environment="TRENDPUBLISH_HOME=/home/o\\"neil/.trendpublish"');
   expect(unit).toContain('Environment="PATH=/opt/100%%/bin"');
   expect(unit).toContain("WantedBy=default.target");
+});
+
+test("serviceInstall writes forwarded env to a private env file instead of the plist", async () => {
+  const { run } = recorder();
+  const secretEnv = {
+    TRENDPUBLISH_HOME: "/home/me/.trendpublish",
+    PATH: "/usr/bin:/bin",
+    HTTPS_PROXY: "http://user:pass@proxy.example.com:8080",
+    TRENDPUBLISH_PREVIEW_RECEIPT_SECRET: "receipt-secret-value",
+    OTEL_EXPORTER_OTLP_ENDPOINT: "https://otel.example.com",
+  };
+  const result = await serviceInstall({
+    platform: "darwin",
+    homeDir: home,
+    uid: 501,
+    entry,
+    env: secretEnv,
+    run,
+  });
+  expect(result.installed).toBe(true);
+  const envFile = path.join(stateHome, "service.env");
+  expect(existsSync(envFile)).toBe(true);
+  if (process.platform !== "win32") {
+    expect(statSync(envFile).mode & 0o777).toBe(0o600);
+  }
+  const content = readFileSync(envFile, "utf8");
+  expect(content).toContain("HTTPS_PROXY=http://user:pass@proxy.example.com:8080");
+  expect(content).toContain("TRENDPUBLISH_PREVIEW_RECEIPT_SECRET=receipt-secret-value");
+  expect(content).toContain("OTEL_EXPORTER_OTLP_ENDPOINT=https://otel.example.com");
+  const plist = readFileSync(launchdPlistPath(home), "utf8");
+  expect(plist).not.toContain("receipt-secret-value");
+  expect(plist).not.toContain("user:pass");
+  expect(plist).toContain("TRENDPUBLISH_HOME");
+});
+
+test("serviceInstall keeps secrets out of the systemd unit and preserves env on next login", async () => {
+  const { run } = recorder();
+  const secretEnv = {
+    TRENDPUBLISH_HOME: "/home/me/.trendpublish",
+    PATH: "/usr/bin:/bin",
+    HTTPS_PROXY: "http://proxy with space:8080",
+    S3_SECRET_ACCESS_KEY: "s3-secret",
+  };
+  await serviceInstall({ platform: "linux", homeDir: home, entry, env: secretEnv, run });
+  const unit = readFileSync(systemdUnitPath(home), "utf8");
+  expect(unit).not.toContain("s3-secret");
+  expect(unit).not.toContain("proxy with space");
+  const envFile = path.join(stateHome, "service.env");
+  expect(existsSync(envFile)).toBe(true);
+
+  // The daemon CLI picks the snapshot up at next login for variables not set in its shell.
+  const previousProxy = process.env.HTTPS_PROXY;
+  delete process.env.HTTPS_PROXY;
+  try {
+    const env = buildDaemonEnv();
+    expect(env.HTTPS_PROXY).toBe("http://proxy with space:8080");
+    expect(env.S3_SECRET_ACCESS_KEY).toBe("s3-secret");
+  } finally {
+    if (previousProxy === undefined) delete process.env.HTTPS_PROXY;
+    else process.env.HTTPS_PROXY = previousProxy;
+  }
+});
+
+test("formatServiceEnvFile quotes values with spaces and single quotes", () => {
+  const formatted = formatServiceEnvFile({
+    PLAIN: "hello",
+    SPACED: "hello world",
+    QUOTED: "it's fine",
+  });
+  expect(formatted).toContain("PLAIN=hello");
+  expect(formatted).toContain("SPACED='hello world'");
+  expect(formatted).toContain('QUOTED="it\'s fine"');
 });
 
 test("serviceInstall writes a LaunchAgent and loads it on macOS", async () => {

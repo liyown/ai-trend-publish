@@ -104,6 +104,7 @@ export function describeRuntimeEvent(
     "job.degraded": "任务已降级完成",
     "job.failed": "任务执行失败",
     "job.needs_attention": "任务需要处理",
+    "job.cancelled": "任务已取消",
     "task.started": "步骤开始执行",
     "task.succeeded": "步骤已完成",
     "task.degraded": "步骤已降级完成",
@@ -193,6 +194,7 @@ function childJobStatusEventLabel(sourceJobType: string, status: unknown): strin
   if (status === JobStatus.Failed) return `${subject}执行失败`;
   if (status === JobStatus.NeedsAttention) return `${subject}需要处理`;
   if (status === JobStatus.Queued) return `${subject}等待执行`;
+  if (status === JobStatus.Cancelled) return `${subject}已取消`;
   return `${subject}状态已更新`;
 }
 
@@ -203,6 +205,7 @@ function jobStatusEventLabel(status: unknown): string {
   if (status === JobStatus.Failed) return "任务执行失败";
   if (status === JobStatus.NeedsAttention) return "任务需要处理";
   if (status === JobStatus.Queued) return "任务等待执行";
+  if (status === JobStatus.Cancelled) return "任务已取消";
   return "任务状态已更新";
 }
 
@@ -214,6 +217,7 @@ function statusDetail(status: unknown): string | undefined {
     degraded: "已降级完成",
     failed: "失败",
     needs_attention: "需要处理",
+    cancelled: "已取消",
   };
   return typeof status === "string" ? `状态：${labels[status] ?? status}` : undefined;
 }

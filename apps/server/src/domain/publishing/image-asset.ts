@@ -34,26 +34,39 @@ export async function generateImageWithPolling(
 ): Promise<ImageOutput> {
   const submit = async (signal: AbortSignal, taskId?: string): Promise<ImageSubmitResult> => {
     try {
+      let result: ImageSubmitResult;
       if (input.image.submit) {
-        return await input.image.submit(input.request, {
+        result = await input.image.submit(input.request, {
           signal,
           traceId: input.traceId,
           taskId,
         });
+      } else {
+        const output = await input.image.generate(input.request, {
+          signal,
+          traceId: input.traceId,
+          taskId,
+        });
+        result = {
+          status: "completed",
+          images: output.images,
+          ...(output.taskId ? { taskId: output.taskId } : {}),
+          ...(output.raw !== undefined ? { raw: output.raw } : {}),
+        };
       }
-      const output = await input.image.generate(input.request, {
-        signal,
-        traceId: input.traceId,
-        taskId,
-      });
-      return {
-        status: "completed",
-        images: output.images,
-        ...(output.taskId ? { taskId: output.taskId } : {}),
-        ...(output.raw !== undefined ? { raw: output.raw } : {}),
-      };
+      // The provider may have accepted (and billed) the request even when its 200 response is
+      // missing the fields we need. Treat these as unknown outcomes so retries never re-submit a
+      // second paid generation.
+      if (result.status === "pending" && !result.taskId) {
+        throw new UnknownTaskOutcomeError("图片生成提交结果未知：服务商未返回任务 ID");
+      }
+      if (result.status === "completed" && !result.images?.length) {
+        throw new UnknownTaskOutcomeError("图片生成提交结果未知：服务商未返回素材");
+      }
+      return result;
     } catch (error) {
       if (signal.aborted) throw error;
+      if (error instanceof UnknownTaskOutcomeError) throw error;
       // A lost/timed-out response for an Unsafe paid submission has an unknown outcome; preserve
       // that so TaskRunner marks it Unknown instead of treating it as a deterministic failure.
       if (error instanceof ConnectorError && error.outcome === ConnectorOutcome.Unknown) {
@@ -105,6 +118,12 @@ export async function generateImageWithPolling(
       });
     } catch (error) {
       if (input.signal.aborted) throw error;
+      if (error instanceof ConnectorError && error.outcome === ConnectorOutcome.Unknown) {
+        throw new UnknownTaskOutcomeError(
+          `图片生成状态查询结果未知：${describeConnectorError(error)}`,
+          { cause: error },
+        );
+      }
       throw new Error(`图片生成状态查询失败：${describeConnectorError(error)}`, { cause: error });
     }
     input.task?.emit("image.poll", {
@@ -116,6 +135,11 @@ export async function generateImageWithPolling(
       throw new Error(`图片生成任务失败：${polled.message}`);
     }
     if (polled.status === "completed") {
+      if (!polled.images?.length) {
+        throw new UnknownTaskOutcomeError(
+          `图片生成任务完成但未返回素材（taskId=${submitted.taskId}），请勿重复提交`,
+        );
+      }
       return {
         images: polled.images,
         taskId: polled.taskId,
@@ -123,7 +147,9 @@ export async function generateImageWithPolling(
       };
     }
   }
-  throw new Error(`等待异步图片生成任务完成超时（taskId=${submitted.taskId}）`);
+  throw new UnknownTaskOutcomeError(
+    `等待异步图片生成任务完成超时（taskId=${submitted.taskId}），结果未知，请勿重复提交`,
+  );
 }
 
 function waitForPoll(durationMs: number, signal: AbortSignal): Promise<void> {

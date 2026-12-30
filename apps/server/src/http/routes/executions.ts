@@ -12,7 +12,7 @@ import {
   RunTriggerKind,
   WorkspaceKind,
 } from "@trendpublish/contracts";
-import { JobClaimKind, JobStatus, type RuntimeEvent } from "#runtime";
+import { finishJob, JobClaimKind, JobStatus, type RuntimeEvent } from "#runtime";
 import type { GenerateArticleInput } from "#article/application";
 import type { PublishContentInput } from "#publishing";
 import type { RunAutomationInput } from "#automation";
@@ -43,30 +43,44 @@ const streamJobEvents = factory.createHandlers(
     const { jobId } = c.req.valid("param");
     const job = await runtime.jobs.get(jobId);
     if (!job) throw new HttpError("任务不存在", 404);
+    const initialStatus = job.status;
     const afterId = c.req.header("Last-Event-ID") || undefined;
     return streamSSE(c, async (stream) => {
       let replaying = true;
       let terminal = false;
+      let failed = false;
       const pending: RuntimeEvent[] = [];
       const delivered = new Set<string>();
       let signalDone = () => {};
       const done = new Promise<void>((resolve) => {
         signalDone = resolve;
       });
+      let chain = Promise.resolve();
       const finish = () => {
         terminal = true;
         signalDone();
       };
-      const deliver = async (event: RuntimeEvent) => {
-        if (stream.aborted || terminal || delivered.has(event.id)) return;
-        delivered.add(event.id);
-        await stream.writeSSE({ id: event.id, event: "runtime", data: JSON.stringify(event) });
-        if (isTerminalJobEvent(event)) finish();
+      const enqueue = (task: () => Promise<void>): void => {
+        chain = chain.then(task).catch(() => {
+          failed = true;
+          finish();
+        });
+      };
+      const deliver = (event: RuntimeEvent, live: boolean): void => {
+        enqueue(async () => {
+          if (stream.aborted || terminal) return;
+          if (delivered.has(event.id)) return;
+          delivered.add(event.id);
+          await stream.writeSSE({ id: event.id, event: "runtime", data: JSON.stringify(event) });
+          if (isTerminalJobEvent(event) && (live || isTerminalInitialStatus(initialStatus))) {
+            finish();
+          }
+        });
       };
       const unsubscribe = runtime.events.subscribe(
         (event) => {
           if (replaying) pending.push(event);
-          else void deliver(event);
+          else deliver(event, true);
         },
         { jobId },
       );
@@ -75,21 +89,56 @@ const streamJobEvents = factory.createHandlers(
         signalDone();
       });
       const replay = runtime.events.recent({ jobId, afterId });
-      for (const event of replay) await deliver(event);
+      for (const event of replay) deliver(event, false);
+      await chain;
       replaying = false;
-      for (const event of pending) await deliver(event);
-      if (terminal || isTerminalJobStatus(job.status)) {
+      for (const event of pending) deliver(event, true);
+      await chain;
+      if (!failed && !terminal) {
+        const latest = await runtime.jobs.get(jobId);
+        if (latest && isTerminalJobStatus(latest.status)) finish();
+      }
+      if (terminal || failed || isTerminalJobStatus(initialStatus)) {
         unsubscribe();
         await stream.close();
         return;
       }
-      while (!stream.aborted && !terminal) {
+      while (!stream.aborted && !terminal && !failed) {
         await Promise.race([stream.sleep(15_000), done]);
-        if (!stream.aborted && !terminal) await stream.write(": heartbeat\n\n");
+        if (!stream.aborted && !terminal && !failed) await stream.write(": heartbeat\n\n");
       }
       unsubscribe();
       await stream.close();
     });
+  },
+);
+
+const cancelJob = factory.createHandlers(
+  zValidator("param", jobIdParam, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const jobId = c.req.valid("param").jobId;
+    const job = await runtime.jobs.get(jobId);
+    if (!job) throw new HttpError("任务不存在", 404);
+    if (job.status !== JobStatus.Queued && job.status !== JobStatus.Running) {
+      throw new HttpError("只有等待中或运行中的任务才能取消", 409);
+    }
+    if (job.runId) {
+      const detail = await runtime.runs.cancelRun(job.runId, runtime.cancellations);
+      const updated = await runtime.jobs.get(jobId);
+      return c.json({ job: updated ?? job, run: detail?.run }, 202);
+    }
+    const previousStatus = job.status;
+    const cancelled = await runtime.jobs.updateWhereStatus(
+      job.id,
+      [JobStatus.Queued, JobStatus.Running],
+      (current) => finishJob(current, JobStatus.Cancelled, { error: "用户取消运行" }, new Date()),
+    );
+    if (!cancelled) {
+      throw new HttpError("任务状态已变化，无法取消", 409);
+    }
+    if (previousStatus === JobStatus.Running) runtime.cancellations.cancel(job.id);
+    return c.json({ job: cancelled }, 202);
   },
 );
 
@@ -138,6 +187,7 @@ const resumeArticle = factory.createHandlers(
     const { jobId } = c.req.valid("param");
     const job = await runtime.jobs.get(jobId);
     if (!job) throw new HttpError("任务不存在", 404);
+    await assertRunNotCancelled(runtime, job.runId);
 
     if (job.type === JobType.GenerateArticle) {
       const claim = await runtime.articles.claimGenerateJob(jobId);
@@ -203,7 +253,11 @@ const resumePublication = factory.createHandlers(
   zValidator("param", jobIdParam, jsonValidator),
   async (c) => {
     const runtime = await c.var.deps.getRuntime();
-    const claim = await runtime.publishing.claimPublishJob(c.req.valid("param").jobId);
+    const jobId = c.req.valid("param").jobId;
+    const existing = await runtime.jobs.get(jobId);
+    if (!existing) throw new HttpError("任务不存在", 404);
+    await assertRunNotCancelled(runtime, existing.runId);
+    const claim = await runtime.publishing.claimPublishJob(jobId);
     if (claim.kind === JobClaimKind.Claimed) {
       runtime.background.start(`publication:${claim.record.id}`, () =>
         runtime.publishing.executeClaimedPublish(claim.record),
@@ -253,7 +307,11 @@ const resumeAutomationRun = factory.createHandlers(
   zValidator("param", jobIdParam, jsonValidator),
   async (c) => {
     const runtime = await c.var.deps.getRuntime();
-    const claim = await runtime.automations.claimRunJob(c.req.valid("param").jobId);
+    const jobId = c.req.valid("param").jobId;
+    const existing = await runtime.jobs.get(jobId);
+    if (!existing) throw new HttpError("任务不存在", 404);
+    await assertRunNotCancelled(runtime, existing.runId);
+    const claim = await runtime.automations.claimRunJob(jobId);
     if (claim.kind === JobClaimKind.Claimed) {
       runtime.background.start(`automation:${claim.record.id}`, () =>
         runtime.automations.executeClaimedRun(claim.record),
@@ -267,6 +325,7 @@ export const executionRoutes = new Hono<{ Variables: AppVariables }>()
   .get("/api/jobs", ...listJobs)
   .get("/api/jobs/:jobId", ...getJob)
   .get("/api/jobs/:jobId/events", ...streamJobEvents)
+  .post("/api/jobs/:jobId/cancel", ...cancelJob)
   .post("/api/articles", ...startArticleGeneration)
   .post("/api/articles/:jobId/resume", ...resumeArticle)
   .post("/api/publications", ...startPublication)
@@ -288,6 +347,28 @@ function isTerminalJobStatus(status: unknown): boolean {
     status === JobStatus.Succeeded ||
     status === JobStatus.Degraded ||
     status === JobStatus.Failed ||
-    status === JobStatus.NeedsAttention
+    status === JobStatus.NeedsAttention ||
+    status === JobStatus.Cancelled
+  );
+}
+
+async function assertRunNotCancelled(
+  runtime: Awaited<ReturnType<AppVariables["deps"]["getRuntime"]>>,
+  runId: string | undefined,
+): Promise<void> {
+  if (!runId) return;
+  const run = await runtime.runs.store.getRun(runId);
+  if (run?.status === "cancelled") {
+    throw new HttpError("已取消的运行不能继续执行", 409);
+  }
+}
+
+function isTerminalInitialStatus(status: string): boolean {
+  return (
+    status === JobStatus.Succeeded ||
+    status === JobStatus.Degraded ||
+    status === JobStatus.Failed ||
+    status === JobStatus.NeedsAttention ||
+    status === JobStatus.Cancelled
   );
 }

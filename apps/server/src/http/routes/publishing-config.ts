@@ -143,6 +143,13 @@ const updateAccount = factory.createHandlers(
     const body = c.req.valid("json");
     const current = await runtime.workspace.get(WorkspaceKind.ChannelAccount, id);
     if (!current) throw new HttpError("发布账号不存在", 404);
+    // Validate the workspace optimistic lock before mutating the managed connection/credentials.
+    if (body.revision === undefined) {
+      throw new HttpError("更新必须携带当前 revision 以启用乐观锁", 428);
+    }
+    if (body.revision !== current.revision) {
+      throw new HttpError("对象已被其他操作更新，请刷新后重试", 409);
+    }
     validateChannelConnector(runtime, body.channel, body.connectorId);
     await validatePublisherTools(runtime, body.channel, body.publisher?.toolConnectionIds ?? []);
     await validateStoredLayouts(runtime, body.channel, body.publisher?.layouts ?? {});
@@ -395,11 +402,12 @@ const updateWritingStyle = factory.createHandlers(
       {
         revision: body.revision,
         name: body.name,
-        ...(body.description ? { description: body.description } : {}),
+        // Full-save payload: omitted/empty optional fields explicitly clear existing values.
+        description: body.description?.trim() || undefined,
         enabled: body.enabled,
-        ...(body.channel ? { channel: body.channel } : {}),
+        channel: body.channel || undefined,
         rules: body.rules,
-        ...(body.samples?.length ? { samples: body.samples } : {}),
+        samples: body.samples?.length ? body.samples : undefined,
       },
     );
     return c.json({ writingStyle });
@@ -535,7 +543,7 @@ async function validatePublisherTools(
   connectionIds: string[],
 ): Promise<void> {
   if (new Set(connectionIds).size !== connectionIds.length) {
-    throw new HttpError("发布器工具不能重复添加", 400);
+    throw new HttpError("辅助连接不能重复添加", 400);
   }
   const profiles = runtime.channels
     .profileDefinitions()
@@ -547,7 +555,7 @@ async function validatePublisherTools(
     (profile) => profile.publisherTools?.filter((tool) => tool.required) ?? [],
   );
   if (connectionIds.length && !allowedCapabilities.size) {
-    throw new HttpError("该渠道不支持配置发布器工具", 400);
+    throw new HttpError("该渠道不支持配置辅助连接", 400);
   }
   const [connections, definitions] = await Promise.all([
     runtime.connectionManager.list(),
@@ -559,14 +567,14 @@ async function validatePublisherTools(
   for (const connectionId of connectionIds) {
     const connection = byId.get(connectionId);
     if (!connection || !connection.enabled) {
-      throw new HttpError(`发布器工具连接不存在或已禁用：${connectionId}`, 400);
+      throw new HttpError(`辅助连接不存在或已禁用：${connectionId}`, 400);
     }
     if (connection.metadata["managedBy"] === "channel-account") {
-      throw new HttpError("发布器工具必须引用通用连接，不能引用发布账号受管连接", 400);
+      throw new HttpError("辅助连接必须引用通用连接，不能引用发布账号受管连接", 400);
     }
     const capabilities = definitionById.get(connection.connectorId)?.capabilities ?? [];
     if (!capabilities.some((capability) => allowedCapabilities.has(capability))) {
-      throw new HttpError(`连接 ${connection.name} 不支持该渠道的发布器工具能力`, 400);
+      throw new HttpError(`连接 ${connection.name} 不支持该渠道的辅助能力`, 400);
     }
     for (const capability of capabilities) selectedCapabilities.add(capability);
   }

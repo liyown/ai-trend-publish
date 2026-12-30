@@ -22,6 +22,7 @@ import {
 } from "./lib/permissions.ts";
 import {
   exchangePairingTicket,
+  parsePairingExchangeResponse,
   ServerClientError,
   TrendPublishServerClient,
 } from "./lib/server-client.ts";
@@ -112,6 +113,19 @@ describe("TrendPublish Companion Extension", () => {
 
     const wrongKey = generateMasterKeyBase64();
     await expect(decryptJson(encrypted, wrongKey)).rejects.toThrow();
+  });
+
+  test("Session Vault encrypts with a non-extractable CryptoKey", async () => {
+    const key = (await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+      "encrypt",
+      "decrypt",
+    ])) as CryptoKey;
+    expect(key.extractable).toBe(false);
+    const payload = await encryptJson([{ name: "sid", value: "secret" }], key);
+    expect(payload.ct).not.toContain("secret");
+    await expect(decryptJson<typeof payload>(payload, key)).resolves.toEqual([
+      { name: "sid", value: "secret" },
+    ]);
   });
 
   test("buildCookieUrl uses https:// for non-Secure cookies and aliases WeChat parent domains to match host_permissions", () => {
@@ -493,6 +507,10 @@ describe("TrendPublish Companion Extension", () => {
     expect(hostPermissions).not.toContain("https://xueqiu.com/*");
     expect(hostPermissions).not.toContain("https://medium.com/*");
     expect(hostPermissions).toContain("https://*.baidu.com/*");
+    expect(hostPermissions).toContain("https://*.x.com/*");
+    expect(hostPermissions).toContain("https://*.twitter.com/*");
+    expect(hostPermissions).toContain("https://*.zsxq.com/*");
+    expect(hostPermissions).toContain("https://*.xhslink.com/*");
     expect(manifest?.optional_host_permissions).toEqual(["https://*/*", "http://*/*"]);
   });
 
@@ -661,6 +679,34 @@ describe("TrendPublish Companion Extension", () => {
       },
     );
     expect(exchanged.pairingToken).toBe("tp_ext_secret_token");
+
+    expect(() => parsePairingExchangeResponse(null)).toThrow(ServerClientError);
+    expect(() =>
+      parsePairingExchangeResponse({
+        ok: true,
+        connectionId: "conn-1",
+        nodeName: "Node",
+        pairingToken: "",
+        serverVersion: "4.0.0",
+      }),
+    ).toThrow(ServerClientError);
+    expect(() =>
+      parsePairingExchangeResponse({
+        ok: true,
+        connectionId: "conn-1",
+        nodeName: "Node",
+        pairingToken: "tp_ext_token",
+      }),
+    ).toThrow(ServerClientError);
+    expect(() =>
+      parsePairingExchangeResponse({
+        ok: false,
+        connectionId: "conn-1",
+        nodeName: "Node",
+        pairingToken: "tp_ext_token",
+        serverVersion: "4.0.0",
+      }),
+    ).toThrow(ServerClientError);
 
     const client = new TrendPublishServerClient({
       serverUrl: "http://127.0.0.1:53683",

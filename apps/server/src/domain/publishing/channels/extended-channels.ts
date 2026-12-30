@@ -28,6 +28,7 @@ import type {
 import type { ChannelRegistration } from "../profile.ts";
 import type { PublicationAssetLoader } from "./weixin.ts";
 import {
+  buildTelegramCaptionHtml,
   callExternalEffect,
   createSimpleProfile,
   loadVerifiedAsset,
@@ -113,10 +114,7 @@ export class TelegramChannelAdapter implements ChannelAdapter {
       const fitsInCaption = remainingHtml.length <= 1024;
       const captionHtml = fitsInCaption
         ? remainingHtml
-        : `<b>${escapeSimpleHtml(prepared.title)}</b>${prepared.digest ? `\n\n<i>${escapeSimpleHtml(prepared.digest)}</i>` : ""}`.slice(
-            0,
-            1024,
-          );
+        : buildTelegramCaptionHtml(prepared.title, prepared.digest ?? "", 1024);
       firstResult = await context.task.run(
         {
           id: `telegram-photo:${cover.checksum}`,
@@ -701,8 +699,4 @@ function buildShortSocialPost(contentPackage: ContentPackage): string {
   const plain = renderPackagePlainText(contentPackage).trim();
   const combined = [title, digest || plain].filter(Boolean).join("\n\n");
   return combined.length <= 2000 ? combined : `${combined.slice(0, 1997)}...`;
-}
-
-function escapeSimpleHtml(value: string): string {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }

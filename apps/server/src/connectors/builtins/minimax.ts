@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ConnectorError } from "../errors.ts";
+import { ConnectorError, ConnectorOutcome } from "../errors.ts";
 import { ConnectorCategory, defineConnector, type ConnectorCreateContext } from "../definition.ts";
 import type {
   ImageClient,
@@ -165,7 +165,11 @@ class MiniMaxImageClient implements ImageClient {
       ...(data.data?.image_base64 ?? []).map((base64) => ({ base64, mimeType: "image/jpeg" })),
     ];
     if (!images.length) {
-      throw new ConnectorError({ kind: "invalid_response", message: "MiniMax 未返回图片" });
+      throw new ConnectorError({
+        kind: "invalid_response",
+        message: "MiniMax 未返回图片",
+        outcome: ConnectorOutcome.Unknown,
+      });
     }
     return { images, taskId: data.id, raw: data as unknown as JsonObject };
   }

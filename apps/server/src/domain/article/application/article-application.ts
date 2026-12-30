@@ -20,9 +20,11 @@ import {
   finishJob,
   JobClaimKind,
   JobStatus,
+  JOB_CANCELLED_MESSAGE,
   TaskNeedsAttentionError,
   TaskRunner,
   type JobClaim,
+  type JobCancellationRegistry,
   type JobRecord,
   type JobStore,
   type RuntimeEventPublisher,
@@ -69,6 +71,7 @@ export interface ArticleApplicationOptions {
   now?: () => Date;
   events?: RuntimeEventPublisher;
   runs?: Pick<RunManager, "onTaskActivity" | "completeContent" | "completeWithoutPublication">;
+  cancellations?: JobCancellationRegistry;
 }
 
 export class ArticleApplication {
@@ -84,6 +87,9 @@ export class ArticleApplication {
       events: options.events,
       activities: options.runs,
       resetStaleCheckpoints: true,
+      ...(options.cancellations
+        ? { signalForJob: (jobId) => options.cancellations!.signal(jobId) }
+        : {}),
     });
   }
 
@@ -132,6 +138,7 @@ export class ArticleApplication {
     job: JobRecord<GenerateArticleInput, ArticleJobOutput>,
   ): Promise<JobRecord<GenerateArticleInput, ArticleJobOutput>> {
     const running = job;
+    this.options.cancellations?.begin(job.id);
     try {
       const plan = await this.requirePlan(job.input.planId);
       const identity = await this.options.workspace.get(WorkspaceKind.Identity, plan.identityId);
@@ -150,15 +157,25 @@ export class ArticleApplication {
             )
           : [];
         const focusTopic = job.input.requestedTopic?.trim();
+        const focus =
+          focusTopic || metadataKeywords.length
+            ? {
+                ...(focusTopic ? { topic: focusTopic } : {}),
+                ...(metadataKeywords.length ? { keywords: metadataKeywords } : {}),
+              }
+            : undefined;
+        const sourceSnapshot = await this.sourceRevisionSnapshot(plan);
         preGather = await taskContext.run(
           {
             id: "research/pre-gather",
-            version: "2",
+            version: "3",
             input: {
               planId: plan.id,
               planRevision: plan.revision,
               sourceIds: plan.sourceIds ?? [],
               sourceTags: plan.sourceTags ?? [],
+              focus: focus ?? null,
+              sources: sourceSnapshot,
             },
           },
           async (signal) =>
@@ -169,14 +186,7 @@ export class ArticleApplication {
                 signal,
                 now: this.now,
               },
-              focusTopic
-                ? {
-                    focus: {
-                      topic: focusTopic,
-                      ...(metadataKeywords.length ? { keywords: metadataKeywords } : {}),
-                    },
-                  }
-                : {},
+              focus ? { focus } : {},
             ),
         );
 
@@ -195,20 +205,21 @@ export class ArticleApplication {
             .slice(0, 5)
             .map((report) => `${report.sourceName}：${(report.error ?? "未知错误").slice(0, 240)}`)
             .join("；");
+          if (await this.cancellationRequested(running.id)) {
+            return await this.finishCancelledArticleJob(running);
+          }
           const reason = allFailed
             ? `所有数据源本次拉取均失败，已跳过写稿${failureDetail ? `：${failureDetail}` : ""}（可前往「数据源」检查健康状态）`
             : "今日数据源去重后无新增高价值信号，已静默跳过本次生成";
-          if (running.runId) {
-            await this.options.runs?.completeWithoutPublication?.(running.runId, reason);
+          const finished = await this.finishRunningJob(running, JobStatus.Succeeded, {
+            output: { resultKind: ArticleResultKind.NoContent, reason },
+          });
+          if (finished.status === JobStatus.Succeeded) {
+            if (running.runId) {
+              await this.options.runs?.completeWithoutPublication?.(running.runId, reason);
+            }
           }
-          return await this.options.jobs.update(
-            finishJob(
-              running,
-              JobStatus.Succeeded,
-              { output: { resultKind: ArticleResultKind.NoContent, reason } },
-              this.now(),
-            ),
-          );
+          return finished;
         }
       }
 
@@ -248,7 +259,64 @@ export class ArticleApplication {
       return await this.finishArticleJob(running, plan, result);
     } catch (error) {
       return await this.failArticleJob(running, error);
+    } finally {
+      this.options.cancellations?.release(job.id);
     }
+  }
+
+  private async sourceRevisionSnapshot(plan: ContentPlan): Promise<string[]> {
+    const ids = new Set(plan.sourceIds ?? []);
+    const tags = new Set((plan.sourceTags ?? []).map((tag) => tag.toLowerCase()));
+    if (!ids.size && !tags.size) return [];
+    const sources = await this.options.workspace.list(WorkspaceKind.Source);
+    return sources
+      .filter(
+        (source) => ids.has(source.id) || source.tags.some((tag) => tags.has(tag.toLowerCase())),
+      )
+      .map((source) => `${source.id}@${source.revision}:${source.enabled ? "1" : "0"}`)
+      .sort();
+  }
+
+  private async cancellationRequested(jobId: string): Promise<boolean> {
+    if (this.options.cancellations?.isCancelled(jobId)) return true;
+    const current = await this.options.jobs.get(jobId);
+    return current?.status === JobStatus.Cancelled;
+  }
+
+  private async finishRunningJob<TInput>(
+    running: JobRecord<TInput, ArticleJobOutput>,
+    status:
+      | typeof JobStatus.Succeeded
+      | typeof JobStatus.Failed
+      | typeof JobStatus.Cancelled
+      | typeof JobStatus.NeedsAttention,
+    options: { output?: ArticleJobOutput; error?: string },
+    expectedStatuses: JobStatus[] = [JobStatus.Running],
+  ): Promise<JobRecord<TInput, ArticleJobOutput>> {
+    const updated = await this.options.jobs.updateWhereStatus<TInput, ArticleJobOutput>(
+      running.id,
+      expectedStatuses,
+      (current) => finishJob(current, status, options, this.now()),
+    );
+    return (
+      updated ?? (await this.options.jobs.get<TInput, ArticleJobOutput>(running.id)) ?? running
+    );
+  }
+
+  private async finishCancelledArticleJob<TInput>(
+    running: JobRecord<TInput, ArticleJobOutput>,
+  ): Promise<JobRecord<TInput, ArticleJobOutput>> {
+    const current = await this.options.jobs.get<TInput, ArticleJobOutput>(running.id);
+    if (current?.status === JobStatus.Cancelled) return current;
+    if (current?.status === JobStatus.NeedsAttention || current?.status === JobStatus.Succeeded) {
+      return current;
+    }
+    return await this.finishRunningJob(
+      running,
+      JobStatus.Cancelled,
+      { error: JOB_CANCELLED_MESSAGE },
+      [JobStatus.Running, JobStatus.Failed],
+    );
   }
 
   private assertClaimed(job: JobRecord, type: string): void {
@@ -262,6 +330,9 @@ export class ArticleApplication {
     plan: ContentPlan,
     result: ArticlePipelineResult,
   ): Promise<JobRecord<TInput, ArticleJobOutput>> {
+    if (await this.cancellationRequested(running.id)) {
+      return await this.finishCancelledArticleJob(running);
+    }
     const stored = createWorkspaceEntity<
       Omit<StoredContentPackage, "revision" | "createdAt" | "updatedAt">
     >(
@@ -274,6 +345,12 @@ export class ArticleApplication {
       this.now(),
     );
     await saveFinalArtifact(this.options.workspace, WorkspaceKind.ContentPackage, stored);
+    if (await this.cancellationRequested(running.id)) {
+      await this.options.workspace
+        .remove?.(WorkspaceKind.ContentPackage, stored.id)
+        .catch(() => false);
+      return await this.finishCancelledArticleJob(running);
+    }
     if (this.options.sourceGatherer) {
       await this.options.sourceGatherer.recordConsumedMaterials(
         plan,
@@ -300,20 +377,26 @@ export class ArticleApplication {
         consumedAt: this.now().toISOString(),
       });
     }
-    if (running.runId) {
+    if (await this.cancellationRequested(running.id)) {
+      await this.options.workspace
+        .remove?.(WorkspaceKind.ContentPackage, stored.id)
+        .catch(() => false);
+      return await this.finishCancelledArticleJob(running);
+    }
+    const finished = await this.finishRunningJob(running, JobStatus.Succeeded, {
+      output: { resultKind: ArticleResultKind.ContentPackage, artifactId: stored.id },
+    });
+    if (finished.status === JobStatus.Succeeded && running.runId) {
       await this.options.runs?.completeContent(running.runId, {
         packageId: stored.id,
         title: result.contentPackage.document.title,
       });
+    } else if (finished.status !== JobStatus.Succeeded) {
+      await this.options.workspace
+        .remove?.(WorkspaceKind.ContentPackage, stored.id)
+        .catch(() => false);
     }
-    return await this.options.jobs.update(
-      finishJob(
-        running,
-        JobStatus.Succeeded,
-        { output: { resultKind: ArticleResultKind.ContentPackage, artifactId: stored.id } },
-        this.now(),
-      ),
-    );
+    return finished;
   }
 
   private async loadKnowledgeMaterials(plan: ContentPlan): Promise<MaterialSnapshot[]> {
@@ -358,11 +441,20 @@ export class ArticleApplication {
     running: JobRecord<TInput, ArticleJobOutput>,
     error: unknown,
   ): Promise<JobRecord<TInput, ArticleJobOutput>> {
-    const status =
-      error instanceof TaskNeedsAttentionError ? JobStatus.NeedsAttention : JobStatus.Failed;
-    return await this.options.jobs.update(
-      finishJob(running, status, { error: describeUnknown(error) }, this.now()),
-    );
+    if (error instanceof TaskNeedsAttentionError) {
+      return await this.finishRunningJob(
+        running,
+        JobStatus.NeedsAttention,
+        { error: describeUnknown(error) },
+        [JobStatus.Running, JobStatus.Cancelled],
+      );
+    }
+    if (await this.cancellationRequested(running.id)) {
+      return await this.finishCancelledArticleJob(running);
+    }
+    return await this.finishRunningJob(running, JobStatus.Failed, {
+      error: describeUnknown(error),
+    });
   }
 
   private async requirePlan(id: string): Promise<ContentPlan> {

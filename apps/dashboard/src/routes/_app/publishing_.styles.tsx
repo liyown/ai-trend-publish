@@ -492,7 +492,8 @@ function WritingStyleDialog({
             onSave({
               ...form,
               name: form.name.trim(),
-              description: form.description?.trim() || undefined,
+              // Explicit empty values clear description; omitted channel clears via full-save PATCH.
+              description: form.description?.trim() ?? "",
               rules: {
                 ...form.rules,
                 titlePattern: form.rules.titlePattern.trim(),

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ConnectorError } from "../errors.ts";
+import { ConnectorError, ConnectorOutcome } from "../errors.ts";
 import { ConnectorCategory, defineConnector, type ConnectorCreateContext } from "../definition.ts";
 import type {
   CallContext,
@@ -124,6 +124,7 @@ class DashScopeImageClient implements ImageClient {
         throw new ConnectorError({
           kind: "invalid_response",
           message: "DashScope 任务未返回图片",
+          outcome: ConnectorOutcome.Unknown,
         });
       }
       return {
@@ -179,7 +180,11 @@ class DashScopeImageClient implements ImageClient {
     const data = response.json<DashScopeMultimodalResponse>();
     const images = extractMultimodalImages(data);
     if (!images.length) {
-      throw new ConnectorError({ kind: "invalid_response", message: "DashScope 未返回图片" });
+      throw new ConnectorError({
+        kind: "invalid_response",
+        message: "DashScope 未返回图片",
+        outcome: ConnectorOutcome.Unknown,
+      });
     }
     return { images, raw: data as unknown as JsonObject };
   }
@@ -211,7 +216,11 @@ class DashScopeImageClient implements ImageClient {
     const submitted = response.json<DashScopeTaskResponse>();
     const taskId = submitted.output?.task_id;
     if (!taskId) {
-      throw new ConnectorError({ kind: "invalid_response", message: "DashScope 未返回任务 ID" });
+      throw new ConnectorError({
+        kind: "invalid_response",
+        message: "DashScope 未返回任务 ID，无法确认是否已提交生成任务",
+        outcome: ConnectorOutcome.Unknown,
+      });
     }
     return {
       status: "pending",

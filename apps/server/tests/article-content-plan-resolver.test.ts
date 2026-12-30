@@ -1,4 +1,5 @@
-import { test } from "vitest";
+import { expect, test } from "vitest";
+import { MemoryTaskStore, TaskRunner } from "#runtime";
 import { ChannelId } from "@trendpublish/contracts";
 import type { ChatClient, ConnectorClientResolver, ConnectorManager } from "#connectors";
 import { assert, assertEquals } from "#shared/test";
@@ -103,4 +104,110 @@ test("content plan resolver keeps channel assets out of the shared ReAct plan", 
     },
   });
   assert(preparedForWeixin.agent);
+});
+
+test("content plan resolver disables search_web tooling and prompt guidance when allowAdHocSearch is false", async () => {
+  const workspace = new MemoryWorkspaceRepository();
+  const plan = createWorkspaceEntity<Omit<ContentPlan, "revision" | "createdAt" | "updatedAt">>({
+    id: "plan-no-search",
+    name: "禁用临时搜索",
+    enabled: true,
+    identityId: "identity-1",
+    knowledgeBaseIds: [],
+    sourceIds: [],
+    sourceTags: [],
+    connections: { chat: "chat-main" },
+    agent: {
+      modelConnectionId: "chat-main",
+      strategyId: "daily-brief",
+      toolConnectionIds: [],
+      allowAdHocSearch: false,
+    },
+    publishing: { destinations: [] },
+  });
+  let systemPrompt = "";
+  let toolNames: string[] = [];
+  const chat: ChatClient = {
+    async complete(input) {
+      systemPrompt = input.messages.find((message) => message.role === "system")?.content ?? "";
+      toolNames = (input.tools ?? []).map((tool) => tool.name);
+      if (!input.messages.some((message) => message.role === "tool")) {
+        return {
+          content: "",
+          toolCalls: [
+            {
+              id: "submit",
+              name: "submit_master_content",
+              arguments: JSON.stringify({
+                topic: "Agent",
+                angle: "工程影响",
+                synopsis: "解释变化",
+                thesis: "工具调用提高适应性",
+                outline: ["变化", "影响"],
+                title: "Agent 工具调用意味着什么",
+                digest: "解释新的内容生产方式",
+                bodyMarkdown: "工具调用提高适应性。[来源](evidence://e-1)",
+                claims: [{ id: "claim-1", statement: "提高适应性", evidenceIds: ["e-1"] }],
+                evidence: [
+                  {
+                    id: "e-1",
+                    statement: "工具调用提高适应性",
+                    materialId: "material-1",
+                    locator: { type: "text", excerpt: "工具调用提高适应性" },
+                  },
+                ],
+              }),
+            },
+          ],
+        };
+      }
+      return { content: "", toolCalls: [] };
+    },
+  };
+  const connectors = {
+    async get(id: string, capability: { key: string }) {
+      if (id === "chat-main" && capability.key === "chat") return chat;
+      throw new Error(`unexpected connector ${id}/${capability.key}`);
+    },
+  } as unknown as ConnectorClientResolver;
+  const connectionManager = {
+    async listByCapability() {
+      return [];
+    },
+    async list() {
+      return [];
+    },
+  } as unknown as ConnectorManager;
+  const resolver = new WorkspaceContentPlanResolver({ workspace, connectors, connectionManager });
+
+  const prepared = await resolver.resolve(plan);
+  await prepared.agent.produce(
+    {
+      identity: {
+        id: "identity-1",
+        name: "技术作者",
+        positioning: "工程解释",
+        audience: "开发者",
+        tone: "清晰",
+        revision: 1,
+      },
+      requestedTopic: "Agent",
+      requestedAt: "2026-12-30T00:00:00.000Z",
+      materials: [
+        {
+          id: "material-1",
+          mediaType: "webpage",
+          title: "资料",
+          content: "工具调用提高适应性",
+          retrievedAt: "2026-12-30T00:00:00.000Z",
+          contentHash: "hash",
+        },
+      ],
+    },
+    new TaskRunner(new MemoryTaskStore()).forJob("resolver-no-search"),
+  );
+
+  expect(toolNames).not.toContain("search_web");
+  expect(systemPrompt).not.toContain("search_web");
+  expect(systemPrompt).toContain("Agent");
 });

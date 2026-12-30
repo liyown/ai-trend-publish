@@ -1,5 +1,12 @@
 # 更新日志
 
+## [4.1.1](https://github.com/liyown/ai-trend-publish/compare/ai-trend-publish-v4.1.0...ai-trend-publish-v4.1.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* checkpoint agent turns and harden quote lookup and fetch fallback ([#105](https://github.com/liyown/ai-trend-publish/issues/105)) ([b7e5fc0](https://github.com/liyown/ai-trend-publish/commit/b7e5fc02f7249ab4ba2be26197af049381b217cc))
+
 ## [4.1.0](https://github.com/liyown/ai-trend-publish/compare/ai-trend-publish-v4.0.0...ai-trend-publish-v4.1.0) (2026-12-30)
 
 

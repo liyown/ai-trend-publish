@@ -950,3 +950,57 @@ test("destination retry requires a failed session and matches layout-aware desti
   });
   assertEquals(again.status, 409);
 });
+
+test("run cancellation endpoint cancels active jobs, sessions and activities", async () => {
+  const deps = buildTestDeps();
+  const runtime = await deps.getRuntime();
+  const run = await runtime.runs.createRun({
+    kind: "content",
+    trigger: { kind: "debug" },
+    planId: "plan-cancel",
+  });
+  const session = await runtime.runs.createMainSession(run.id);
+  const created = await runtime.jobs.create(
+    createJob("article.generate", { planId: "plan-cancel" }, new Date(), {
+      runId: run.id,
+      sessionId: session.id,
+    }),
+  );
+  const claim = await runtime.jobs.claim({
+    id: created.id,
+    type: "article.generate",
+    now: new Date().toISOString(),
+  });
+  await runtime.runs.onJobChanged(claim.record);
+  await runtime.runs.onTaskActivity({
+    jobId: created.id,
+    taskId: "react/agent/turn/1",
+    attempt: 1,
+    effect: "pure",
+    status: "running",
+    occurredAt: new Date().toISOString(),
+  });
+  const app = createHttpApp(deps);
+  const response = await app.request(`/api/runs/${run.id}/cancel`, {
+    method: "POST",
+    headers: auth,
+  });
+  const body = (await response.json()) as {
+    run: { status: string };
+    sessions: Array<{ status: string }>;
+  };
+
+  assertEquals(response.status, 202);
+  assertEquals(body.run.status, "cancelled");
+  assertEquals(body.sessions[0]?.status, "cancelled");
+  assertEquals((await runtime.jobs.get(created.id))?.status, "cancelled");
+  const activities = await runtime.runs.store.listActivities(run.id);
+  assertEquals(activities[0]?.status, "cancelled");
+  assertEquals(runtime.cancellations.signal(created.id).aborted, true);
+
+  const again = await app.request(`/api/runs/${run.id}/cancel`, {
+    method: "POST",
+    headers: auth,
+  });
+  assertEquals(again.status, 409);
+});

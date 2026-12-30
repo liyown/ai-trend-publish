@@ -12,7 +12,7 @@ import {
   RunTriggerKind,
   WorkspaceKind,
 } from "@trendpublish/contracts";
-import { JobClaimKind, JobStatus, type RuntimeEvent } from "#runtime";
+import { finishJob, JobClaimKind, JobStatus, type RuntimeEvent } from "#runtime";
 import type { GenerateArticleInput } from "#article/application";
 import type { PublishContentInput } from "#publishing";
 import type { RunAutomationInput } from "#automation";
@@ -90,6 +90,30 @@ const streamJobEvents = factory.createHandlers(
       unsubscribe();
       await stream.close();
     });
+  },
+);
+
+const cancelJob = factory.createHandlers(
+  zValidator("param", jobIdParam, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const jobId = c.req.valid("param").jobId;
+    const job = await runtime.jobs.get(jobId);
+    if (!job) throw new HttpError("任务不存在", 404);
+    if (job.status !== JobStatus.Queued && job.status !== JobStatus.Running) {
+      throw new HttpError("只有等待中或运行中的任务才能取消", 409);
+    }
+    if (job.runId) {
+      const detail = await runtime.runs.cancelRun(job.runId, runtime.cancellations);
+      const updated = await runtime.jobs.get(jobId);
+      return c.json({ job: updated ?? job, run: detail?.run }, 202);
+    }
+    const previousStatus = job.status;
+    const cancelled = await runtime.jobs.update(
+      finishJob(job, JobStatus.Cancelled, { error: "用户取消运行" }, new Date()),
+    );
+    if (previousStatus === JobStatus.Running) runtime.cancellations.cancel(job.id);
+    return c.json({ job: cancelled }, 202);
   },
 );
 
@@ -267,6 +291,7 @@ export const executionRoutes = new Hono<{ Variables: AppVariables }>()
   .get("/api/jobs", ...listJobs)
   .get("/api/jobs/:jobId", ...getJob)
   .get("/api/jobs/:jobId/events", ...streamJobEvents)
+  .post("/api/jobs/:jobId/cancel", ...cancelJob)
   .post("/api/articles", ...startArticleGeneration)
   .post("/api/articles/:jobId/resume", ...resumeArticle)
   .post("/api/publications", ...startPublication)
@@ -288,6 +313,7 @@ function isTerminalJobStatus(status: unknown): boolean {
     status === JobStatus.Succeeded ||
     status === JobStatus.Degraded ||
     status === JobStatus.Failed ||
-    status === JobStatus.NeedsAttention
+    status === JobStatus.NeedsAttention ||
+    status === JobStatus.Cancelled
   );
 }

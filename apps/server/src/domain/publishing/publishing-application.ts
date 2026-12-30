@@ -17,10 +17,13 @@ import {
   describeUnknown,
   finishJob,
   fingerprint,
+  JOB_CANCELLED_MESSAGE,
   JobClaimKind,
   JobStatus,
   TaskRunner,
+  TaskNeedsAttentionError,
   TaskStatus,
+  type JobCancellationRegistry,
   type JobClaim,
   type JobRecord,
   type JobStore,
@@ -57,6 +60,7 @@ export interface PublishingApplicationOptions {
   now?: () => Date;
   events?: RuntimeEventPublisher;
   runs?: Pick<RunManager, "onTaskActivity"> & Partial<Pick<RunManager, "attachJob">>;
+  cancellations?: JobCancellationRegistry;
 }
 
 export class PublishingApplication {
@@ -70,6 +74,9 @@ export class PublishingApplication {
       events: options.events,
       activities: options.runs,
       resetStaleCheckpoints: true,
+      ...(options.cancellations
+        ? { signalForJob: (jobId) => options.cancellations!.signal(jobId) }
+        : {}),
     });
   }
 
@@ -225,6 +232,9 @@ export class PublishingApplication {
   ): Promise<JobRecord<PublishContentInput, PublishJobOutput>> {
     const running = job;
     try {
+      if (await this.cancellationRequested(job.id)) {
+        return await this.finishCancelledPublishJob(running);
+      }
       const storedPackage = await this.options.workspace.get(
         WorkspaceKind.ContentPackage,
         job.input.packageId,
@@ -287,7 +297,7 @@ export class PublishingApplication {
         },
         this.now(),
       );
-      const status =
+      let status: (typeof JobStatus)[keyof typeof JobStatus] =
         batch.status === PublicationBatchStatus.Succeeded ||
         batch.status === PublicationBatchStatus.Pending
           ? JobStatus.Succeeded
@@ -296,22 +306,74 @@ export class PublishingApplication {
             : batch.status === PublicationBatchStatus.Partial
               ? JobStatus.Degraded
               : JobStatus.Failed;
+      let error = status === JobStatus.Succeeded ? undefined : "部分或全部发布目的地未成功";
+      if (
+        status !== JobStatus.Succeeded &&
+        status !== JobStatus.NeedsAttention &&
+        (await this.cancellationRequested(job.id))
+      ) {
+        status = JobStatus.Cancelled;
+        error = JOB_CANCELLED_MESSAGE;
+      }
       return await this.options.jobs.update(
         finishJob(
           running,
-          status,
+          status as
+            | typeof JobStatus.Succeeded
+            | typeof JobStatus.Degraded
+            | typeof JobStatus.Failed
+            | typeof JobStatus.NeedsAttention
+            | typeof JobStatus.Cancelled,
           {
             output: { publicationId: publication.id, status: batch.status },
-            error: status === JobStatus.Succeeded ? undefined : "部分或全部发布目的地未成功",
+            error,
           },
           this.now(),
         ),
       );
     } catch (error) {
+      if (error instanceof TaskNeedsAttentionError) {
+        return await this.options.jobs.update(
+          finishJob(
+            running,
+            JobStatus.NeedsAttention,
+            { error: describeUnknown(error) },
+            this.now(),
+          ),
+        );
+      }
+      if (await this.cancellationRequested(job.id)) {
+        return await this.finishCancelledPublishJob(running);
+      }
       return await this.options.jobs.update(
         finishJob(running, JobStatus.Failed, { error: describeUnknown(error) }, this.now()),
       );
+    } finally {
+      this.options.cancellations?.release(job.id);
     }
+  }
+
+  private async cancellationRequested(jobId: string): Promise<boolean> {
+    if (this.options.cancellations?.isCancelled(jobId)) return true;
+    const current = await this.options.jobs.get(jobId);
+    return current?.status === JobStatus.Cancelled;
+  }
+
+  private async finishCancelledPublishJob(
+    running: JobRecord<PublishContentInput, PublishJobOutput>,
+  ): Promise<JobRecord<PublishContentInput, PublishJobOutput>> {
+    const current = await this.options.jobs.get<PublishContentInput, PublishJobOutput>(running.id);
+    if (!current) return running;
+    if (
+      current.status === JobStatus.Cancelled ||
+      current.status === JobStatus.NeedsAttention ||
+      current.status === JobStatus.Succeeded
+    ) {
+      return current;
+    }
+    return await this.options.jobs.update(
+      finishJob(current, JobStatus.Cancelled, { error: JOB_CANCELLED_MESSAGE }, this.now()),
+    );
   }
 }
 

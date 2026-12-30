@@ -56,6 +56,9 @@ export const listRunActivities = (
 export const resumeRun = (runId: string): Promise<RunDetail> =>
   parseJson(api.api.runs[":runId"].resume.$post({ param: { runId } }));
 
+export const cancelRun = (runId: string): Promise<RunDetail> =>
+  parseJson(api.api.runs[":runId"].cancel.$post({ param: { runId } }));
+
 export function runDiagnosticsFilename(runId: string): string {
   return `trendpublish-diagnostics-${runId.replace(/[^a-zA-Z0-9._-]+/g, "-")}.json`;
 }

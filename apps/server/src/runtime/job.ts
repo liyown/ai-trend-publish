@@ -226,7 +226,11 @@ export function decideJobClaim<TInput = unknown, TOutput = unknown>(
   if (current.status === JobStatus.Running) {
     return { kind: JobClaimKind.Active, record: current };
   }
-  if (current.status === JobStatus.Succeeded || current.status === JobStatus.Degraded) {
+  if (
+    current.status === JobStatus.Succeeded ||
+    current.status === JobStatus.Degraded ||
+    current.status === JobStatus.Cancelled
+  ) {
     return { kind: JobClaimKind.Terminal, record: current };
   }
   return {
@@ -244,6 +248,7 @@ export function finishJob<TInput, TOutput>(
     | typeof JobStatus.Degraded
     | typeof JobStatus.Failed
     | typeof JobStatus.NeedsAttention
+    | typeof JobStatus.Cancelled
   >,
   options: { output?: TOutput; error?: string } = {},
   now = new Date(),

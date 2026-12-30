@@ -232,6 +232,25 @@ const resumeRun = factory.createHandlers(
   },
 );
 
+const cancelRun = factory.createHandlers(
+  zValidator("param", runParam, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const runId = c.req.valid("param").runId;
+    const detail = await runtime.runs.getDetail(runId);
+    if (!detail) throw new HttpError("运行不存在", 404);
+    const jobs = (await runtime.jobs.list(undefined, 50_000)).filter((job) => job.runId === runId);
+    const active =
+      jobs.some((job) => job.status === JobStatus.Queued || job.status === JobStatus.Running) ||
+      detail.sessions.some(
+        (session) => session.status === RunStatus.Queued || session.status === RunStatus.Running,
+      );
+    if (!active) throw new HttpError("只有等待中或运行中的运行才能取消", 409);
+    const cancelled = await runtime.runs.cancelRun(runId, runtime.cancellations);
+    return c.json(cancelled!, 202);
+  },
+);
+
 const retryDestination = factory.createHandlers(
   zValidator("param", destinationParam, jsonValidator),
   async (c) => {
@@ -359,6 +378,7 @@ export const runRoutes = new Hono<{ Variables: AppVariables }>()
   .get("/api/runs/:runId/events", ...streamRunActivities)
   .get("/api/runs/:runId/model-stream", ...streamModelOutput)
   .post("/api/runs/:runId/resume", ...resumeRun)
+  .post("/api/runs/:runId/cancel", ...cancelRun)
   .post("/api/runs/:runId/destinations/:destinationId/retry", ...retryDestination)
   .post("/api/runs/:runId/destinations/:destinationId/reconcile", ...reconcileDestination);
 

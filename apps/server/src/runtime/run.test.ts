@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { MemoryJobStore, createJob, finishJob, startJob } from "./job.ts";
+import { JobCancellationRegistry } from "./cancellation.ts";
 import { RuntimeEventHub } from "./events.ts";
 import { MemoryRunStore, RunKind, RunManager, RunStatus, RunTriggerKind } from "./run.ts";
 
@@ -287,4 +288,52 @@ test("recoverable tool failures keep the session running without leaving a stale
   const runningSession = await store.getSession(session.id);
   expect(runningSession?.status).toBe(RunStatus.Running);
   expect(runningSession?.error).toBeUndefined();
+});
+
+test("cancelling a run marks active jobs, sessions and activities cancelled and aborts signals", async () => {
+  const store = new MemoryRunStore();
+  const jobs = new MemoryJobStore();
+  const events = new RuntimeEventHub();
+  const manager = new RunManager(store, jobs, events);
+  const run = await manager.createRun({
+    kind: RunKind.Content,
+    trigger: { kind: RunTriggerKind.Manual },
+  });
+  const session = await manager.createMainSession(run.id);
+  const created = await jobs.create(
+    createJob("article.generate", {}, new Date("2026-08-04T12:00:00Z"), {
+      runId: run.id,
+      sessionId: session.id,
+    }),
+  );
+  const claim = await jobs.claim({
+    id: created.id,
+    type: "article.generate",
+    now: "2026-08-04T12:00:01Z",
+  });
+  await manager.onJobChanged(claim.record);
+  await manager.onTaskActivity({
+    jobId: created.id,
+    taskId: "react/agent/tool/1/1-search_web/abc",
+    attempt: 1,
+    effect: "pure",
+    status: "running",
+    occurredAt: "2026-08-04T12:00:02Z",
+  });
+  const registry = new JobCancellationRegistry();
+
+  const detail = await manager.cancelRun(run.id, registry);
+
+  expect(detail?.run.status).toBe(RunStatus.Cancelled);
+  expect(detail?.sessions[0]?.status).toBe(RunStatus.Cancelled);
+  expect((await jobs.get(created.id))?.status).toBe("cancelled");
+  expect(registry.signal(created.id).aborted).toBe(true);
+  const activities = await store.listActivities(run.id);
+  expect(activities[0]?.status).toBe("cancelled");
+  const claimAgain = await jobs.claim({
+    id: created.id,
+    type: "article.generate",
+    now: "2026-08-04T12:00:03Z",
+  });
+  expect(claimAgain.kind).toBe("terminal");
 });

@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { JobCancellationRegistry } from "./cancellation.ts";
 import { MemoryTaskStore } from "./memory-task-store.ts";
 import { TaskRunner } from "./task-runner.ts";
 import {
@@ -142,4 +143,67 @@ test("resetStaleCheckpoints never overrides Unsafe checkpoints", async () => {
   await expect(
     task.run({ ...spec({ value: 2 }), effect: "unsafe" }, async () => "second"),
   ).rejects.toBeInstanceOf(TaskFingerprintConflictError);
+});
+
+test("cancelling a job aborts its running task and records a cancelled activity", async () => {
+  const registry = new JobCancellationRegistry();
+  const store = new MemoryTaskStore();
+  const activities: Array<{ status?: string; error?: string }> = [];
+  const runner = new TaskRunner(store, {
+    signalForJob: (jobId) => registry.signal(jobId),
+    activities: {
+      async onTaskActivity(activity) {
+        activities.push(activity);
+      },
+    },
+  });
+  let markStarted: () => void = () => {};
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  const execution = runner.forJob("job-cancel").run(spec({ value: 1 }), async (signal) => {
+    markStarted();
+    return await new Promise<string>((_resolve, reject) => {
+      if (signal.aborted) reject(signal.reason);
+      else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  });
+
+  await started;
+  registry.cancel("job-cancel");
+  await expect(execution).rejects.toBeTruthy();
+
+  const record = await store.get("job-cancel", "example");
+  expect(record?.status).toBe("failed");
+  expect(record?.error).toBe("任务已取消");
+  expect(activities.at(-1)).toMatchObject({ status: "cancelled", error: "任务已取消" });
+});
+
+test("cancelling an unsafe task marks its outcome unknown for manual confirmation", async () => {
+  const registry = new JobCancellationRegistry();
+  const store = new MemoryTaskStore();
+  const runner = new TaskRunner(store, {
+    signalForJob: (jobId) => registry.signal(jobId),
+  });
+  let markStarted: () => void = () => {};
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  const execution = runner
+    .forJob("job-cancel-unsafe")
+    .run({ ...spec({ value: 1 }), effect: "unsafe" }, async (signal) => {
+      markStarted();
+      return await new Promise<string>((_resolve, reject) => {
+        if (signal.aborted) reject(signal.reason);
+        else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    });
+
+  await started;
+  registry.cancel("job-cancel-unsafe");
+  await expect(execution).rejects.toBeInstanceOf(TaskNeedsAttentionError);
+
+  const record = await store.get("job-cancel-unsafe", "example");
+  expect(record?.status).toBe("unknown");
+  expect(record?.error).toContain("无法确认外部副作用");
 });

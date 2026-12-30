@@ -10,12 +10,15 @@ import {
   type TaskStore,
 } from "./task.ts";
 import { describeUnknown, fingerprint } from "./value.ts";
+import { isCancellationAbort, JOB_CANCELLED_MESSAGE } from "./cancellation.ts";
 import type { RunTaskActivityObserver } from "./run.ts";
 
 export interface TaskRunnerOptions {
   leaseMs?: number;
   now?: () => Date;
   createSignal?: (taskId: string) => AbortSignal;
+  /** Shared per-job abort signal (e.g. user cancellation from the run/job API). */
+  signalForJob?: (jobId: string) => AbortSignal;
   events?: RuntimeEventPublisher;
   activities?: RunTaskActivityObserver;
   /** Replace stale Pure/Idempotent checkpoints when a resumed job's input changed. */
@@ -26,6 +29,7 @@ export class TaskRunner {
   private readonly leaseMs: number;
   private readonly now: () => Date;
   private readonly createSignal: (taskId: string) => AbortSignal;
+  private readonly signalForJob?: (jobId: string) => AbortSignal;
   private readonly events?: RuntimeEventPublisher;
   private readonly activities?: RunTaskActivityObserver;
   private readonly resetStaleCheckpoints: boolean;
@@ -37,6 +41,7 @@ export class TaskRunner {
     this.leaseMs = options.leaseMs ?? 15 * 60_000;
     this.now = options.now ?? (() => new Date());
     this.createSignal = options.createSignal ?? (() => new AbortController().signal);
+    this.signalForJob = options.signalForJob;
     this.events = options.events;
     this.activities = options.activities;
     this.resetStaleCheckpoints = options.resetStaleCheckpoints === true;
@@ -44,6 +49,10 @@ export class TaskRunner {
 
   forJob(jobId: string): TaskContext {
     return this.createContext(jobId, "");
+  }
+
+  private signal(taskId: string, jobId: string): AbortSignal {
+    return this.signalForJob ? this.signalForJob(jobId) : this.createSignal(taskId);
   }
 
   private createContext(jobId: string, prefix: string): TaskContext {
@@ -116,8 +125,9 @@ export class TaskRunner {
       occurredAt: now,
     });
 
+    const signal = this.signal(taskId, jobId);
     try {
-      const output = await execute(this.createSignal(taskId), this.createContext(jobId, taskId));
+      const output = await execute(signal, this.createContext(jobId, taskId));
       await this.store.succeed(jobId, taskId, output, this.now().toISOString());
       this.publish({ type: "task.succeeded", jobId, taskId });
       await this.notifyActivity({
@@ -132,22 +142,46 @@ export class TaskRunner {
       return output;
     } catch (error) {
       const message = errorMessage(error);
+      const cancelled = isCancellationAbort(signal, error);
       if (
         error instanceof UnknownTaskOutcomeError ||
-        (spec.effect === TaskEffect.Unsafe && isAbort(error))
+        (spec.effect === TaskEffect.Unsafe && (isAbort(error) || cancelled))
       ) {
-        await this.store.markUnknown(jobId, taskId, message, this.now().toISOString());
-        this.publish({ type: "task.unknown", jobId, taskId, data: { error: message } });
+        const unknownMessage =
+          cancelled && !(error instanceof UnknownTaskOutcomeError)
+            ? `${JOB_CANCELLED_MESSAGE}，无法确认外部副作用是否已经发生`
+            : message;
+        await this.store.markUnknown(jobId, taskId, unknownMessage, this.now().toISOString());
+        this.publish({ type: "task.unknown", jobId, taskId, data: { error: unknownMessage } });
         await this.notifyActivity({
           jobId,
           taskId,
           attempt: claim.record.attempt,
           effect: claim.record.effect,
-          error: message,
+          error: unknownMessage,
           status: "needs_attention",
           occurredAt: this.now().toISOString(),
         });
-        throw new TaskNeedsAttentionError(jobId, taskId, message);
+        throw new TaskNeedsAttentionError(jobId, taskId, unknownMessage);
+      }
+      if (cancelled) {
+        await this.store.fail(jobId, taskId, JOB_CANCELLED_MESSAGE, this.now().toISOString());
+        this.publish({
+          type: "task.failed",
+          jobId,
+          taskId,
+          data: { error: JOB_CANCELLED_MESSAGE, cancelled: true },
+        });
+        await this.notifyActivity({
+          jobId,
+          taskId,
+          attempt: claim.record.attempt,
+          effect: claim.record.effect,
+          error: JOB_CANCELLED_MESSAGE,
+          status: "cancelled",
+          occurredAt: this.now().toISOString(),
+        });
+        throw error;
       }
       if (spec.optional && spec.fallback) {
         let output: T;
@@ -223,8 +257,9 @@ export class TaskRunner {
       status: "running",
       occurredAt: startedAt,
     });
+    const signal = this.signal(taskId, jobId);
     try {
-      const output = await execute(this.createSignal(taskId), this.createContext(jobId, taskId));
+      const output = await execute(signal, this.createContext(jobId, taskId));
       this.publish({ type: "task.succeeded", jobId, taskId, data: { transient: true } });
       await this.notifyActivity({
         jobId,
@@ -237,6 +272,24 @@ export class TaskRunner {
       return output;
     } catch (error) {
       const message = errorMessage(error);
+      if (isCancellationAbort(signal, error)) {
+        this.publish({
+          type: "task.failed",
+          jobId,
+          taskId,
+          data: { error: JOB_CANCELLED_MESSAGE, transient: true, cancelled: true },
+        });
+        await this.notifyActivity({
+          jobId,
+          taskId,
+          attempt,
+          effect,
+          error: JOB_CANCELLED_MESSAGE,
+          status: "cancelled",
+          occurredAt: this.now().toISOString(),
+        });
+        throw error;
+      }
       if (spec.optional && spec.fallback) {
         const output = await spec.fallback(error);
         this.publish({

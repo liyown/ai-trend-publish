@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Bot, Download, Eye, Radio, RotateCcw } from "lucide-react";
+import { Bot, Download, Eye, Radio, RotateCcw, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { RunSessionKind, RunStatus } from "#platform/api/types.ts";
 import { useRunMonitor } from "#platform/api/use-run-monitor.ts";
@@ -10,6 +10,7 @@ import {
   getContentPackageRunContext,
 } from "#platform/api/articles.ts";
 import {
+  cancelRun,
   channelPublicationPreviewKey,
   downloadRunDiagnostics,
   getChannelPublicationPreview,
@@ -18,7 +19,7 @@ import {
 } from "#platform/api/runs.ts";
 import { Badge } from "#components/ui/badge.tsx";
 import { Button } from "#components/ui/button.tsx";
-import { AppDialog } from "#components/product/app-dialog.tsx";
+import { AppDialog, AppDialogFooter } from "#components/product/app-dialog.tsx";
 import { EmptyState } from "#components/product/empty-state.tsx";
 import { FormError } from "#components/product/form-error.tsx";
 import { notifications } from "#components/product/notifications.ts";
@@ -67,6 +68,7 @@ export function RunDetailView({
   const [sectionDirection, setSectionDirection] = useState(1);
   const [sessionDirection, setSessionDirection] = useState(1);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
   const [channelPreviewMode, setChannelPreviewMode] = useState<"cover" | "html" | null>(null);
   const sectionTabsId = useId();
   const reduceMotion = useReducedMotion();
@@ -77,6 +79,18 @@ export function RunDetailView({
       return queryClient.invalidateQueries({ queryKey: ["runs", runId] });
     },
     onError: (error) => notifications.error("恢复运行失败", error),
+  });
+  const cancel = useMutation({
+    mutationFn: () => cancelRun(runId!),
+    onSuccess: () => {
+      setCancelOpen(false);
+      notifications.success("运行已取消", "当前步骤已停止，运行记录会保留。");
+      return queryClient.invalidateQueries({ queryKey: ["runs", runId] });
+    },
+    onError: (error) => {
+      notifications.error("取消运行失败", error);
+      void queryClient.invalidateQueries({ queryKey: ["runs", runId] });
+    },
   });
   const retry = useMutation({
     mutationFn: (destinationId: string) => retryRunDestination(runId!, destinationId),
@@ -175,6 +189,8 @@ export function RunDetailView({
   const recoverable =
     detail.run.status === RunStatus.Failed ||
     (detail.run.status === RunStatus.NeedsAttention && main?.status === RunStatus.NeedsAttention);
+  const cancellable =
+    detail.run.status === RunStatus.Queued || detail.run.status === RunStatus.Running;
   const sectionItems = [
     { value: "main" as const, label: "主流程", icon: <Bot className="size-3.5" /> },
     {
@@ -269,6 +285,12 @@ export function RunDetailView({
               <Button onClick={() => setPreviewOpen(true)}>
                 <Eye className="size-4" />
                 预览内容
+              </Button>
+            ) : null}
+            {cancellable ? (
+              <Button variant="outline" onClick={() => setCancelOpen(true)}>
+                <X className="size-4" />
+                取消运行
               </Button>
             ) : null}
             {recoverable ? (
@@ -417,6 +439,27 @@ export function RunDetailView({
           />
         </AppDialog>
       ) : null}
+      <AppDialog
+        open={cancelOpen}
+        onOpenChange={(open) => {
+          if (!cancel.isPending) setCancelOpen(open);
+        }}
+        title="取消这次运行？"
+        description="正在执行的模型调用、抓取和生成步骤会尽快中止；取消后不能恢复，需要重新发起新的运行。"
+        size="default"
+      >
+        <p className="text-sm leading-6 text-[var(--muted-strong)]">
+          如果发布流程已经进入创建草稿、上传素材或提交图片生成等外部副作用阶段，系统会改为标记「需要处理」，供你核对渠道侧结果，避免误判为完全未发生。
+        </p>
+        <AppDialogFooter className="flex justify-end gap-2">
+          <Button disabled={cancel.isPending} onClick={() => setCancelOpen(false)}>
+            继续运行
+          </Button>
+          <Button variant="danger" loading={cancel.isPending} onClick={() => cancel.mutate()}>
+            确认取消
+          </Button>
+        </AppDialogFooter>
+      </AppDialog>
       <ChannelPreviewDialog
         mode={channelPreviewMode}
         preview={channelPreview.data}

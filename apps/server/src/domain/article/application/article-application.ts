@@ -20,9 +20,11 @@ import {
   finishJob,
   JobClaimKind,
   JobStatus,
+  JOB_CANCELLED_MESSAGE,
   TaskNeedsAttentionError,
   TaskRunner,
   type JobClaim,
+  type JobCancellationRegistry,
   type JobRecord,
   type JobStore,
   type RuntimeEventPublisher,
@@ -69,6 +71,7 @@ export interface ArticleApplicationOptions {
   now?: () => Date;
   events?: RuntimeEventPublisher;
   runs?: Pick<RunManager, "onTaskActivity" | "completeContent" | "completeWithoutPublication">;
+  cancellations?: JobCancellationRegistry;
 }
 
 export class ArticleApplication {
@@ -84,6 +87,9 @@ export class ArticleApplication {
       events: options.events,
       activities: options.runs,
       resetStaleCheckpoints: true,
+      ...(options.cancellations
+        ? { signalForJob: (jobId) => options.cancellations!.signal(jobId) }
+        : {}),
     });
   }
 
@@ -248,7 +254,29 @@ export class ArticleApplication {
       return await this.finishArticleJob(running, plan, result);
     } catch (error) {
       return await this.failArticleJob(running, error);
+    } finally {
+      this.options.cancellations?.release(job.id);
     }
+  }
+
+  private async cancellationRequested(jobId: string): Promise<boolean> {
+    if (this.options.cancellations?.isCancelled(jobId)) return true;
+    const current = await this.options.jobs.get(jobId);
+    return current?.status === JobStatus.Cancelled;
+  }
+
+  private async finishCancelledArticleJob<TInput>(
+    running: JobRecord<TInput, ArticleJobOutput>,
+  ): Promise<JobRecord<TInput, ArticleJobOutput>> {
+    const current = await this.options.jobs.get<TInput, ArticleJobOutput>(running.id);
+    if (current?.status === JobStatus.Cancelled) return current;
+    const base = current ?? running;
+    if (base.status === JobStatus.NeedsAttention || base.status === JobStatus.Succeeded) {
+      return base as JobRecord<TInput, ArticleJobOutput>;
+    }
+    return await this.options.jobs.update(
+      finishJob(base, JobStatus.Cancelled, { error: JOB_CANCELLED_MESSAGE }, this.now()),
+    );
   }
 
   private assertClaimed(job: JobRecord, type: string): void {
@@ -262,6 +290,9 @@ export class ArticleApplication {
     plan: ContentPlan,
     result: ArticlePipelineResult,
   ): Promise<JobRecord<TInput, ArticleJobOutput>> {
+    if (await this.cancellationRequested(running.id)) {
+      return await this.finishCancelledArticleJob(running);
+    }
     const stored = createWorkspaceEntity<
       Omit<StoredContentPackage, "revision" | "createdAt" | "updatedAt">
     >(
@@ -358,10 +389,16 @@ export class ArticleApplication {
     running: JobRecord<TInput, ArticleJobOutput>,
     error: unknown,
   ): Promise<JobRecord<TInput, ArticleJobOutput>> {
-    const status =
-      error instanceof TaskNeedsAttentionError ? JobStatus.NeedsAttention : JobStatus.Failed;
+    if (error instanceof TaskNeedsAttentionError) {
+      return await this.options.jobs.update(
+        finishJob(running, JobStatus.NeedsAttention, { error: describeUnknown(error) }, this.now()),
+      );
+    }
+    if (await this.cancellationRequested(running.id)) {
+      return await this.finishCancelledArticleJob(running);
+    }
     return await this.options.jobs.update(
-      finishJob(running, status, { error: describeUnknown(error) }, this.now()),
+      finishJob(running, JobStatus.Failed, { error: describeUnknown(error) }, this.now()),
     );
   }
 

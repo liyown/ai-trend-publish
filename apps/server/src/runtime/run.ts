@@ -1,6 +1,7 @@
 import type { RuntimeEventPublisher } from "./events.ts";
-import type { JobRecord, JobStore } from "./job.ts";
-import type { TaskEffect } from "./constants.ts";
+import { finishJob, type JobRecord, type JobStore } from "./job.ts";
+import { JobStatus, type TaskEffect } from "./constants.ts";
+import type { JobCancellationRegistry } from "./cancellation.ts";
 
 type ValueOf<T> = T[keyof T];
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
@@ -15,6 +16,7 @@ export const RunStatus = {
   Partial: "partial",
   Failed: "failed",
   NeedsAttention: "needs_attention",
+  Cancelled: "cancelled",
 } as const;
 export type RunStatus = ValueOf<typeof RunStatus>;
 
@@ -54,6 +56,7 @@ export interface RunRecord {
     succeeded: number;
     failed: number;
     needsAttention: number;
+    cancelled: number;
   };
   error?: string;
   createdAt: string;
@@ -104,6 +107,7 @@ export const RunActivityStatus = {
   Succeeded: "succeeded",
   Failed: "failed",
   NeedsAttention: "needs_attention",
+  Cancelled: "cancelled",
 } as const;
 export type RunActivityStatus = ValueOf<typeof RunActivityStatus>;
 
@@ -163,7 +167,7 @@ export interface RunTaskActivityInput {
   input?: unknown;
   output?: unknown;
   error?: string;
-  status: "running" | "succeeded" | "failed" | "needs_attention";
+  status: "running" | "succeeded" | "failed" | "needs_attention" | "cancelled";
   occurredAt: string;
   historical?: boolean;
 }
@@ -179,6 +183,7 @@ const emptyPublicationSummary = () => ({
   succeeded: 0,
   failed: 0,
   needsAttention: 0,
+  cancelled: 0,
 });
 
 export class RunManager implements RunTaskActivityObserver {
@@ -264,6 +269,65 @@ export class RunManager implements RunTaskActivityObserver {
     await this.reconcileRun(runId);
   }
 
+  /**
+   * Cancels all active jobs/sessions in a run. Durable status is updated before aborting in-process
+   * signals so an unsafe side-effect task that later reports Unknown can still escalate to
+   * NeedsAttention instead of being overwritten by a stale cancellation update.
+   */
+  async cancelRun(
+    runId: string,
+    cancellations?: JobCancellationRegistry,
+  ): Promise<RunDetail | null> {
+    const run = await this.store.getRun(runId);
+    if (!run) return null;
+    const now = this.now();
+    const timestamp = now.toISOString();
+    const jobs = (await this.jobs.list(undefined, 50_000)).filter(
+      (job) =>
+        job.runId === runId &&
+        (job.status === JobStatus.Queued || job.status === JobStatus.Running),
+    );
+    const runningJobIds: string[] = [];
+    for (const job of jobs) {
+      const current = await this.jobs.get(job.id);
+      if (
+        !current ||
+        (current.status !== JobStatus.Queued && current.status !== JobStatus.Running)
+      ) {
+        continue;
+      }
+      if (current.status === JobStatus.Running) runningJobIds.push(current.id);
+      await this.jobs.update(
+        finishJob(current, JobStatus.Cancelled, { error: "用户取消运行" }, now),
+      );
+    }
+    for (const jobId of runningJobIds) cancellations?.cancel(jobId);
+
+    const sessions = (await this.store.listSessions(runId)).filter(
+      (session) => session.status === RunStatus.Queued || session.status === RunStatus.Running,
+    );
+    for (const session of sessions) {
+      const current = await this.store.getSession(session.id);
+      if (
+        !current ||
+        (current.status !== RunStatus.Queued && current.status !== RunStatus.Running)
+      ) {
+        continue;
+      }
+      const updatedSession = await this.store.updateSession({
+        ...current,
+        status: RunStatus.Cancelled,
+        currentActivity: "运行已取消",
+        error: "用户取消运行",
+        finishedAt: timestamp,
+        updatedAt: timestamp,
+      });
+      await this.closeInterruptedActivities(updatedSession);
+    }
+    await this.reconcileRun(runId);
+    return await this.getDetail(runId);
+  }
+
   async onJobChanged(job: JobRecord): Promise<void> {
     if (!job.runId) return;
     if (job.sessionId) {
@@ -291,12 +355,7 @@ export class RunManager implements RunTaskActivityObserver {
       )) {
         const updatedSession = await this.store.updateSession({
           ...session,
-          status:
-            job.status === "succeeded"
-              ? RunStatus.Succeeded
-              : job.status === "needs_attention"
-                ? RunStatus.NeedsAttention
-                : RunStatus.Failed,
+          status: runStatusFromJob(job.status),
           error: job.error,
           finishedAt: job.finishedAt ?? job.updatedAt,
           updatedAt: job.updatedAt,
@@ -477,17 +536,19 @@ export class RunManager implements RunTaskActivityObserver {
         ? RunStatus.Succeeded
         : activity.status === RunActivityStatus.Running
           ? RunStatus.Running
-          : activity.status === RunActivityStatus.Failed
-            ? recoverableFailure
-              ? session.status === RunStatus.Queued
-                ? RunStatus.Running
-                : session.status
-              : RunStatus.Failed
-            : activity.status === RunActivityStatus.NeedsAttention
-              ? RunStatus.NeedsAttention
-              : session.status === RunStatus.Queued
-                ? RunStatus.Running
-                : session.status;
+          : activity.status === RunActivityStatus.Cancelled
+            ? RunStatus.Cancelled
+            : activity.status === RunActivityStatus.Failed
+              ? recoverableFailure
+                ? session.status === RunStatus.Queued
+                  ? RunStatus.Running
+                  : session.status
+                : RunStatus.Failed
+              : activity.status === RunActivityStatus.NeedsAttention
+                ? RunStatus.NeedsAttention
+                : session.status === RunStatus.Queued
+                  ? RunStatus.Running
+                  : session.status;
     const error = recoverableFailure ? undefined : activity.error;
     await this.store.updateSession({
       ...session,
@@ -501,7 +562,12 @@ export class RunManager implements RunTaskActivityObserver {
   }
 
   private async closeInterruptedActivities(session: RunSession): Promise<void> {
-    if (session.status !== RunStatus.Failed && session.status !== RunStatus.NeedsAttention) return;
+    if (
+      session.status !== RunStatus.Failed &&
+      session.status !== RunStatus.NeedsAttention &&
+      session.status !== RunStatus.Cancelled
+    )
+      return;
     const activities = await this.store.listActivities(session.runId, session.id);
     for (const current of activities.filter(
       (activity) => activity.status === RunActivityStatus.Running,
@@ -514,7 +580,9 @@ export class RunManager implements RunTaskActivityObserver {
         status:
           session.status === RunStatus.NeedsAttention
             ? RunActivityStatus.NeedsAttention
-            : RunActivityStatus.Failed,
+            : session.status === RunStatus.Cancelled
+              ? RunActivityStatus.Cancelled
+              : RunActivityStatus.Failed,
         label: current.label,
         summary: current.summary,
         taskId: current.taskId,
@@ -525,7 +593,9 @@ export class RunManager implements RunTaskActivityObserver {
           current.error ??
           (session.status === RunStatus.NeedsAttention
             ? "服务重启，本轮执行已中断"
-            : session.error),
+            : session.status === RunStatus.Cancelled
+              ? (session.error ?? "运行已取消")
+              : session.error),
         startedAt: current.startedAt,
         finishedAt: timestamp,
         updatedAt: timestamp,
@@ -554,13 +624,15 @@ export class RunManager implements RunTaskActivityObserver {
       failed: publications.filter((item) => item.status === RunStatus.Failed).length,
       needsAttention: publications.filter((item) => item.status === RunStatus.NeedsAttention)
         .length,
+      cancelled: publications.filter((item) => item.status === RunStatus.Cancelled).length,
     };
     const status = aggregateRunStatus(run.kind, main, publications, latestJob);
     const terminal =
       status === RunStatus.Succeeded ||
       status === RunStatus.Partial ||
       status === RunStatus.Failed ||
-      status === RunStatus.NeedsAttention;
+      status === RunStatus.NeedsAttention ||
+      status === RunStatus.Cancelled;
     const timestamp = latestJob?.updatedAt ?? this.now().toISOString();
     const error =
       status === RunStatus.Failed ||
@@ -737,6 +809,20 @@ function aggregateRunStatus(
     publications.some((item) => item.status === RunStatus.NeedsAttention)
   )
     return RunStatus.NeedsAttention;
+  if (
+    latestJob?.status === JobStatus.Cancelled ||
+    main?.status === RunStatus.Cancelled ||
+    publications.some((item) => item.status === RunStatus.Cancelled)
+  ) {
+    if (
+      kind === RunKind.Publication &&
+      publications.length > 0 &&
+      publications.every((item) => item.status === RunStatus.Succeeded)
+    ) {
+      return RunStatus.Succeeded;
+    }
+    return RunStatus.Cancelled;
+  }
   if (kind === RunKind.Content && main?.status === RunStatus.Failed) return RunStatus.Failed;
   if (latestJob?.status === "running") return RunStatus.Running;
   if (
@@ -778,6 +864,7 @@ function runStatusFromJob(status: JobRecord["status"]): RunRecord["status"] {
   if (status === "degraded") return RunStatus.Partial;
   if (status === "failed") return RunStatus.Failed;
   if (status === "needs_attention") return RunStatus.NeedsAttention;
+  if (status === "cancelled") return RunStatus.Cancelled;
   return RunStatus.Queued;
 }
 
@@ -786,7 +873,8 @@ function isTerminalJobStatus(status: JobRecord["status"]): boolean {
     status === "succeeded" ||
     status === "degraded" ||
     status === "failed" ||
-    status === "needs_attention"
+    status === "needs_attention" ||
+    status === "cancelled"
   );
 }
 
@@ -794,6 +882,7 @@ function activityStatus(status: RunTaskActivityInput["status"]): RunActivity["st
   if (status === "running") return RunActivityStatus.Running;
   if (status === "succeeded") return RunActivityStatus.Succeeded;
   if (status === "needs_attention") return RunActivityStatus.NeedsAttention;
+  if (status === "cancelled") return RunActivityStatus.Cancelled;
   return RunActivityStatus.Failed;
 }
 

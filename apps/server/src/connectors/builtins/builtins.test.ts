@@ -806,6 +806,59 @@ test("Weixin direct connector refreshes an expired token once and does not fabri
   equal(new URL(transport.requests[3]!.url).searchParams.get("access_token"), "fresh-token");
 });
 
+test("Weixin direct connector reads back drafts and sends newspic image-message payloads", async () => {
+  const transport = new QueueRecordingTransport([
+    { access_token: "token", expires_in: 7200 },
+    { media_id: "draft-1", news_item: [{ title: "草稿标题" }] },
+    { media_id: "newspic-draft" },
+  ]);
+  const clients = createStandaloneConnectorClients(weixinOfficialAccountConnector, {
+    id: "weixin-newspic",
+    settings: { author: "编辑部" },
+    credentials: { appId: "wx-app", appSecret: "wx-secret" },
+    transport,
+  });
+
+  const readback = await clients.weixin!.getDraft!("draft-1");
+  equal(readback.titles[0], "草稿标题");
+  equal(new URL(transport.requests[1]!.url).pathname, "/cgi-bin/draft/get");
+  equal(transport.requests[1]!.method, "POST");
+  deepStrictEqual(JSON.parse(transport.requests[1]!.body as string), { media_id: "draft-1" });
+
+  const draft = await clients.weixin!.createNewspicDraft!({
+    title: "短标题",
+    content: "纯文本正文",
+    imageMediaIds: ["media-1", "media-2"],
+  });
+  equal(draft.mediaId, "newspic-draft");
+  equal(new URL(transport.requests[2]!.url).pathname, "/cgi-bin/draft/add");
+  deepStrictEqual(JSON.parse(transport.requests[2]!.body as string), {
+    articles: [
+      {
+        article_type: "newspic",
+        title: "短标题",
+        author: "编辑部",
+        content: "纯文本正文",
+        need_open_comment: 0,
+        only_fans_can_comment: 0,
+        image_info: {
+          image_list: [{ image_media_id: "media-1" }, { image_media_id: "media-2" }],
+        },
+      },
+    ],
+  });
+
+  await rejects(
+    () =>
+      clients.weixin!.createNewspicDraft!({
+        title: "标题",
+        content: "正文",
+        imageMediaIds: [],
+      }),
+    /1-20 张永久素材图片/,
+  );
+});
+
 test("Weixin Relay confirms the exact cover bytes before accepting an upload", async () => {
   const bytes = new TextEncoder().encode("generated-cover");
   const checksum = await sha256(bytes);

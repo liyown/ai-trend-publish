@@ -24,6 +24,7 @@ import { ChannelRegistry } from "../profile.ts";
 import { PublicationRunner } from "../publication-runner.ts";
 import { PublishingApplication } from "../publishing-application.ts";
 import { FetchPublicationAssetLoader, WeixinChannelAdapter } from "./weixin.ts";
+import { shortenWeixinNewspicTitle, WeixinNewspicAdapter } from "./weixin-newspic.ts";
 import {
   createWeixinGeneratedAsset,
   WeixinArticlePreparationAgent,
@@ -119,6 +120,13 @@ test.each(["direct", "relay"] as const)(
         const path = new URL(request.url).pathname;
         if (path === "/cgi-bin/token") {
           return jsonResponse({ access_token: "mock-token", expires_in: 7200 });
+        }
+        if (path === "/cgi-bin/draft/get") {
+          const payload = JSON.parse(request.body as string) as { media_id: string };
+          return jsonResponse({
+            media_id: payload.media_id,
+            news_item: [{ title: "标题", content: "<p>正文</p>" }],
+          });
         }
         if (path === "/cgi-bin/draft/add" || path === "/api/weixin/publish") {
           drafts += 1;
@@ -289,7 +297,14 @@ test.each(["direct", "relay"] as const)(
     );
     expect(publication?.batch.destinations[0]).toMatchObject({
       status: "succeeded",
-      receipt: { externalId: "draft-media", metadata: { stage: "draft" } },
+      receipt: {
+        externalId: "draft-media",
+        metadata: {
+          stage: "draft",
+          aiDisclosureRequired: true,
+          ...(mode === "direct" ? { draftVerified: true } : {}),
+        },
+      },
     });
     expect(completed.status).toBe("succeeded");
     expect({ drafts, coverUploads, bodyUploads, imageCalls }).toEqual({
@@ -665,6 +680,100 @@ test("weixin publishes with built-in default cover fallback when no image connec
     generatedBy: "default-cover-fallback",
     fallback: true,
   });
+});
+
+test("weixin newspic adapter prepares plain-text image messages and uploads all images", async () => {
+  const calls = { uploads: 0, drafts: 0 };
+  const client: WeixinClient = {
+    async check() {
+      return "ok";
+    },
+    async uploadCover() {
+      calls.uploads += 1;
+      return `image-media-${calls.uploads}`;
+    },
+    async uploadContentImage() {
+      throw new Error("newspic should use permanent material uploads");
+    },
+    async createDraft() {
+      throw new Error("newspic should not create a news draft");
+    },
+    async createNewspicDraft(input) {
+      calls.drafts += 1;
+      expect(input.title).toBe("标题");
+      expect(input.content).toContain("正文");
+      expect(input.imageMediaIds).toEqual(["image-media-1", "image-media-2"]);
+      return { mediaId: "newspic-draft" };
+    },
+  };
+  const adapter = new WeixinNewspicAdapter({
+    resolveClient: async () => client,
+    assetLoader: {
+      async load() {
+        return { bytes: sampleImage, mimeType: "image/jpeg", filename: "sample.jpg" };
+      },
+    },
+  });
+  const destination = { ...publicationDestination(), publicationType: "newspic" };
+  const input = await adapter.prepare(contentPackage(), destination, channelAccount(), {
+    task: new TaskRunner(new MemoryTaskStore()).forJob("prepare-newspic"),
+    now: fixedNow,
+  });
+  expect(input.title).toBe("标题");
+  expect(input.body.format).toBe("text");
+  expect(input.metadata?.imageAssetIds).toEqual(["cover", "body-image"]);
+
+  const prepared = preparedPublication(input as never);
+  const receipt = await adapter.publish(prepared, channelAccount(), {
+    task: new TaskRunner(new MemoryTaskStore()).forJob("publish-newspic"),
+    idempotencyKey: "newspic-key",
+    now: fixedNow,
+  });
+  expect(receipt.status).toBe("succeeded");
+  expect(receipt.externalId).toBe("newspic-draft");
+  expect(receipt.metadata).toMatchObject({
+    stage: "draft",
+    articleType: "newspic",
+    imageCount: 2,
+    aiDisclosureRequired: true,
+  });
+  expect(calls).toEqual({ uploads: 2, drafts: 1 });
+});
+
+test("weixin newspic adapter falls back to a generated cover and shortens long titles", async () => {
+  expect(shortenWeixinNewspicTitle(`这是一个特别长的标题：${"很长".repeat(15)}`)).toBe(
+    "这是一个特别长的标题",
+  );
+  expect(shortenWeixinNewspicTitle("湿厕纸包装不该有消字号：给爸妈买之前，先核这三处")).toBe(
+    "湿厕纸包装不该有消字号：给爸妈买之前，先核这三处",
+  );
+  expect(shortenWeixinNewspicTitle("短标题")).toBe("短标题");
+  expect(
+    shortenWeixinNewspicTitle(
+      "这是一个非常非常非常非常非常非常非常非常长而且没有任何标点符号的标题名称",
+    ),
+  ).toHaveLength(32);
+  const adapter = new WeixinNewspicAdapter({
+    resolveClient: async () => client({ cover: 0, content: 0, draft: 0 }),
+    assetLoader: {
+      async load() {
+        throw new Error("no external assets expected");
+      },
+    },
+  });
+  const input = await adapter.prepare(
+    contentPackageWithoutAssets(),
+    { ...publicationDestination(), publicationType: "newspic" },
+    channelAccount(),
+    {
+      task: new TaskRunner(new MemoryTaskStore()).forJob("prepare-newspic-default"),
+      now: fixedNow,
+    },
+  );
+  const ids = input.metadata?.imageAssetIds as string[];
+  expect(ids).toHaveLength(1);
+  const fallback = input.assets.find((asset) => asset.id === ids[0]);
+  expect(fallback?.metadata).toMatchObject({ generatedBy: "default-cover-fallback" });
 });
 
 function adapterWithClient(weixin: WeixinClient): WeixinChannelAdapter {

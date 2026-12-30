@@ -277,16 +277,39 @@ export class WeixinChannelAdapter implements ChannelAdapter {
           ),
         ),
     );
+    let draftVerified: boolean | undefined;
+    let draftTitle: string | undefined;
+    if (client.getDraft) {
+      try {
+        const readback = await client.getDraft(draft.mediaId, {
+          traceId: context.task.jobId,
+          idempotencyKey: context.idempotencyKey,
+        });
+        draftTitle = readback.titles[0];
+        draftVerified = readback.titles.length > 0 && readback.titles[0] === prepared.title;
+      } catch (error) {
+        // 草稿已创建成功；回读失败只作为诊断信息记录，不把已发生的副作用误报为失败。
+        draftVerified = false;
+        logger.warn("微信草稿回读校验失败", {
+          mediaId: draft.mediaId,
+          reason: describeUnknown(error),
+        });
+      }
+    }
     return {
       status: PublicationTargetStatus.Succeeded,
       externalId: draft.mediaId,
       ...(draft.url ? { url: draft.url } : {}),
       publishedAt: context.now().toISOString(),
       // draft/add 只创建草稿，并未群发；如实标注阶段，避免 UI 误报「已发布」与伪造短链。
-      message: "已创建微信公众号草稿，请在公众号后台完成发布",
+      message:
+        "已创建微信公众号草稿，请在公众号后台完成发布；如内容由 AI 生成，请按平台要求添加 AI 声明",
       metadata: {
         stage: "draft",
+        aiDisclosureRequired: true,
         ...(draft.articleId ? { articleId: draft.articleId } : {}),
+        ...(draftVerified !== undefined ? { draftVerified } : {}),
+        ...(draftTitle && draftTitle !== prepared.title ? { draftTitle } : {}),
       },
     };
   }

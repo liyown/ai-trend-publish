@@ -3,7 +3,7 @@ import { ChannelId } from "@trendpublish/contracts";
 import { ConnectorError, ConnectorOutcome } from "../errors.ts";
 import { ConnectorCategory, defineConnector, type ConnectorCreateContext } from "../definition.ts";
 import type { HttpRequest, HttpResponse, HttpTransport } from "../http.ts";
-import { defineCapability, type CallContext, type JsonObject } from "../types.ts";
+import { defineCapability, type CallContext, type JsonObject, type JsonValue } from "../types.ts";
 
 export interface WeixinAssetInput {
   bytes: Uint8Array;
@@ -29,11 +29,33 @@ export interface WeixinDraftResult {
   raw?: JsonObject;
 }
 
+export interface WeixinNewspicDraftInput {
+  title: string;
+  content: string;
+  imageMediaIds: string[];
+  author?: string;
+  needOpenComment?: boolean;
+  onlyFansCanComment?: boolean;
+}
+
+export interface WeixinDraftReadback {
+  mediaId: string;
+  titles: string[];
+  items: JsonValue[];
+}
+
 export interface WeixinClient {
   check(context?: CallContext): Promise<string>;
   uploadCover(asset: WeixinAssetInput, context?: CallContext): Promise<string>;
   uploadContentImage(asset: WeixinAssetInput, context?: CallContext): Promise<string>;
   createDraft(input: WeixinDraftInput, context?: CallContext): Promise<WeixinDraftResult>;
+  /** Optional: create a WeChat image message (newspic / 贴图) draft. Relay clients may not support it. */
+  createNewspicDraft?(
+    input: WeixinNewspicDraftInput,
+    context?: CallContext,
+  ): Promise<WeixinDraftResult>;
+  /** Optional: read back a created draft to verify its title/content in WeChat's draft box. */
+  getDraft?(mediaId: string, context?: CallContext): Promise<WeixinDraftReadback>;
 }
 
 export const WeixinCapability = defineCapability<WeixinClient>("weixin");
@@ -79,6 +101,11 @@ const uploadContentOperation = {
   capability: "weixin",
 } as const;
 const createDraftOperation = { name: "weixin.create-draft", capability: "weixin" } as const;
+const createNewspicDraftOperation = {
+  name: "weixin.create-newspic-draft",
+  capability: "weixin",
+} as const;
+const readDraftOperation = { name: "weixin.read-draft", capability: "weixin" } as const;
 const relayOperation = { name: "weixin.relay", capability: "weixin" } as const;
 const WEIXIN_RELAY_PROTOCOL_VERSION = 2;
 
@@ -348,6 +375,79 @@ class DirectWeixinClient implements WeixinClient {
     });
   }
 
+  async createNewspicDraft(
+    input: WeixinNewspicDraftInput,
+    callContext: CallContext = {},
+  ): Promise<WeixinDraftResult> {
+    const title = input.title.trim();
+    if (!title) throw invalidRequest("微信图片消息标题不能为空");
+    if (title.length > 32) throw invalidRequest("微信图片消息标题不能超过 32 个字符");
+    if (input.imageMediaIds.length < 1 || input.imageMediaIds.length > 20) {
+      throw invalidRequest("微信图片消息需要 1-20 张永久素材图片");
+    }
+    const author = (input.author ?? this.context.settings.author).trim();
+    const body = JSON.stringify({
+      articles: [
+        {
+          article_type: "newspic",
+          title,
+          ...(author ? { author } : {}),
+          content: input.content,
+          need_open_comment:
+            (input.needOpenComment ?? this.context.settings.needOpenComment) ? 1 : 0,
+          only_fans_can_comment:
+            (input.onlyFansCanComment ?? this.context.settings.onlyFansCanComment) ? 1 : 0,
+          image_info: {
+            image_list: input.imageMediaIds.map((mediaId) => ({ image_media_id: mediaId })),
+          },
+        },
+      ],
+    });
+    return await this.withTokenRefresh(callContext, async (token) => {
+      const response = await this.request(
+        createNewspicDraftOperation,
+        {
+          url: tokenUrl(this.context.settings.baseUrl, "/cgi-bin/draft/add", token),
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+        },
+        callContext,
+      );
+      const data = assertWeixinResponse<{ media_id?: string }>(response.json(), {
+        sideEffect: true,
+      });
+      if (!data.media_id) throw missingSideEffectId("微信未返回草稿 ID，无法确认草稿是否已创建");
+      return { mediaId: data.media_id, raw: data as JsonObject };
+    });
+  }
+
+  async getDraft(mediaId: string, callContext: CallContext = {}): Promise<WeixinDraftReadback> {
+    return await this.withTokenRefresh(callContext, async (token) => {
+      const response = await this.request(
+        readDraftOperation,
+        {
+          url: tokenUrl(this.context.settings.baseUrl, "/cgi-bin/draft/get", token),
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ media_id: mediaId }),
+        },
+        callContext,
+      );
+      const data = assertWeixinResponse<{
+        media_id?: string;
+        news_item?: Array<{ title?: string }>;
+      }>(response.json());
+      const items = Array.isArray(data.news_item) ? data.news_item : [];
+      if (!items.length) throw invalidResponse("微信未返回草稿内容，无法确认草稿已创建");
+      return {
+        mediaId: data.media_id ?? mediaId,
+        titles: items.map((item) => (typeof item?.title === "string" ? item.title : "")),
+        items: items as JsonValue[],
+      };
+    });
+  }
+
   /** 令牌过期/无效时清空缓存并重取一次；其它错误（含 -1 歧义）原样抛出，不自动重试副作用。 */
   private async withTokenRefresh<T>(
     callContext: CallContext,
@@ -398,7 +498,9 @@ class DirectWeixinClient implements WeixinClient {
       | typeof tokenOperation
       | typeof uploadCoverOperation
       | typeof uploadContentOperation
-      | typeof createDraftOperation,
+      | typeof createDraftOperation
+      | typeof createNewspicDraftOperation
+      | typeof readDraftOperation,
     request: HttpRequest,
     callContext: CallContext,
   ): Promise<HttpResponse> {
@@ -616,4 +718,8 @@ function bytesToBase64(bytes: Uint8Array): string {
 
 function invalidResponse(message: string): ConnectorError {
   return new ConnectorError({ kind: "invalid_response", message });
+}
+
+function invalidRequest(message: string): ConnectorError {
+  return new ConnectorError({ kind: "invalid_request", message });
 }

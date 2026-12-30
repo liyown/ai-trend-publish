@@ -73,6 +73,7 @@ export class ArticlePipeline {
           article,
           evidence: brief.evidence,
           materials: brief.materials,
+          identity: request.input.identity,
         },
       },
       () =>
@@ -80,6 +81,7 @@ export class ArticlePipeline {
           article,
           evidence: brief.evidence,
           materials: brief.materials,
+          identity: request.input.identity,
         }),
     );
     const finalDiagnostics = normalizeDiagnostics(compilation.diagnostics);

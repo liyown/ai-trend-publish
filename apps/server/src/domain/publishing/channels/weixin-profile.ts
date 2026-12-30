@@ -83,3 +83,64 @@ export const WEIXIN_ARTICLE_PROFILE: PublicationTypeProfile<WeixinArticleVariant
     return { title, digest, renderId, coverAssetId };
   },
 };
+
+export interface WeixinNewspicVariantPayload extends JsonObject {
+  title: string;
+  content: string;
+  imageAssetIds: string[];
+}
+
+export const WEIXIN_NEWSPIC_MAX_TITLE_LENGTH = 32;
+export const WEIXIN_NEWSPIC_MAX_IMAGES = 20;
+export const WEIXIN_NEWSPIC_MAX_CONTENT_LENGTH = 18_000;
+
+/** WeChat image message (newspic / 贴图) profile: plain text plus 1-20 permanent image assets. */
+export const WEIXIN_NEWSPIC_PROFILE: PublicationTypeProfile<WeixinNewspicVariantPayload> = {
+  definition: {
+    channel: ChannelId.WeixinOfficialAccount,
+    type: "newspic",
+    version: "1",
+    name: "微信公众号图片消息（贴图）",
+    description:
+      "微信公众号图片消息（newspic / 贴图）草稿：不超过 32 字的短标题、纯文本正文与 1-20 张图片，首张图片即封面。",
+    supportedModalities: ["article", "image"],
+    requiredArtifacts: ["images"],
+    optionalArtifacts: ["cover"],
+  },
+  instructions:
+    "生成微信公众号图片消息（贴图）。标题不超过 32 字；正文为纯文本；使用 1-20 张图片作为图集，首图作为封面。",
+  outputSchema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["title", "content", "imageAssetIds"],
+    properties: {
+      title: { type: "string", minLength: 1, maxLength: WEIXIN_NEWSPIC_MAX_TITLE_LENGTH },
+      content: { type: "string", minLength: 1, maxLength: WEIXIN_NEWSPIC_MAX_CONTENT_LENGTH },
+      imageAssetIds: {
+        type: "array",
+        minItems: 1,
+        maxItems: WEIXIN_NEWSPIC_MAX_IMAGES,
+        items: { type: "string", minLength: 1 },
+      },
+    },
+  },
+  parse(value) {
+    const title = requiredText(value.title, "微信图片消息标题");
+    const content = requiredText(value.content, "微信图片消息正文");
+    if (title.length > WEIXIN_NEWSPIC_MAX_TITLE_LENGTH) {
+      throw new Error(`微信图片消息标题不能超过 ${WEIXIN_NEWSPIC_MAX_TITLE_LENGTH} 个字符`);
+    }
+    if (content.length > WEIXIN_NEWSPIC_MAX_CONTENT_LENGTH) {
+      throw new Error(`微信图片消息正文不能超过 ${WEIXIN_NEWSPIC_MAX_CONTENT_LENGTH} 个字符`);
+    }
+    const imageAssetIds = value.imageAssetIds;
+    if (!Array.isArray(imageAssetIds) || !imageAssetIds.length) {
+      throw new Error("微信图片消息至少需要 1 张图片");
+    }
+    if (imageAssetIds.length > WEIXIN_NEWSPIC_MAX_IMAGES) {
+      throw new Error(`微信图片消息最多支持 ${WEIXIN_NEWSPIC_MAX_IMAGES} 张图片`);
+    }
+    const ids = imageAssetIds.map((item, index) => requiredText(item, `图片资源 ${index + 1}`));
+    return { title, content, imageAssetIds: ids };
+  },
+};

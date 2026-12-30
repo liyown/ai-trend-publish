@@ -43,7 +43,9 @@ import {
   PublicationRunner,
   PublishingApplication,
   WeixinChannelAdapter,
+  WeixinNewspicAdapter,
   WEIXIN_ARTICLE_PROFILE,
+  WEIXIN_NEWSPIC_PROFILE,
   WEIXIN_CHANNEL_DEFINITION,
   createCoreChannelRegistrations,
   createExtendedChannelRegistrations,
@@ -153,13 +155,18 @@ export async function createLocalApplicationRuntime(
   const channels = new ChannelRegistry([
     {
       definition: WEIXIN_CHANNEL_DEFINITION,
-      profiles: [WEIXIN_ARTICLE_PROFILE],
+      profiles: [WEIXIN_ARTICLE_PROFILE, WEIXIN_NEWSPIC_PROFILE],
       adapters: [
         new WeixinChannelAdapter({
           resolveClient: (connectionId) => connectors.get(connectionId, WeixinCapability),
           assetLoader,
           objectStorage: objects,
           resolveTemplate: (id) => workspace.get(WorkspaceKind.ChannelTemplate, id),
+        }),
+        new WeixinNewspicAdapter({
+          resolveClient: (connectionId) => connectors.get(connectionId, WeixinCapability),
+          assetLoader,
+          objectStorage: objects,
         }),
       ],
     },

@@ -31,6 +31,8 @@ export interface WeixinDraftResult {
 
 export interface WeixinClient {
   check(context?: CallContext): Promise<string>;
+  /** 可选：发布前只读检查账号是否具备发布所需接口权限（例如素材管理）。 */
+  checkPublishPermission?(context?: CallContext): Promise<void>;
   uploadCover(asset: WeixinAssetInput, context?: CallContext): Promise<string>;
   uploadContentImage(asset: WeixinAssetInput, context?: CallContext): Promise<string>;
   createDraft(input: WeixinDraftInput, context?: CallContext): Promise<WeixinDraftResult>;
@@ -73,6 +75,7 @@ type RelaySettings = z.infer<typeof relaySettingsSchema>;
 type RelayCredentials = z.infer<typeof relayCredentialsSchema>;
 
 const tokenOperation = { name: "weixin.token", capability: "weixin" } as const;
+const materialCountOperation = { name: "weixin.material-count", capability: "weixin" } as const;
 const uploadCoverOperation = { name: "weixin.upload-cover", capability: "weixin" } as const;
 const uploadContentOperation = {
   name: "weixin.upload-content-image",
@@ -81,6 +84,21 @@ const uploadContentOperation = {
 const createDraftOperation = { name: "weixin.create-draft", capability: "weixin" } as const;
 const relayOperation = { name: "weixin.relay", capability: "weixin" } as const;
 const WEIXIN_RELAY_PROTOCOL_VERSION = 2;
+
+/**
+ * 公众号常见错误码的可操作提示。48001 是最容易误判的一类：它表示账号本身没有该接口权限，
+ * 而不是 access_token / AppSecret 失效，重试或刷新令牌都不会生效。
+ */
+const WEIXIN_ERROR_HINTS: Readonly<Record<number, string>> = {
+  48001:
+    "当前公众号没有该接口权限。请确认填写的 AppID / AppSecret 属于已通过微信认证的公众号，并在微信公众平台「设置与开发 → 接口权限」中确认已开通「素材管理」与「草稿箱」接口；个人未认证订阅号无法使用官方 API 发布，可改用「微信公众号（网页版）」渠道",
+  40164:
+    "当前出口 IP 不在公众号 IP 白名单中。请在微信公众平台「设置与开发 → 基本配置 → IP 白名单」加入本服务出口 IP，或为该账号配置固定出口 IP 的 HTTP 代理 / Relay",
+  40013: "AppID 无效，请核对公众号 App ID 是否填写正确",
+  40125: "AppSecret 无效，请在微信公众平台重置 AppSecret 后重新保存",
+  40001: "access_token 无效或 AppSecret 错误，请核对 App ID / App Secret 后重试",
+  45009: "接口调用次数已达上限，请稍后重试或在微信公众平台确认接口配额",
+};
 
 export const weixinOfficialAccountConnector = defineConnector({
   id: ChannelId.WeixinOfficialAccount,
@@ -255,7 +273,31 @@ class DirectWeixinClient implements WeixinClient {
 
   async check(callContext: CallContext = {}): Promise<string> {
     await this.accessToken(callContext);
-    return "连接成功，微信凭证有效";
+    await this.checkPublishPermission(callContext);
+    return "连接成功，微信凭证与发布接口权限有效";
+  }
+
+  /**
+   * 只读探测素材管理接口权限（get_materialcount）。公众号若未认证或未开通素材管理接口，
+   * 这里就会返回 48001，可在连接测试和发布前检查阶段提前暴露，而不是等封面生成完才失败。
+   */
+  async checkPublishPermission(callContext: CallContext = {}): Promise<void> {
+    await this.withTokenRefresh(callContext, async (token) => {
+      const response = await this.request(
+        materialCountOperation,
+        {
+          url: tokenUrl(
+            this.context.settings.baseUrl,
+            "/cgi-bin/material/get_materialcount",
+            token,
+          ),
+        },
+        callContext,
+      );
+      assertWeixinResponse<{ image_count?: number }>(response.json(), {
+        operation: "校验公众号接口权限失败",
+      });
+    });
   }
 
   async uploadCover(asset: WeixinAssetInput, callContext: CallContext = {}): Promise<string> {
@@ -274,6 +316,7 @@ class DirectWeixinClient implements WeixinClient {
       );
       const data = assertWeixinResponse<{ media_id?: string }>(response.json(), {
         sideEffect: true,
+        operation: "上传封面素材失败",
       });
       if (!data.media_id)
         throw missingSideEffectId("微信未返回封面素材 ID，无法确认素材是否已上传");
@@ -296,7 +339,10 @@ class DirectWeixinClient implements WeixinClient {
         },
         callContext,
       );
-      const data = assertWeixinResponse<{ url?: string }>(response.json(), { sideEffect: true });
+      const data = assertWeixinResponse<{ url?: string }>(response.json(), {
+        sideEffect: true,
+        operation: "上传正文图片失败",
+      });
       if (!data.url) throw missingSideEffectId("微信未返回正文图片 URL，无法确认图片是否已上传");
       return data.url;
     });
@@ -336,6 +382,7 @@ class DirectWeixinClient implements WeixinClient {
         response.json(),
         {
           sideEffect: true,
+          operation: "创建草稿失败",
         },
       );
       if (!data.media_id) throw missingSideEffectId("微信未返回草稿 ID，无法确认草稿是否已创建");
@@ -382,7 +429,9 @@ class DirectWeixinClient implements WeixinClient {
     url.searchParams.set("appid", this.context.credentials.appId);
     url.searchParams.set("secret", this.context.credentials.appSecret);
     const response = await this.request(tokenOperation, { url: url.href }, callContext);
-    const data = assertWeixinResponse<Partial<TokenResponse>>(response.json());
+    const data = assertWeixinResponse<Partial<TokenResponse>>(response.json(), {
+      operation: "获取 access_token 失败",
+    });
     if (!data.access_token || typeof data.expires_in !== "number") {
       throw invalidResponse("微信未返回有效 access_token");
     }
@@ -396,6 +445,7 @@ class DirectWeixinClient implements WeixinClient {
   private request(
     operation:
       | typeof tokenOperation
+      | typeof materialCountOperation
       | typeof uploadCoverOperation
       | typeof uploadContentOperation
       | typeof createDraftOperation,
@@ -510,7 +560,7 @@ class RelayWeixinClient implements WeixinClient {
 
 function assertWeixinResponse<T>(
   value: T & { errcode?: number; errmsg?: string },
-  options: { sideEffect?: boolean } = {},
+  options: { sideEffect?: boolean; operation?: string } = {},
 ): T {
   if (value.errcode && value.errcode !== 0) {
     // -1（系统繁忙）发生在带副作用的操作上时，无法确认副作用是否已经发生，必须按 Unknown 处理，
@@ -518,7 +568,7 @@ function assertWeixinResponse<T>(
     const ambiguousBusy = value.errcode === -1 && options.sideEffect === true;
     throw new ConnectorError({
       kind: classifyWeixinError(value.errcode),
-      message: `微信 API 错误 ${value.errcode}: ${value.errmsg ?? "unknown error"}`,
+      message: weixinApiErrorMessage(value.errcode, value.errmsg, options.operation),
       providerCode: String(value.errcode),
       retryable: value.errcode === -1,
       outcome: ambiguousBusy ? ConnectorOutcome.Unknown : ConnectorOutcome.Known,
@@ -527,10 +577,21 @@ function assertWeixinResponse<T>(
   return value;
 }
 
+function weixinApiErrorMessage(
+  code: number,
+  errmsg: string | undefined,
+  operation: string | undefined,
+): string {
+  const headline = `微信 API 错误 ${code}: ${errmsg ?? "unknown error"}`;
+  const context = [operation, WEIXIN_ERROR_HINTS[code]].filter(Boolean).join("：");
+  return context ? `${headline}（${context}）` : headline;
+}
+
 function classifyWeixinError(code: number): ConnectorError["kind"] {
-  // 42001（access_token 过期）/40014（access_token 无效）属于可刷新凭证错误，
-  // 与 40001 等一起归为 authentication，触发缓存失效并重取令牌。
-  if ([40001, 40013, 40014, 40125, 40164, 42001, 48001].includes(code)) return "authentication";
+  // 40001/40013/40014/40125/42001 属于凭证或令牌问题（其中 42001/40014 可清空缓存重取令牌）。
+  // 40164（IP 未加白名单）与 48001（接口未授权）是权限问题，重取令牌无意义，不能归为 authentication。
+  if ([40001, 40013, 40014, 40125, 42001].includes(code)) return "authentication";
+  if ([40164, 48001].includes(code)) return "permission";
   if ([45009, 45011].includes(code)) return "rate_limit";
   if ([45008, 45028].includes(code)) return "quota";
   return "provider";

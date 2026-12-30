@@ -7,6 +7,7 @@ import {
 import {
   ConnectorError,
   ConnectorOutcome,
+  describeConnectorError,
   environmentAwareFetch,
   safePublicFetch,
   type HostLookup,
@@ -108,6 +109,30 @@ export class WeixinChannelAdapter implements ChannelAdapter {
       templateChecksum: layout.templateChecksum,
       prompt: layout.prompt,
     };
+  }
+
+  /**
+   * 发布前只读校验公众号接口权限：未认证或未开通素材管理权限的账号会在花费数分钟生成内容前
+   * 直接失败，并给出可操作的错误提示。
+   */
+  async preflight(
+    _destination: PublicationDestination,
+    account: ChannelAccount,
+    context: { signal: AbortSignal },
+  ): Promise<void> {
+    const client = await this.options.resolveClient(account.connectionId);
+    try {
+      if (client.checkPublishPermission) {
+        await client.checkPublishPermission({ signal: context.signal });
+      } else {
+        // Relay 客户端没有本地权限探测；validate-ip 会在 Relay 侧执行同样的只读检查。
+        await client.check({ signal: context.signal });
+      }
+    } catch (error) {
+      throw new Error(`微信公众号发布前检查失败：${describeConnectorError(error)}`, {
+        cause: error,
+      });
+    }
   }
 
   async prepare(

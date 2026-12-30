@@ -183,6 +183,24 @@ export class PublicationRunner {
         receipt: existingReceipt,
       };
     }
+    if (adapter.preflight) {
+      try {
+        await task.run(
+          {
+            id: "preflight",
+            version: "1",
+            input: { adapterId: adapter.id, adapterVersion: adapter.version },
+            transient: true,
+          },
+          async (signal) => {
+            await adapter.preflight!(destination, account, { signal });
+            return { ok: true };
+          },
+        );
+      } catch (error) {
+        return failedDestination(destination, account.id, errorMessage(error));
+      }
+    }
     let image: ImageClient | undefined;
     try {
       const imageTools =

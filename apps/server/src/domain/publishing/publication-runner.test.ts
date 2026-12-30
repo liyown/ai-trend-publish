@@ -664,6 +664,45 @@ test("lookupPrepared reuses frozen preparation (including writingStyle adaptatio
   expect(afterTemplateChange.destinations[0]?.prepared?.title).toBe("改写标题-2:v2");
 });
 
+test("preflight failure fails the destination before expensive preparation", async () => {
+  let prepareCalls = 0;
+  let publishCalls = 0;
+  const adapter: ChannelAdapter = {
+    id: "preflight-adapter",
+    version: "1",
+    channel: "test",
+    publicationType: "article",
+    async preflight() {
+      throw new Error("微信公众号发布前检查失败：微信 API 错误 48001: api unauthorized");
+    },
+    async prepare(contentPackage) {
+      prepareCalls += 1;
+      return {
+        title: contentPackage.document.title,
+        digest: contentPackage.document.digest,
+        body: { format: "html", content: `<p>${contentPackage.document.title}</p>` },
+        assets: contentPackage.assets,
+      };
+    },
+    async publish(_prepared, _account, context) {
+      publishCalls += 1;
+      return { status: "succeeded", publishedAt: context.now().toISOString() };
+    },
+  };
+  const service = new PublicationRunner(testRegistry(adapter), { now: fixedNow });
+  const request = await publicationRequest();
+  const result = await service.publish(
+    request,
+    new TaskRunner(new MemoryTaskStore()).forJob("publish-preflight"),
+  );
+
+  expect(result.status).toBe("failed");
+  expect(result.destinations.every((item) => item.status === "failed")).toBe(true);
+  expect(result.destinations[0]?.error).toContain("48001");
+  expect(prepareCalls).toBe(0);
+  expect(publishCalls).toBe(0);
+});
+
 test("model resolution failure only fails destinations that require a model", async () => {
   const calls = new Map<string, number>();
   const service = new PublicationRunner(testRegistry(fakeAdapter(calls, {})), {

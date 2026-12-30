@@ -32,6 +32,15 @@ export interface ChannelAdapter {
     destination: PublicationDestination,
     account: ChannelAccount,
   ): Promise<Record<string, unknown>> | Record<string, unknown>;
+  /**
+   * 可选：昂贵的内容准备（改写、生图、排版）之前的只读检查。
+   * 用于提前发现账号凭证或接口权限问题，避免生成数分钟后才在上传/写入阶段失败。
+   */
+  preflight?(
+    destination: PublicationDestination,
+    account: ChannelAccount,
+    context: { signal: AbortSignal },
+  ): Promise<void>;
   prepare(
     contentPackage: ContentPackage,
     destination: PublicationDestination,

@@ -833,6 +833,7 @@ function taskPresentation(taskId: string): {
     return { kind: RunActivityKind.Submission, label: "提交结构化内容" };
   if (/agent\/repair\//.test(taskId))
     return { kind: RunActivityKind.Submission, label: "修复结构化内容" };
+  if (taskId.endsWith("/preflight")) return { kind: RunActivityKind.Validate, label: "发布前检查" };
   if (taskId.endsWith("/prepare")) return { kind: RunActivityKind.Prepare, label: "准备渠道内容" };
   if (/upload-cover/.test(taskId)) return { kind: RunActivityKind.Upload, label: "上传封面素材" };
   if (/upload-content-image/.test(taskId))

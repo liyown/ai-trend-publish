@@ -1,5 +1,12 @@
 # 更新日志
 
+## [4.1.2](https://github.com/liyown/ai-trend-publish/compare/ai-trend-publish-v4.1.1...ai-trend-publish-v4.1.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* harden run cancellation, agent recovery and publishing reliability ([#107](https://github.com/liyown/ai-trend-publish/issues/107)) ([e91566b](https://github.com/liyown/ai-trend-publish/commit/e91566b46df7f833a7553d7dee0f8dfb0737d83e))
+
 ## [4.1.1](https://github.com/liyown/ai-trend-publish/compare/ai-trend-publish-v4.1.0...ai-trend-publish-v4.1.1) (2026-12-30)
 
 

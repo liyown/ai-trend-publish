@@ -987,7 +987,7 @@ export const postizPublishConnector = defineConnector({
       label: "Postiz API Key（可选）",
       input: "password",
       required: false,
-      description: "可留空并在下一步「发布器工具」中关联共享的 Postiz 社媒网关连接。",
+      description: "可留空并在下一步「辅助能力」中关联共享的 Postiz 社媒网关连接。",
       order: 50,
     },
   ],
@@ -997,7 +997,7 @@ export const postizPublishConnector = defineConnector({
   },
   async check(context, signal) {
     if (!context.credentials.apiKey) {
-      return "未填写独立 API Key；请确保在下一步「发布器工具」中关联已验证的 Postiz 社媒网关。";
+      return "未填写独立 API Key；请确保在下一步「辅助能力」中关联已验证的 Postiz 社媒网关。";
     }
     const gateway = new PostizGatewayClientImpl({
       ...context,

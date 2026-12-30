@@ -5,6 +5,7 @@ import {
   ArrowRight,
   ExternalLink,
   FlaskConical,
+  Info,
   LayoutTemplate,
   ShieldCheck,
   Sparkles,
@@ -39,6 +40,12 @@ import type {
   WritingStyleSelection,
 } from "#platform/api/types.ts";
 import { PublicationLayoutMode, WritingStyleMode } from "#platform/api/types.ts";
+
+const PUBLISHER_CAPABILITY_LABELS: Record<string, string> = {
+  image: "封面/配图生成",
+  "browser-extension": "浏览器扩展节点",
+  "postiz-gateway": "共享社媒网关",
+};
 
 export function AccountDialog({
   value,
@@ -179,6 +186,18 @@ export function AccountDialog({
     () => new Set(publisherToolRequirements.map((tool) => tool.capability)),
     [publisherToolRequirements],
   );
+  const capabilityLabel = (capability: string) =>
+    PUBLISHER_CAPABILITY_LABELS[capability] ?? capability;
+  const connectionPublisherDetail = (connection: { id: string; connectorId: string }) => {
+    const definition = workspace?.connectorDefinitions.find(
+      (item) => item.id === connection.connectorId,
+    );
+    const labels = (definition?.capabilities ?? [])
+      .filter((capability) => publisherCapabilities.has(capability))
+      .map(capabilityLabel);
+    const connectorName = definition?.displayName ?? connection.connectorId;
+    return labels.length ? `${labels.join(" / ")} · ${connectorName}` : connectorName;
+  };
   const publisherToolConnectionIds = form.publisher?.toolConnectionIds ?? [];
   const publisherConnections = useMemo(
     () =>
@@ -209,29 +228,30 @@ export function AccountDialog({
   const publisherItems = publisherToolConnectionIds.flatMap((id) => {
     const connection = publisherConnections.find((item) => item.id === id);
     if (!connection) return [];
-    const definition = workspace?.connectorDefinitions.find(
-      (item) => item.id === connection.connectorId,
-    );
     return [
       {
         id: connection.id,
         name: connection.name,
-        detail: definition?.displayName ?? connection.connectorId,
+        detail: connectionPublisherDetail(connection),
       },
     ];
   });
   const availablePublisherItems = publisherConnections
     .filter((connection) => !publisherToolConnectionIds.includes(connection.id))
-    .map((connection) => {
-      const definition = workspace?.connectorDefinitions.find(
-        (item) => item.id === connection.connectorId,
-      );
-      return {
-        id: connection.id,
-        name: connection.name,
-        detail: definition?.displayName ?? connection.connectorId,
-      };
-    });
+    .map((connection) => ({
+      id: connection.id,
+      name: connection.name,
+      detail: connectionPublisherDetail(connection),
+    }));
+  const publisherRequirementNames = publisherToolRequirements
+    .map((tool) => tool.name.replace(/（可选）$/u, ""))
+    .join("、");
+  const publisherFieldLabel =
+    publisherToolRequirements.length === 1
+      ? publisherRequirementNames
+      : publisherToolRequirements.length > 1
+        ? "发布辅助连接"
+        : "发布辅助能力";
   const fields = [...(connector?.fields ?? [])].sort(
     (left, right) => (left.order ?? 0) - (right.order ?? 0),
   );
@@ -295,14 +315,14 @@ export function AccountDialog({
       open={open}
       onOpenChange={onOpenChange}
       title={value === "new" ? "新增发布账号" : "编辑发布账号"}
-      description="分步完成账号、渠道接入和发布器工具配置。凭证不会在保存后回传。"
+      description="分步完成账号信息、渠道接入、辅助能力和默认排版配置。凭证不会在保存后回传。"
       size="medium"
     >
       <ol
         aria-label="发布账号配置进度"
         className="mb-5 grid grid-cols-4 border-b border-[var(--border)]"
       >
-        {["账号信息", "接入配置", "发布器工具", "默认排版"].map((label, index) => (
+        {["账号信息", "接入配置", "辅助能力", "默认排版"].map((label, index) => (
           <li
             key={label}
             aria-current={step === index ? "step" : undefined}
@@ -639,49 +659,89 @@ export function AccountDialog({
               </>
             ) : null}
             {step === 2 ? (
-              <FormField
-                label="发布器工具"
-                required={requiredPublisherTools.length > 0}
-                helper={publisherToolRequirements.map((tool) => tool.description).join(" ")}
-              >
-                <AssociationList
-                  items={publisherItems}
-                  available={availablePublisherItems}
-                  empty={
-                    publisherConnections.length
-                      ? "尚未关联发布器工具"
-                      : "没有可用连接，请先在连接页面创建并启用所需连接器。"
-                  }
-                  addLabel="关联连接"
-                  onAdd={(connectionId) =>
-                    updateForm({
-                      ...form,
-                      publisher: {
-                        toolConnectionIds: [...publisherToolConnectionIds, connectionId],
-                        layouts: form.publisher?.layouts,
-                        writingStyles: form.publisher?.writingStyles,
-                      },
-                    })
-                  }
-                  onRemove={(connectionId) =>
-                    updateForm({
-                      ...form,
-                      publisher: {
-                        toolConnectionIds: publisherToolConnectionIds.filter(
-                          (id) => id !== connectionId,
-                        ),
-                        layouts: form.publisher?.layouts,
-                        writingStyles: form.publisher?.writingStyles,
-                      },
-                    })
-                  }
-                />
-                {missingPublisherTool ? (
-                  <p className="mt-2 text-xs text-[var(--danger)]">
-                    必须配置：{missingPublisherTool.name}
-                  </p>
+              <div className="grid gap-3">
+                <div className="rounded-[var(--radius-sm)] border border-[var(--accent-border)] bg-[var(--accent-bg)] px-3 py-2.5 text-xs leading-5 text-[var(--ink)]">
+                  <div className="flex items-start gap-2">
+                    <Info
+                      className="mt-0.5 size-3.5 shrink-0 text-[var(--accent)]"
+                      aria-hidden="true"
+                    />
+                    <div className="grid gap-1.5">
+                      <p className="font-medium">
+                        这里选择发布时调用的辅助连接，不是发布账号或发布渠道本身。
+                      </p>
+                      {publisherToolRequirements.length ? (
+                        publisherToolRequirements.map((tool) => (
+                          <p key={tool.id} className="text-[var(--muted-strong)]">
+                            <span className="font-medium text-[var(--ink)]">{tool.name}：</span>
+                            {tool.description}
+                          </p>
+                        ))
+                      ) : (
+                        <p className="text-[var(--muted-strong)]">
+                          当前渠道没有额外的辅助能力要求，可以直接进入下一步。
+                        </p>
+                      )}
+                      {!publisherConnections.length && publisherToolRequirements.length ? (
+                        <p className="text-[var(--muted-strong)]">
+                          还没有可用连接，
+                          <a
+                            href="/dashboard/connections?page=1"
+                            className="font-medium text-[var(--accent)] hover:underline"
+                          >
+                            前往「连接」页创建并启用
+                          </a>
+                          （例如 MiniMax / DashScope 图片生成连接）。
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+                {publisherToolRequirements.length ? (
+                  <FormField
+                    label={publisherFieldLabel}
+                    required={requiredPublisherTools.length > 0}
+                  >
+                    <AssociationList
+                      items={publisherItems}
+                      available={availablePublisherItems}
+                      empty={
+                        requiredPublisherTools.length
+                          ? `尚未选择必需的${publisherRequirementNames}连接`
+                          : "尚未选择辅助连接（可选，留空将使用内置默认方案）"
+                      }
+                      addLabel="选择辅助连接"
+                      onAdd={(connectionId) =>
+                        updateForm({
+                          ...form,
+                          publisher: {
+                            toolConnectionIds: [...publisherToolConnectionIds, connectionId],
+                            layouts: form.publisher?.layouts,
+                            writingStyles: form.publisher?.writingStyles,
+                          },
+                        })
+                      }
+                      onRemove={(connectionId) =>
+                        updateForm({
+                          ...form,
+                          publisher: {
+                            toolConnectionIds: publisherToolConnectionIds.filter(
+                              (id) => id !== connectionId,
+                            ),
+                            layouts: form.publisher?.layouts,
+                            writingStyles: form.publisher?.writingStyles,
+                          },
+                        })
+                      }
+                    />
+                    {missingPublisherTool ? (
+                      <p className="mt-2 text-xs text-[var(--danger)]">
+                        必须配置：{missingPublisherTool.name}
+                      </p>
+                    ) : null}
+                  </FormField>
                 ) : null}
-              </FormField>
+              </div>
             ) : null}
             {step === 3 ? (
               <AccountPresentationDefaults

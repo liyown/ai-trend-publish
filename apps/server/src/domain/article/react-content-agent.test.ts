@@ -589,3 +589,104 @@ function submission(excerpt: string) {
     ],
   };
 }
+
+test("search candidates cannot be read as materials and the error points to fetch_url", async () => {
+  let badReadObservation = "";
+  let searchObservation = "";
+  let calls = 0;
+  const model: ChatClient = {
+    async complete(input) {
+      calls += 1;
+      for (const message of input.messages) {
+        if (message.role === "tool" && message.toolCallId === "search-1") {
+          searchObservation = message.content;
+        }
+        if (message.role === "tool" && message.toolCallId === "read-bad") {
+          badReadObservation = message.content;
+        }
+      }
+      const call =
+        calls === 1
+          ? { id: "search-1", name: "search_web", arguments: JSON.stringify({ query: "Agent" }) }
+          : calls === 2
+            ? {
+                id: "read-bad",
+                name: "read_material_content",
+                arguments: JSON.stringify({ materialId: "tavily-search-0-abc" }),
+              }
+            : calls === 3
+              ? {
+                  id: "fetch-1",
+                  name: "fetch_url",
+                  arguments: JSON.stringify({ url: "https://example.com/news" }),
+                }
+              : {
+                  id: "submit",
+                  name: "submit_master_content",
+                  arguments: JSON.stringify(submission("工具调用提高适应性")),
+                };
+      return { content: "", toolCalls: [call] };
+    },
+  };
+  const result = await new ContentReactAgent({
+    model,
+    modelConnectionId: "model-1",
+    strategyId: "brief",
+    strategyInstructions: "准确提交",
+    tools: [
+      {
+        id: "search",
+        version: "1",
+        capability: "search",
+        async search() {
+          return [
+            {
+              id: "tavily-search-0-abc",
+              title: "候选报道",
+              url: "https://example.com/news",
+            },
+          ];
+        },
+      },
+      {
+        id: "web",
+        version: "1",
+        capability: "fetch",
+        async fetch() {
+          return [
+            {
+              id: "material-1",
+              mediaType: "webpage",
+              title: "资料",
+              content: "工具调用提高适应性",
+              retrievedAt: "2026-08-04T00:00:00.000Z",
+              contentHash: "hash",
+            },
+          ];
+        },
+      },
+    ],
+  }).produce(
+    {
+      identity: {
+        id: "identity-1",
+        name: "技术作者",
+        positioning: "工程解释",
+        audience: "开发者",
+        tone: "清晰",
+        revision: 1,
+      },
+      requestedTopic: "Agent",
+      requestedAt: "2026-08-04T00:00:00.000Z",
+    },
+    new TaskRunner(new MemoryTaskStore()).forJob("search-candidate-agent"),
+  );
+
+  expect(searchObservation).toContain('"candidateId":"tavily-search-0-abc"');
+  expect(searchObservation).not.toContain('"id":"tavily-search-0-abc"');
+  expect(badReadObservation).toContain("搜索/榜单候选 ID");
+  expect(badReadObservation).toContain("https://example.com/news");
+  expect(badReadObservation).toContain("fetch_url");
+  expect(calls).toBe(4);
+  expect(result.brief.materials.map((item) => item.id)).toEqual(["material-1"]);
+});

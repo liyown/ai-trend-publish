@@ -220,7 +220,11 @@ export class FetchHttpTransport implements HttpTransport {
           : false);
       throw new ConnectorError({
         kind: timedOut ? "timeout" : "network",
-        message: timedOut ? "外部服务请求超时" : "无法连接外部服务",
+        message: transportFailureMessage(
+          timedOut ? "外部服务请求超时" : "无法连接外部服务",
+          request,
+          cause,
+        ),
         retryable: true,
         outcome: ConnectorOutcome.Unknown,
         cause,
@@ -290,9 +294,14 @@ export class HttpProxyTransport implements HttpTransport {
           : false);
       throw new ConnectorError({
         kind: timedOut ? "timeout" : "network",
-        message: timedOut ? "HTTP 代理请求超时" : "无法通过 HTTP 代理连接外部服务",
+        message: transportFailureMessage(
+          timedOut ? "HTTP 代理请求超时" : "无法通过 HTTP 代理连接外部服务",
+          request,
+          error,
+        ),
         retryable: true,
         outcome: ConnectorOutcome.Unknown,
+        cause: error,
       });
     }
   }
@@ -525,13 +534,61 @@ function normalizeStreamReadError(error: unknown, signal?: AbortSignal): Connect
   const timedOut =
     signal?.aborted &&
     (signal.reason instanceof DOMException ? signal.reason.name === "TimeoutError" : false);
+  const detail = describeTransportFailure(error);
   return new ConnectorError({
     kind: timedOut ? "timeout" : "network",
-    message: timedOut ? "读取外部服务响应流超时" : "读取外部服务响应流失败",
+    message: `${timedOut ? "读取外部服务响应流超时" : "读取外部服务响应流失败"}${detail ? `：${detail}` : ""}`,
     retryable: true,
     outcome: ConnectorOutcome.Unknown,
     cause: error,
   });
+}
+
+/** Builds a user-actionable transport error that keeps the underlying socket/DNS/TLS cause. */
+function transportFailureMessage(headline: string, request: HttpRequest, cause: unknown): string {
+  const detail = describeTransportFailure(cause);
+  return [
+    headline,
+    `请求：${(request.method ?? "GET").toUpperCase()} ${safeRequestUrl(request.url)}`,
+    ...(detail ? [`原因：${detail}`] : []),
+  ].join("\n");
+}
+
+/**
+ * Extracts a concise, redacted chain of network error codes/messages (fetch `TypeError` hides the
+ * real cause in `.cause` or an `AggregateError`). Without this, every connection failure only
+ * shows "无法连接外部服务", leaving users and support unable to tell DNS, TLS, proxy and timeout
+ * problems apart.
+ */
+function describeTransportFailure(error: unknown): string {
+  const parts: string[] = [];
+  const seen = new Set<unknown>();
+  const visit = (current: unknown, depth: number) => {
+    if (depth > 4 || parts.length >= 4 || !current || seen.has(current)) return;
+    if (typeof current !== "object" && typeof current !== "string") return;
+    if (typeof current === "object") seen.add(current);
+    const label = transportCauseLabel(current);
+    if (label && !parts.includes(label)) parts.push(label);
+    if (typeof current !== "object") return;
+    const record = current as { cause?: unknown; errors?: unknown };
+    if (Array.isArray(record.errors)) {
+      for (const nested of record.errors.slice(0, 3)) visit(nested, depth + 1);
+    }
+    visit(record.cause, depth + 1);
+  };
+  visit(error, 0);
+  return redactHttpDetail(parts.join("；")).slice(0, 600);
+}
+
+function transportCauseLabel(error: unknown): string {
+  if (typeof error === "string") return error.trim();
+  const record = error as { code?: unknown; message?: unknown };
+  const code = typeof record.code === "string" ? record.code.trim() : "";
+  const message = typeof record.message === "string" ? record.message.trim() : "";
+  if (message && message !== "fetch failed" && message !== "failed") {
+    return code && !message.includes(code) ? `${code} ${message}` : message;
+  }
+  return code;
 }
 
 export function httpStatusError(request: HttpRequest, result: HttpResponse): ConnectorError {
@@ -690,6 +747,8 @@ function responseRequestId(headers: Headers): string | undefined {
 function safeRequestUrl(value: string): string {
   try {
     const url = new URL(value);
+    url.username = "";
+    url.password = "";
     for (const key of url.searchParams.keys()) url.searchParams.set(key, "[REDACTED]");
     url.pathname = url.pathname.replace(/\/bot[^/]+\//gi, "/bot[REDACTED]/");
     return url.toString();

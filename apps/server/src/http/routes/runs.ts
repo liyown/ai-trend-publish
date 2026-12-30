@@ -23,6 +23,7 @@ import { type AppVariables, factory } from "../deps.ts";
 import { HttpError, jsonValidator } from "../middleware/errors.ts";
 import { paginate, parsePage } from "./helpers.ts";
 import { keepSseAlive } from "./sse.ts";
+import { buildRunDiagnostics } from "../../ops/run-diagnostics.ts";
 
 const runParam = z.object({ runId: z.string().min(1) });
 const sessionParam = z.object({ runId: z.string().min(1), sessionId: z.string().min(1) });
@@ -94,6 +95,24 @@ const getSessionPreview = factory.createHandlers(
     const prepared = await resolvePreparedPublication(runtime, session);
     if (!prepared) throw new HttpError("渠道内容尚未准备完成", 409);
     return c.json(await toChannelPublicationPreview(session, prepared, runtime.objects));
+  },
+);
+
+const exportRunDiagnostics = factory.createHandlers(
+  zValidator("param", runParam, jsonValidator),
+  async (c) => {
+    const runtime = await c.var.deps.getRuntime();
+    const runId = c.req.valid("param").runId;
+    const bundle = await buildRunDiagnostics(runtime, runId, { mode: c.var.deps.mode });
+    if (!bundle) throw new HttpError("运行不存在", 404);
+    const safeRunId = runId.replace(/[^a-zA-Z0-9._-]+/g, "-");
+    const stamp = bundle.exportedAt.replace(/[:.]/g, "-");
+    c.header(
+      "Content-Disposition",
+      `attachment; filename="trendpublish-diagnostics-${safeRunId}-${stamp}.json"`,
+    );
+    c.header("Cache-Control", "no-store");
+    return c.json(bundle);
   },
 );
 
@@ -302,6 +321,7 @@ export const runRoutes = new Hono<{ Variables: AppVariables }>()
   .get("/api/runs/:runId", ...getRun)
   .get("/api/runs/:runId/sessions/:sessionId/preview", ...getSessionPreview)
   .get("/api/runs/:runId/activities", ...listActivities)
+  .get("/api/runs/:runId/diagnostics", ...exportRunDiagnostics)
   .get("/api/runs/:runId/events", ...streamRunActivities)
   .get("/api/runs/:runId/model-stream", ...streamModelOutput)
   .post("/api/runs/:runId/resume", ...resumeRun)

@@ -423,3 +423,55 @@ test("executor adds connector and operation context to root errors", async () =>
     },
   );
 });
+
+test("fetch transport preserves the underlying network cause and redacts request secrets", async () => {
+  const cause = Object.assign(new Error("getaddrinfo ENOTFOUND api.example.com"), {
+    code: "ENOTFOUND",
+    hostname: "api.example.com",
+  });
+  const transport = new FetchHttpTransport(async () => {
+    throw Object.assign(new TypeError("fetch failed"), { cause });
+  });
+  await rejects(
+    () =>
+      transport.send(
+        {
+          url: "https://api.example.com/v1/chat/completions?api_key=request-secret",
+          method: "POST",
+        },
+        {},
+      ),
+    (error: unknown) => {
+      equal(error instanceof ConnectorError, true);
+      const message = (error as Error).message;
+      equal((error as ConnectorError).kind, "network");
+      equal(message.includes("无法连接外部服务"), true);
+      equal(message.includes("ENOTFOUND"), true);
+      equal(message.includes("getaddrinfo ENOTFOUND api.example.com"), true);
+      equal(message.includes("POST https://api.example.com/v1/chat/completions"), true);
+      equal(message.includes("request-secret"), false);
+      return true;
+    },
+  );
+});
+
+test("fetch transport reports each aggregate connection failure code", async () => {
+  const transport = new FetchHttpTransport(async () => {
+    const errors = [
+      Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), { code: "ECONNREFUSED" }),
+      Object.assign(new Error("connect ECONNREFUSED ::1:443"), { code: "ECONNREFUSED" }),
+    ];
+    throw Object.assign(new TypeError("fetch failed"), {
+      cause: new AggregateError(errors, "tries"),
+    });
+  });
+  await rejects(
+    () => transport.send({ url: "https://api.example.com/v1/chat/completions" }, {}),
+    (error: unknown) => {
+      const message = (error as Error).message;
+      equal(message.includes("ECONNREFUSED"), true);
+      equal(message.includes("127.0.0.1:443"), true);
+      return true;
+    },
+  );
+});

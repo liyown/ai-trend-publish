@@ -785,3 +785,75 @@ test("health verifies the modular application runtime", async () => {
   assert("runtime" in body.checks);
   assert("storage" in body.checks);
 });
+
+test("run diagnostics export bundles redacted failures for support", async () => {
+  const deps = buildTestDeps();
+  const runtime = await deps.getRuntime();
+  const run = await runtime.runs.createRun({ kind: "content", trigger: { kind: "manual" } });
+  const session = await runtime.runs.createMainSession(run.id);
+  const job = await runtime.jobs.create(
+    createJob(
+      "article.generate",
+      { planId: "plan-live", apiKey: "sk-job-secret-1234567890" },
+      new Date("2026-08-04T12:00:00.000Z"),
+      { runId: run.id, sessionId: session.id },
+    ),
+  );
+  await runtime.connectionManager.save({
+    connectorId: "openai-compatible",
+    name: "模型连接",
+    settings: { baseUrl: "https://api.example.com/v1", model: "gpt-x" },
+    credentials: { apiKey: "sk-connection-secret-1234567890" },
+  });
+  await runtime.runs.onTaskActivity({
+    jobId: job.id,
+    taskId: "react/agent/tool/1/1-read_material_content",
+    attempt: 1,
+    effect: "pure",
+    input: { materialId: "tavily-search-0-abc", authorization: "Bearer top-secret-token" },
+    error:
+      "材料不存在：tavily-search-0-abc；Authorization: Bearer top-secret-token；sk-live-1234567890abcdef",
+    status: "failed",
+    occurredAt: "2026-08-04T12:00:00.000Z",
+  });
+
+  const app = createHttpApp(deps);
+  const response = await app.request(`/api/runs/${run.id}/diagnostics`, { headers: auth });
+  assertEquals(response.status, 200);
+  assert(
+    response.headers.get("content-disposition")?.includes(`trendpublish-diagnostics-${run.id}-`) ===
+      true,
+  );
+  const bundle = (await response.json()) as {
+    schemaVersion: string;
+    run: { id: string };
+    sessions: Array<{ id: string }>;
+    activities: Array<{ error?: string; input?: { materialId?: string } }>;
+    jobs: Array<{ id: string; type: string }>;
+    tasks: unknown[];
+    connections: Array<{
+      connectorId: string;
+      credentialState: Record<string, boolean>;
+      settings: Record<string, unknown>;
+    }>;
+    notes: string[];
+  };
+  assertEquals(bundle.schemaVersion, "trendpublish.run-diagnostics.v1");
+  assertEquals(bundle.run.id, run.id);
+  assertEquals(bundle.sessions[0]?.id, session.id);
+  assertEquals(bundle.activities[0]?.error?.includes("材料不存在：tavily-search-0-abc"), true);
+  assertEquals(bundle.activities[0]?.error?.includes("sk-live-1234567890abcdef"), false);
+  assertEquals(bundle.jobs[0]?.type, "article.generate");
+  assertEquals(bundle.connections[0]?.connectorId, "openai-compatible");
+  assertEquals(bundle.connections[0]?.credentialState, { apiKey: true });
+  assertEquals(bundle.connections[0]?.settings.baseUrl, "https://api.example.com/v1");
+  assert(bundle.notes.length > 0);
+  const serialized = JSON.stringify(bundle);
+  assert(!serialized.includes("sk-connection-secret-1234567890"));
+  assert(!serialized.includes("sk-job-secret-1234567890"));
+  assert(!serialized.includes("top-secret-token"));
+  assert(!serialized.includes("sk-live-1234567890abcdef"));
+
+  const missing = await app.request("/api/runs/run-missing/diagnostics", { headers: auth });
+  assertEquals(missing.status, 404);
+});

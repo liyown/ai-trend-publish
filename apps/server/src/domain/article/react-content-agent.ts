@@ -16,7 +16,7 @@ import type {
   MaterialSnapshot,
   WorkingArticle,
 } from "./domain.ts";
-import type { PreGatheredBriefing, ResearchTool } from "./extensions.ts";
+import type { PreGatheredBriefing, ResearchCandidate, ResearchTool } from "./extensions.ts";
 import type { TaskContext } from "#runtime";
 import { ArticleCompiler } from "./compiler.ts";
 import { isBlockingDiagnostic } from "./domain.ts";
@@ -110,12 +110,16 @@ export class ContentReactAgent {
   }
 
   private createTools(materials: MaterialSnapshot[]): AgentTool[] {
+    // 搜索/榜单返回的是 URL 候选而非冻结素材；记录候选 ID 以便在模型误用时给出可执行的纠正提示。
+    const candidateById = new Map<string, { url: string; title?: string }>();
+    const missingMaterialError = (materialId: string) =>
+      new Error(missingMaterialMessage(materialId, materials, candidateById));
     const tools: AgentTool[] = [
       {
         name: "locate_material_quotes",
         version: "1",
         description:
-          "批量定位冻结素材中的逐字原文。提交文本证据前调用一次，并把返回的 source、start、end 原样放入对应 evidence locator；不要重新抄写 excerpt。",
+          "批量定位冻结素材中的逐字原文。提交文本证据前调用一次，并把返回的 source、start、end 原样放入对应 evidence locator；不要重新抄写 excerpt。materialId 必须是 fetch_url 返回的素材 ID，不能使用 search_web / browse_feed 的 candidateId。",
         inputSchema: {
           type: "object",
           additionalProperties: false,
@@ -143,7 +147,7 @@ export class ContentReactAgent {
             const request = jsonObject(item, `证据定位请求 ${index + 1}`);
             const materialId = requiredText(request.materialId, `证据定位请求 ${index + 1}材料`);
             const material = materials.find((candidate) => candidate.id === materialId);
-            if (!material) throw new Error(`材料不存在：${materialId}`);
+            if (!material) throw missingMaterialError(materialId);
             const candidates = locateQuoteCandidates(
               material,
               requiredText(request.query, `证据定位请求 ${index + 1}查询`),
@@ -163,7 +167,7 @@ export class ContentReactAgent {
         name: "read_material_content",
         version: "1",
         description:
-          "按材料 ID 分段阅读冻结素材正文或转录，用于深入理解上下文。默认每次返回前 16000 字，超出时可传 offset 续读。证据定位必须使用 locate_material_quotes，不要手抄 excerpt。",
+          "按材料 ID 分段阅读冻结素材正文或转录，用于深入理解上下文。默认每次返回前 16000 字，超出时可传 offset 续读。证据定位必须使用 locate_material_quotes，不要手抄 excerpt。materialId 必须是 fetch_url 返回的素材 ID，不能使用 search_web / browse_feed 的 candidateId。",
         inputSchema: {
           type: "object",
           additionalProperties: false,
@@ -177,7 +181,7 @@ export class ContentReactAgent {
         execute: async (value) => {
           const materialId = requiredText(value.materialId, "材料 ID");
           const material = materials.find((item) => item.id === materialId);
-          if (!material) throw new Error(`材料不存在：${materialId}`);
+          if (!material) throw missingMaterialError(materialId);
           const offset =
             value.offset === undefined ? 0 : requiredInteger(value.offset, "读取偏移量");
           const maxChars =
@@ -224,7 +228,7 @@ export class ContentReactAgent {
           name,
           version: researchTool.version,
           description:
-            "智能联网搜索新闻、来源和证据候选 URL（自动按语言路由最优搜索引擎并降级兜底；支持 timeRange 时间窗口与 includeDomains/excludeDomains 域名过滤）。搜索摘要不能直接作为证据；已报道条目会标注 alreadyCovered: true。",
+            "智能联网搜索新闻、来源和证据候选 URL（自动按语言路由最优搜索引擎并降级兜底；支持 timeRange 时间窗口与 includeDomains/excludeDomains 域名过滤）。返回条目的 candidateId 只是搜索候选标识，不是已冻结素材，不能用于 read_material_content 或 locate_material_quotes；搜索摘要不能直接作为证据，必须对选中的 url 调用 fetch_url 抓取后才能引用。已报道条目会标注 alreadyCovered: true。",
           inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -247,7 +251,7 @@ export class ContentReactAgent {
             },
           },
           execute: async (value, context) =>
-            (
+            candidateObservation(
               await researchTool.search(requiredText(value.query, "搜索词"), operation(context), {
                 ...(typeof value.timeRange === "string"
                   ? { timeRange: value.timeRange as "24h" | "72h" | "7d" | "30d" | "all" }
@@ -267,18 +271,9 @@ export class ContentReactAgent {
                     }
                   : {}),
                 ...(typeof value.limit === "number" ? { limit: value.limit } : {}),
-              })
-            ).map((candidate) => ({
-              id: candidate.id,
-              title: candidate.title,
-              url: candidate.url,
-              snippet: candidate.snippet ?? null,
-              publishedAt: candidate.publishedAt ?? null,
-              author: candidate.author ?? null,
-              score: candidate.score ?? null,
-              sourceName: candidate.sourceName ?? null,
-              alreadyCovered: candidate.alreadyCovered ?? false,
-            })),
+              }),
+            ),
+          observe: (value) => rememberCandidateCandidates(value, candidateById),
         });
       } else if (researchTool.capability === "feed") {
         toolCounts.feed += 1;
@@ -287,7 +282,7 @@ export class ContentReactAgent {
           name,
           version: researchTool.version,
           description:
-            "按需拉取最新榜单或 RSS/RSSHub 候选清单（自动路由到对应内置或自建引擎，带热度分与 alreadyCovered 去重标记）。筛选高价值条目后，调 fetch_url 精读原文核验。",
+            "按需拉取最新榜单或 RSS/RSSHub 候选清单（自动路由到对应内置或自建引擎，带热度分与 alreadyCovered 去重标记）。返回条目的 candidateId 只是榜单候选标识，不是已冻结素材，必须对选中的 url 调用 fetch_url 精读原文核验后才能作为素材引用。",
           inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -315,7 +310,7 @@ export class ContentReactAgent {
             },
           },
           execute: async (value, context) =>
-            (
+            candidateObservation(
               await researchTool.list(
                 {
                   feedType: requiredText(value.feedType, "订阅源类型") as
@@ -334,18 +329,9 @@ export class ContentReactAgent {
                     : {}),
                 },
                 operation(context),
-              )
-            ).map((candidate) => ({
-              id: candidate.id,
-              title: candidate.title,
-              url: candidate.url,
-              snippet: candidate.snippet ?? null,
-              publishedAt: candidate.publishedAt ?? null,
-              author: candidate.author ?? null,
-              score: candidate.score ?? null,
-              sourceName: candidate.sourceName ?? null,
-              alreadyCovered: candidate.alreadyCovered ?? false,
-            })),
+              ),
+            ),
+          observe: (value) => rememberCandidateCandidates(value, candidateById),
         });
       } else {
         toolCounts.fetch += 1;
@@ -402,7 +388,8 @@ export class ContentReactAgent {
       "写作风格铁律：保持自然、克制、具体的人类编辑表达；禁止机械总分总套话、刻意升华和空洞过渡词（如“总而言之”“综上所述”“值得注意的是”“不仅如此”“毫无疑问”）。",
       "不要输出隐藏推理。通过工具获取 observation，完成后调用 submit_master_content。",
       "submit_master_content 中 claims、evidence、outline 必须是数组。每条 claim 必须有非空且唯一的 id、statement 和 evidenceIds。",
-      "每条 evidence 必须有非空且唯一的 id、statement、materialId 和 locator；materialId 必须原样使用抓取工具返回的材料 ID，禁止留空或自行编造。",
+      "每条 evidence 必须有非空且唯一的 id、statement、materialId 和 locator；materialId 必须原样使用 fetch_url 返回的材料 ID，禁止留空或自行编造。",
+      "search_web / browse_feed 返回的 candidateId 只是候选标识，不是材料 ID，不能传给 read_material_content 或 locate_material_quotes；必须先用 fetch_url 抓取对应 url，再用 fetch_url 返回的材料 ID 读取和引用。",
       '正文引用格式必须是 [来源](evidence://证据ID)，其中证据 ID 必须与 evidence 数组中的 id 完全一致。提交文本证据前，把所有 evidence 的 materialId 和待核验陈述批量传给 locate_material_quotes；locator 使用返回的 {type:"text",source,start,end}，不要抄写 excerpt。',
       "首次完整提交失败后，候选稿会被保留。证据定位失败时使用 locate_material_quotes 批量定位并只修补对应 locator；正文引用缺失或错误时只提交修正后的 bodyMarkdown。不要重新生成标题、摘要和全部证据，也不要再次完整提交。",
       `策略：${this.options.strategyInstructions}`,
@@ -705,6 +692,59 @@ function parseLocator(value: JsonObject, material?: MaterialSnapshot): EvidenceL
 
 function operation(context: AgentToolContext) {
   return { task: context.task, signal: context.signal, now: () => new Date() };
+}
+
+function candidateObservation(candidates: ResearchCandidate[]): JsonValue {
+  return candidates.map((candidate) => ({
+    candidateId: candidate.id,
+    title: candidate.title,
+    url: candidate.url,
+    snippet: candidate.snippet ?? null,
+    publishedAt: candidate.publishedAt ?? null,
+    author: candidate.author ?? null,
+    score: candidate.score ?? null,
+    sourceName: candidate.sourceName ?? null,
+    alreadyCovered: candidate.alreadyCovered ?? false,
+  }));
+}
+
+function rememberCandidateCandidates(
+  value: JsonValue,
+  candidates: Map<string, { url: string; title?: string }>,
+): void {
+  if (!Array.isArray(value)) return;
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const record = item as Record<string, JsonValue>;
+    const id =
+      typeof record.candidateId === "string"
+        ? record.candidateId
+        : typeof record.id === "string"
+          ? record.id
+          : undefined;
+    const url = typeof record.url === "string" ? record.url : undefined;
+    if (!id || !url) continue;
+    candidates.set(id, {
+      url,
+      ...(typeof record.title === "string" && record.title ? { title: record.title } : {}),
+    });
+  }
+}
+
+function missingMaterialMessage(
+  materialId: string,
+  materials: MaterialSnapshot[],
+  candidates: Map<string, { url: string; title?: string }>,
+): string {
+  const candidate = candidates.get(materialId);
+  if (candidate) {
+    return `材料不存在：${materialId}。该 ID 是搜索/榜单候选 ID，尚未抓取为素材；请先调用 fetch_url 抓取 ${candidate.url}，再用返回的素材 ID 读取或定位证据。`;
+  }
+  const available = materials.map((material) => material.id);
+  const availableHint = available.length
+    ? `当前可用素材 ID：${available.slice(0, 8).join("、")}${available.length > 8 ? ` 等共 ${available.length} 个` : ""}。`
+    : "当前还没有已抓取的素材。";
+  return `材料不存在：${materialId}。${availableHint}请原样使用 fetch_url 返回的素材 ID，不要编造 ID 或复用搜索结果 ID。`;
 }
 
 function materialSummaryForAgent(material: MaterialSnapshot): JsonObject {

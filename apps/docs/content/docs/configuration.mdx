@@ -96,6 +96,7 @@ NO_PROXY=localhost,127.0.0.1
 在 **设置 → 连接 → 信息来源增强** 中添加 **X / Twitter**（`connectorId: "twitter"`）时，可在「接口服务商（`settings.provider`）」下拉框中按需选择：
 
 - **`twitterapi-io`（默认）**：通过 **[twitterapi.io（Prism Data API）](https://twitterapi.io/?ref=0uos0u4v&utm_source=github&utm_medium=readme_sponsor&utm_campaign=ai_trend_publish)** 的 `https://api.twitterapi.io/twitter/tweet/advanced_search` 接口发起检索（使用 `X-API-Key` 请求头）；
+- **`xanguard`**：通过 **[Xanguard](https://docs.xanguard.tech/b2b/)** 的 `POST https://api.xanguard.tech/v1/search` 接口发起检索（使用 `X-API-Key` 请求头；同时支持 `/twitter/user/last_tweets` 等兼容接口）；
 - **`official`**：直接调用官方 X API（`https://api.x.com/2/tweets/search/recent`，使用 `Authorization: Bearer` 请求头），不会将官方 Bearer Token 发送给第三方接口。
 
 <Callout type="info" title="Sponsor · Prism Data API（twitterapi.io）推荐福利">

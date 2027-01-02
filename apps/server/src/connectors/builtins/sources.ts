@@ -30,7 +30,7 @@ const apiKey = z.object({ apiKey: z.string().min(1) });
 const optionalApiKey = z.object({ apiKey: z.string().min(1).optional() });
 const bearer = z.object({ bearerToken: z.string().min(1) });
 const twitterSettingsSchema = z.object({
-  provider: z.enum(["twitterapi-io", "official"]).default("twitterapi-io"),
+  provider: z.enum(["twitterapi-io", "xanguard", "official"]).default("twitterapi-io"),
 });
 const searxngSettingsSchema = z.object({
   baseUrl: z.string().url(),
@@ -127,7 +127,7 @@ const providers: ProviderDefinition[] = [
   {
     id: "twitter",
     name: "X / Twitter",
-    description: "社交趋势搜索（默认使用 twitterapi.io，可按需切换官方 X API）。",
+    description: "社交趋势搜索（支持 Xanguard、twitterapi.io 与官方 X API）。",
     credential: "bearerToken",
   },
   {
@@ -185,10 +185,11 @@ const baseSourceConnectors = providers.map((provider) => {
               defaultValue: "twitterapi-io",
               options: [
                 { value: "twitterapi-io", label: "twitterapi.io（Prism Data API，推荐）" },
+                { value: "xanguard", label: "Xanguard（api.xanguard.tech）" },
                 { value: "official", label: "官方 X API（api.x.com）" },
               ],
               description:
-                "选择 twitterapi.io 将通过 X-API-Key 请求头调用；选择官方 X API 将通过 Authorization: Bearer 直连 api.x.com。",
+                "选择 Xanguard 或 twitterapi.io 将通过 X-API-Key 请求头调用；选择官方 X API 将通过 Authorization: Bearer 直连 api.x.com。",
               order: 10,
             },
             {
@@ -198,7 +199,7 @@ const baseSourceConnectors = providers.map((provider) => {
               input: "password" as const,
               required: true,
               description:
-                "选择 twitterapi.io 时填写 X-API-Key；选择官方 X API 时填写 X Developer Bearer Token。",
+                "选择 Xanguard 时填写 dt_ API Key（X-API-Key）；选择 twitterapi.io 时填写 X-API-Key；选择官方 X API 时填写 X Developer Bearer Token。",
               order: 20,
             },
           ]
@@ -629,6 +630,39 @@ class BuiltInSourceClient implements SourceSearchClient, SourceFetchClient, Sour
           },
           signal,
         );
+      }
+      if (apiProvider === "xanguard") {
+        const payload = await executeJson(
+          this.context,
+          operation,
+          {
+            method: "POST",
+            url: "https://api.xanguard.tech/v1/search",
+            headers: {
+              "X-API-Key": token,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ query: value }),
+          },
+          signal,
+        );
+        if (!isValidTwitterApiResponse(payload)) {
+          const record =
+            payload && typeof payload === "object" && !Array.isArray(payload)
+              ? (payload as Record<string, unknown>)
+              : undefined;
+          const message =
+            typeof record?.error === "string" && record.error
+              ? record.error
+              : typeof record?.message === "string" && record.message
+                ? record.message
+                : "Xanguard 返回了无效响应";
+          throw new ConnectorError({
+            kind: "provider",
+            message: `Xanguard 请求失败：${message}`,
+          });
+        }
+        return payload;
       }
       const payload = await executeJson(
         this.context,

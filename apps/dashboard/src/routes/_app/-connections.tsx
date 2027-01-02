@@ -690,21 +690,35 @@ function ConnectionDialog({
   if (!editor) return null;
   const fields = [...editor.definition.fields].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const isTwitter = editor.definition.id === "twitter";
-  const twitterProvider = values.provider === "official" ? "official" : "twitterapi-io";
+  const twitterProvider =
+    values.provider === "official"
+      ? "official"
+      : values.provider === "xanguard"
+        ? "xanguard"
+        : "twitterapi-io";
   const resolveField = (field: ConnectorDefinition["fields"][number]) => {
     if (!isTwitter || field.key !== "bearerToken") return field;
-    return twitterProvider === "official"
-      ? {
-          ...field,
-          label: "官方 X API Bearer Token",
-          description:
-            "填写 X Developer Portal 的 Bearer Token，系统将直连 https://api.x.com/2/tweets/search/recent。",
-        }
-      : {
-          ...field,
-          label: "twitterapi.io API Key",
-          description: "填写 twitterapi.io 控制台的 API Key，系统将通过 X-API-Key 请求头直接调用。",
-        };
+    if (twitterProvider === "official") {
+      return {
+        ...field,
+        label: "官方 X API Bearer Token",
+        description:
+          "填写 X Developer Portal 的 Bearer Token，系统将直连 https://api.x.com/2/tweets/search/recent。",
+      };
+    }
+    if (twitterProvider === "xanguard") {
+      return {
+        ...field,
+        label: "Xanguard API Key",
+        description:
+          "填写 Xanguard B2B API Key（dt_ 前缀），系统将通过 X-API-Key 请求头调用 https://api.xanguard.tech/v1/search。",
+      };
+    }
+    return {
+      ...field,
+      label: "twitterapi.io API Key",
+      description: "填写 twitterapi.io 控制台的 API Key，系统将通过 X-API-Key 请求头直接调用。",
+    };
   };
   const isPrimaryField = (field: ConnectorDefinition["fields"][number]) =>
     field.defaultValue === undefined || (isTwitter && field.key === "provider");
@@ -725,7 +739,7 @@ function ConnectionDialog({
       size="medium"
     >
       <div className="grid gap-4">
-        {isTwitter && twitterProvider !== "official" ? <TwitterApiSponsorCard compact /> : null}
+        {isTwitter && twitterProvider === "twitterapi-io" ? <TwitterApiSponsorCard compact /> : null}
         {!editor.connection &&
         (editor.definition.id === "openai-compatible" || editor.definition.id === "gemini") ? (
           <div className="grid gap-2 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] p-3">

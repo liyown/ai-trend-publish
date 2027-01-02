@@ -266,6 +266,7 @@ describe("Data Sources v2 search & feed connectors", () => {
       defaultValue: "twitterapi-io",
       options: [
         { value: "twitterapi-io", label: "twitterapi.io（Prism Data API，推荐）" },
+        { value: "xanguard", label: "Xanguard（api.xanguard.tech）" },
         { value: "official", label: "官方 X API（api.x.com）" },
       ],
     });
@@ -359,6 +360,66 @@ describe("Data Sources v2 search & feed connectors", () => {
     expect(softErrorTransport.requests[0]?.url).toContain(
       "api.twitterapi.io/twitter/tweet/advanced_search",
     );
+  });
+
+  test("twitter connector routes to Xanguard search API when provider is xanguard", async () => {
+    const twitterConnector = sourceConnectors.find((c) => c.id === "twitter")!;
+    const transport = new MockRouterTransport(() =>
+      jsonResponse({
+        tweets: [
+          {
+            id: "1900000000000000003",
+            url: "https://x.com/xanguard_tech/status/1900000000000000003",
+            text: "Xanguard search result\nAdditional context",
+            createdAt: "2027-01-02T08:00:00Z",
+            likeCount: 128,
+            author: { userName: "xanguard_tech" },
+            quoted_tweet: { text: "Quoted launch post" },
+          },
+        ],
+      }),
+    );
+    const clients = createStandaloneConnectorClients(twitterConnector, {
+      id: "conn-twitter-xanguard",
+      settings: { provider: "xanguard" },
+      credentials: { bearerToken: "dt_test_key" },
+      transport,
+    });
+
+    const items = await clients["source-search"]!.search({ query: "AI Agent", limit: 5 });
+
+    expect(transport.requests).toHaveLength(1);
+    expect(transport.requests[0]?.method).toBe("POST");
+    expect(transport.requests[0]?.url).toBe("https://api.xanguard.tech/v1/search");
+    expect(transport.requests[0]?.headers?.["X-API-Key"]).toBe("dt_test_key");
+    expect(transport.requests[0]?.headers?.["Content-Type"]).toBe("application/json");
+    expect(transport.requests[0]?.body).toBe(JSON.stringify({ query: "AI Agent" }));
+    expect(items).toHaveLength(1);
+    expect(items[0]?.title).toBe("Xanguard search result");
+    expect(items[0]?.url).toBe("https://x.com/xanguard_tech/status/1900000000000000003");
+    expect(items[0]?.snippet).toContain("【QuotedContent:Quoted launch post】");
+    expect(items[0]?.author).toBe("xanguard_tech");
+    expect(items[0]?.score).toBe(128);
+    expect(items[0]?.publishedAt).toBe("2027-01-02T08:00:00Z");
+  });
+
+  test("twitter connector surfaces Xanguard errors directly", async () => {
+    const twitterConnector = sourceConnectors.find((c) => c.id === "twitter")!;
+    const errTransport = new MockRouterTransport(() =>
+      jsonResponse({ status: "error", error: "CA Search add-on not enabled" }),
+    );
+    const clients = createStandaloneConnectorClients(twitterConnector, {
+      id: "conn-twitter-xanguard-error",
+      settings: { provider: "xanguard" },
+      credentials: { bearerToken: "dt_bad_key" },
+      transport: errTransport,
+    });
+
+    await expect(
+      clients["source-search"]!.search({ query: "AI", limit: 5 }),
+    ).rejects.toThrow("CA Search add-on not enabled");
+    expect(errTransport.requests).toHaveLength(1);
+    expect(errTransport.requests[0]?.url).toBe("https://api.xanguard.tech/v1/search");
   });
 
   test("parseGithubTrendingHtml and feed connectors parse structured trend lists", async () => {
